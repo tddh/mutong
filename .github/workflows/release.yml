@@ -34,6 +34,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+      - name: Build frontend
+        run: cd view && bun install --frozen-lockfile && bun run build
       - name: Build
         env:
           GOOS: ${{ matrix.goos }}
@@ -43,11 +46,18 @@ jobs:
           mkdir -p dist
           go build -trimpath -ldflags="-s -w" -o "dist/mutong-${GOOS}-${GOARCH}" ./cmd/
           go build -trimpath -ldflags="-s -w" -o "dist/mutongctl-${GOOS}-${GOARCH}" ./cmd/mutongctl/
+      - name: Package bundle (binary + frontend + configs)
+        run: |
+          mkdir -p bundle/view
+          cp "dist/mutong-${{ matrix.goos }}-${{ matrix.goarch }}" "dist/mutongctl-${{ matrix.goos }}-${{ matrix.goarch }}" bundle/
+          cp -r view/dist bundle/view/dist
+          cp -r configs bundle/configs
+          tar czf "dist/mutong-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz" -C bundle .
       - name: Upload binaries
         uses: actions/upload-artifact@v4
         with:
           name: mutong-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: dist/*
+          path: dist/*.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -64,7 +74,7 @@ jobs:
       - name: Generate SHA256 checksums
         run: |
           cd dist
-          sha256sum mutong-* mutongctl-* > checksums.txt
+          sha256sum mutong-*.tar.gz > checksums.txt
           cat checksums.txt
       - name: Upload checksums
         uses: actions/upload-artifact@v4

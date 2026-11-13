@@ -117,7 +117,7 @@
 ### Added
 
 - `GET /healthz` 无鉴权健康检查
-- CI govulncheck job；`release.yml` 发布流水线（tag v* → 多架构二进制 + ghcr 镜像 + checksums）；dependabot 覆盖前端
+- CI govulncheck job；`release.yml` 发布流水线（tag v* → 多架构二进制**捆绑 view/dist 与 configs** + ghcr 镜像 + checksums）；dependabot 覆盖前端
 - `docs/PROJECT_ARCHITECTURE.md` 架构文档；README 中英同步并补安全配置章节；SECURITY.md 扩写
 - 终端 namespace 白名单配置 `terminal.allowedNamespaces`
 - 设备流端到端测试、鉴权回归测试与 controllers/cmd 覆盖率补充
@@ -159,5 +159,6 @@
 - `config.yaml` 单体配置文件
 - RuleGo 遗留文件 + MySQL 脚本
 - 前端遗留死文件：view/jslibs、view/shared、根目录遗留测试 HTML、playwright 死依赖
+- 4 个假 smoke 测试（diagnosis/inspection/retrospective/topology，不 import 真实页面、提供虚假覆盖）
 - deploy/values.yaml 上游默认值全量拷贝（保留实际使用的 helm-otelcol-values.yaml）
 - `.idea/` 取消 git 追踪；`config/hello.go` 启动副作用

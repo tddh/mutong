@@ -1,8 +1,8 @@
 # Roadmap
 
-> 版本状态以 `CHANGELOG.md` 与代码为准。当前处于 **v0.1.0 发布准备期**：`[Unreleased]` 中的安全加固与发布工程已落地，即将打 `v0.1.0` tag 并通过 `.github/workflows/release.yml` 发布到 `ghcr.io`。
+> 版本状态以 `CHANGELOG.md` 与代码为准。当前 **v0.1.0** 已打 tag：安全加固与发布工程已落地，通过 `.github/workflows/release.yml` 发布到 `ghcr.io`（二进制产物含前端与配置）。
 
-## v0.1.0 — 初始公开发布（即将 tag）
+## v0.1.0 — 初始公开发布（已 tag）
 
 - [x] K8s 资源采集与 NebulaGraph 拓扑存储
 - [x] 交互式拓扑可视化（G6 / force-graph / d3）

@@ -36,6 +36,9 @@ type ImpactRoutingConfig struct {
 	MinOwnerSeverity           string
 	DefaultStakeholderChannel  string
 	StakeholderDefaultReceiver string
+	SeverityDowngrade          map[string]string // owner severity → stakeholder severity
+	MaxHops                    int               // 0=仅 direct（hop0）；>=1 包含 indirect（hop1）
+	ExcludeTeamSelf            bool              // 不通知 owner 团队自身
 }
 
 // NewAlertRouter 创建告警路由器实例
@@ -101,7 +104,18 @@ func (r *AlertRouter) Route(ctx context.Context, a *alert_models.EnrichedAlert) 
 	// Stakeholder routing
 	if r.config.ImpactRouting.Enabled && len(a.Stakeholders) > 0 {
 		if severityToInt(result.Severity) <= severityToInt(r.config.ImpactRouting.MinOwnerSeverity) {
+			ownerTeam := a.Labels["team"]
+			if ownerTeam == "" {
+				ownerTeam = a.BusinessContext.Team
+			}
+			maxHops := r.config.ImpactRouting.MaxHops
 			for _, s := range a.Stakeholders {
+				if r.config.ImpactRouting.ExcludeTeamSelf && s.Team == ownerTeam {
+					continue
+				}
+				if s.ImpactLevel == "indirect" && maxHops < 1 {
+					continue
+				}
 				notice := alert_models.StakeholderNotice{
 					Team:     s.Team,
 					Channel:  r.config.ImpactRouting.DefaultStakeholderChannel,
@@ -127,6 +141,9 @@ func (r *AlertRouter) Route(ctx context.Context, a *alert_models.EnrichedAlert) 
 }
 
 func (r *AlertRouter) downgradeForStakeholder(ownerSev string) string {
+	if mapped, ok := r.config.ImpactRouting.SeverityDowngrade[ownerSev]; ok && mapped != "" {
+		return mapped
+	}
 	switch ownerSev {
 	case "critical":
 		return "error"

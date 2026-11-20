@@ -82,10 +82,39 @@ func buildDiagnosisSystemPrompt(prompt interfaces.DiagnosisPrompt, promptMgr *pr
 		buf.WriteString("\n\n")
 	}
 
-	buf.WriteString("You are a Kubernetes AIOps diagnosis engine. Analyze the provided alert and topology data to determine the root cause.\n\n")
-	buf.WriteString("In addition to root cause analysis, you MUST analyze business impact. Review the BUSINESS IMPACT CONTEXT section to identify directly and indirectly affected business applications. DIRECT impacts are apps owning the alerted Kubernetes resource. INDIRECT impacts are downstream apps accessed via the CallsApp dependency chain (max 2 hops). Consider each app's criticality when assessing risk level. Output your ENTIRE response in Chinese (中文).\n\n")
-	buf.WriteString("Your ENTIRE response must be a SINGLE JSON object containing ALL of these fields:\n")
-	buf.WriteString(`{
+	buf.WriteString(oneShotDiagnosisHeader)
+	buf.WriteString(diagnosisJSONContract)
+	renderDiagnosisContext(&buf, prompt)
+	return buf.String()
+}
+
+// buildAgentDiagnosisSystemPrompt Agent 模式系统提示：允许工具取数，最终输出 JSON。
+// 与单次路径共享上下文渲染与 JSON 契约，仅头部指令不同。
+func buildAgentDiagnosisSystemPrompt(prompt interfaces.DiagnosisPrompt, promptMgr *prompt.Manager) string {
+	var buf bytes.Buffer
+	if promptMgr != nil {
+		buf.WriteString(promptMgr.Render("default"))
+		buf.WriteString("\n\n")
+	}
+	buf.WriteString(agentDiagnosisHeader)
+	buf.WriteString(diagnosisJSONContract)
+	renderDiagnosisContext(&buf, prompt)
+	return buf.String()
+}
+
+const oneShotDiagnosisHeader = "You are a Kubernetes AIOps diagnosis engine. Analyze the provided alert and topology data to determine the root cause.\n\n" +
+	"In addition to root cause analysis, you MUST analyze business impact. Review the BUSINESS IMPACT CONTEXT section to identify directly and indirectly affected business applications. DIRECT impacts are apps owning the alerted Kubernetes resource. INDIRECT impacts are downstream apps accessed via the CallsApp dependency chain (max 2 hops). Consider each app's criticality when assessing risk level. Output your ENTIRE response in Chinese (中文).\n\n"
+
+const agentDiagnosisHeader = "You are a Kubernetes AIOps diagnosis engine with MCP tools. Investigate the root cause step by step: " +
+	"start from the alert and topology context below, then gather missing evidence with targeted tool calls — " +
+	"get_resource_metrics / query_metric_timeseries for metrics, get_pod_logs / get_pod_logs_es / get_error_logs for logs, " +
+	"query_topology for dependencies, search_similar_cases for historical incidents. " +
+	"Prefer few, targeted calls over exhaustive scanning; stop investigating once evidence supports a conclusion. " +
+	"You MUST also analyze business impact from the BUSINESS IMPACT CONTEXT section (DIRECT = apps owning the alerted resource, INDIRECT = downstream apps via CallsApp, max 2 hops). " +
+	"After investigation, your FINAL response must be ONLY the JSON object described below — no markdown fences, no preamble. ALL text values in Chinese (中文).\n\n"
+
+const diagnosisJSONContract = `Your final response must be a SINGLE JSON object containing ALL of these fields:
+{
   "root_cause": "string - the root cause analysis in Chinese",
   "confidence": 0.0-1.0,
   "evidence": ["array of strings in Chinese"],
@@ -106,72 +135,79 @@ func buildDiagnosisSystemPrompt(prompt interfaces.DiagnosisPrompt, promptMgr *pr
     "summary": "整体影响评估摘要（中文）",
     "riskLevel": "critical|high|medium|low"
   }
-}`)
-	buf.WriteString("\n\nGuidelines:\n- businessImpact.directImpacts and indirectImpacts MUST be arrays, NOT strings\n- If no business impact data is available, use empty arrays []\n- ALL text values (root_cause, evidence, descriptions, summary) MUST be in Chinese\n\n")
+}
 
-	fmt.Fprintf(&buf, "ALERT: %+v\n\n", prompt.Alert)
+Guidelines:
+- businessImpact.directImpacts and indirectImpacts MUST be arrays, NOT strings
+- If no business impact data is available, use empty arrays []
+- remediation.auto_fixable MUST always be false; execution decisions are made by the platform, not by you
+- ALL text values (root_cause, evidence, descriptions, summary) MUST be in Chinese
+
+`
+
+func renderDiagnosisContext(buf *bytes.Buffer, prompt interfaces.DiagnosisPrompt) {
+	fmt.Fprintf(buf, "ALERT: %+v\n\n", prompt.Alert)
 
 	if prompt.TopologySnapshot != nil {
-		fmt.Fprintf(&buf, "TOPOLOGY (%d nodes, %d edges):\n", len(prompt.TopologySnapshot.Nodes), len(prompt.TopologySnapshot.Edges))
+		fmt.Fprintf(buf, "TOPOLOGY (%d nodes, %d edges):\n", len(prompt.TopologySnapshot.Nodes), len(prompt.TopologySnapshot.Edges))
 		for _, n := range prompt.TopologySnapshot.Nodes {
-			fmt.Fprintf(&buf, "  Node: %s/%s (uid: %s, deleted: %t)\n", n.Kind, n.Name, n.UID, n.IsDeleted)
+			fmt.Fprintf(buf, "  Node: %s/%s (uid: %s, deleted: %t)\n", n.Kind, n.Name, n.UID, n.IsDeleted)
 		}
 		for _, e := range prompt.TopologySnapshot.Edges {
-			fmt.Fprintf(&buf, "  Edge: %s -[%s]-> %s\n", e.From, e.Type, e.To)
+			fmt.Fprintf(buf, "  Edge: %s -[%s]-> %s\n", e.From, e.Type, e.To)
 		}
-		fmt.Fprintln(&buf)
+		fmt.Fprintln(buf)
 	}
 
 	if prompt.ImpactAssessment != nil {
-		fmt.Fprintf(&buf, "IMPACT: severity=%s, blast_radius=%d\n",
+		fmt.Fprintf(buf, "IMPACT: severity=%s, blast_radius=%d\n",
 			prompt.ImpactAssessment.Severity,
 			prompt.ImpactAssessment.BlastRadius)
 		if prompt.ImpactAssessment.BusinessContext != "" {
-			fmt.Fprintf(&buf, "  Business context: %s\n", prompt.ImpactAssessment.BusinessContext)
+			fmt.Fprintf(buf, "  Business context: %s\n", prompt.ImpactAssessment.BusinessContext)
 		}
-		fmt.Fprintln(&buf)
+		fmt.Fprintln(buf)
 	}
 
 	if len(prompt.KnowledgeMatches) > 0 {
-		fmt.Fprintln(&buf, "KNOWLEDGE BASE MATCHES:")
+		fmt.Fprintln(buf, "KNOWLEDGE BASE MATCHES:")
 		for _, m := range prompt.KnowledgeMatches {
-			fmt.Fprintf(&buf, "  - %s: %s\n", m.Action, m.Description)
+			fmt.Fprintf(buf, "  - %s: %s\n", m.Action, m.Description)
 		}
-		fmt.Fprintln(&buf)
+		fmt.Fprintln(buf)
 	}
 
 	if len(prompt.RelatedAlerts) > 0 {
-		fmt.Fprintf(&buf, "RELATED ALERTS: %v\n", prompt.RelatedAlerts)
+		fmt.Fprintf(buf, "RELATED ALERTS: %v\n", prompt.RelatedAlerts)
 	}
 
 	if prompt.BusinessImpactContext != nil {
 		if biCtx, ok := prompt.BusinessImpactContext.(*BusinessImpactContext); ok && biCtx != nil {
-			fmt.Fprintln(&buf, "BUSINESS IMPACT CONTEXT:")
+			fmt.Fprintln(buf, "BUSINESS IMPACT CONTEXT:")
 			for _, app := range biCtx.DirectBusinessApps {
-				fmt.Fprintf(&buf, "  Direct: app=%s team=%s criticality=%s\n", app.AppName, app.Team, app.Criticality)
+				fmt.Fprintf(buf, "  Direct: app=%s team=%s criticality=%s\n", app.AppName, app.Team, app.Criticality)
 			}
 			if len(biCtx.DownstreamCallChain) > 0 {
-				fmt.Fprintln(&buf, "  Call chains (who depends on this app):")
+				fmt.Fprintln(buf, "  Call chains (who depends on this app):")
 				for _, call := range biCtx.DownstreamCallChain {
-					fmt.Fprintf(&buf, "    %s/%s -> %s/%s (hop=%d)\n",
+					fmt.Fprintf(buf, "    %s/%s -> %s/%s (hop=%d)\n",
 						call.Caller, call.CallerNS, call.Callee, call.CalleeNS, call.HopDistance)
 				}
 			}
-			fmt.Fprintln(&buf)
+			fmt.Fprintln(buf)
 		}
 	}
 	if prompt.BusinessAppCalls != nil {
-		fmt.Fprintln(&buf, "SERVICE CALL CHAINS:")
+		fmt.Fprintln(buf, "SERVICE CALL CHAINS:")
 		for _, up := range prompt.BusinessAppCalls.Upstreams {
-			fmt.Fprintf(&buf, "  Upstream: %s\n", up.AppName)
+			fmt.Fprintf(buf, "  Upstream: %s\n", up.AppName)
 		}
 		for _, down := range prompt.BusinessAppCalls.Downstreams {
-			fmt.Fprintf(&buf, "  Downstream: %s\n", down.AppName)
+			fmt.Fprintf(buf, "  Downstream: %s\n", down.AppName)
 		}
-		fmt.Fprintln(&buf)
+		fmt.Fprintln(buf)
 	}
 
-	return buf.String()
 }
 
 // buildDiagnosisSystemPromptFromPrompt is an alias for buildDiagnosisSystemPrompt,
@@ -253,6 +289,14 @@ func parseLLMResponse(content string) (*interfaces.LLMDiagnosisResult, error) {
 
 	var result interfaces.LLMDiagnosisResult
 	if err := json.Unmarshal([]byte(cleaned), &result); err != nil {
+		// Agent 最终输出可能带少量前后缀文本：截取首个 {...} 块重试
+		if start := strings.Index(cleaned, "{"); start >= 0 {
+			if end := strings.LastIndex(cleaned, "}"); end > start {
+				if err2 := json.Unmarshal([]byte(cleaned[start:end+1]), &result); err2 == nil {
+					return &result, nil
+				}
+			}
+		}
 		return nil, fmt.Errorf("failed to parse LLM response JSON: %w", err)
 	}
 	return &result, nil

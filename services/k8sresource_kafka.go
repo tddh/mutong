@@ -268,6 +268,13 @@ func (d *K8sResoureService) processKafkaMessage(unstructuredObj *unstructured.Un
 
 	switch eventType {
 	case "Added":
+		// 乱序防御：Deleted 先落库、Added 迟到时不得复活已删顶点
+		// （生产端按事件并发投递，同 UID 不保证入分区顺序）
+		if d.isAlreadyDeleted(string(unstructuredObj.GetUID())) {
+			d.logger.Debug("Skip added event for already-deleted resource",
+				zap.String("uid", string(unstructuredObj.GetUID())))
+			return true
+		}
 
 		resource := models.K8sResource{
 			Uid:            string(unstructuredObj.GetUID()),

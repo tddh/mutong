@@ -1,8 +1,27 @@
 # 重明 (Mutong) 待办事项
 
-> 最后更新：2026-11（安全加固与发布工程落地后复核：webhook 签名 / admin 门禁 / 导航数据驱动 / 前端测试框架已闭合；含此前的代码审计报告与竞品对标分析）
+> 最后更新：2026-11-20（全面评估后修复落地：声明式抑制/Stakeholder 路由/聚合接线、自动诊断 Agent 接入、P1 护栏批次；详见 CHANGELOG [Unreleased]）
 >
 > 版本级计划见 [ROADMAP.md](../ROADMAP.md)，安全修复明细见 [remediation-plan.md](remediation-plan.md)。
+
+---
+
+## 2026-11-20 评估修复已完成
+
+- [x] **P0-1 告警死配置接线**：`routing.inhibition/impactRouting/aggregation` 配置字段补齐并真实生效；声明式规则匹配器（source/target/变量/四种拓扑作用域/时间窗）+ `inhibition_records` 审计表；聚合器构造与启停接线；jsFilter 死代码删除
+- [x] **P0-2 自动诊断证据通路**：`WithEinoAgent` 接线（MCP 工具快照注入引擎），Agent 按需取指标/日志/相似案例；并发护栏 + 降级链；LLM `auto_fixable` 代码强制 false
+- [x] **P1 批次**：Added 复活守卫、复盘导出读存档（保留人工修正）+ embedding 条件更新、仪表盘真实计数、PD payload severity/dedup_key、抑制器竞态/索引泄漏/跨 ns 误抑制、执行器四处护栏（裸 Pod/容器名/资源量解析/审批并发+UUID 兼容）
+
+### 评估遗留（P2，需独立方案确认）
+
+- [ ] nGQL INSERT 路径全参数化（uid/name/kind/cluster 裸拼，CRD 自定义名攻击面）
+- [ ] SAT 分支补 user_uuid（enforce 下 SAT 访问非公开路由恒 403）
+- [ ] 登录 access_token 的 Bearer 等价（Bearer 分支补 sessions.Verify）
+- [ ] 置信度公式校准（关联告警兜底过宽，0.5+0.15+0.15 即跳过 LLM）
+- [ ] token 预算控制（contextWindow 配置从未使用）；prompt 注入过滤补中文模式
+- [ ] MTTD 真实计算；因果链推断引入时间先后/拓扑约束
+- [ ] 抑制状态外置（PG/Redis）——多副本 HA 前置，需独立架构方案
+- [ ] 版本化数据库迁移（替代 AutoMigrate）
 
 ---
 

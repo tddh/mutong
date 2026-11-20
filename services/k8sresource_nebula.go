@@ -353,15 +353,18 @@ func (d *K8sResoureService) ForceSyncResources() {
 	// 2. Get all UIDs from K8s API (all resource types via dynamic client)
 	k8sUIDs := make(map[string]bool)
 	totalGVRs := 0
+	listFailed := false
 
 	for _, ctxData := range d.cluster.K8sClusterClient {
 		if ctxData.RootRestConfig == nil {
+			listFailed = true
 			continue
 		}
 
 		dynamicClient, err := dynamic.NewForConfig(ctxData.RootRestConfig)
 		if err != nil {
 			d.logger.Error("Failed to create dynamic client for cluster", zap.Error(err))
+			listFailed = true
 			continue
 		}
 
@@ -386,6 +389,7 @@ func (d *K8sResoureService) ForceSyncResources() {
 			list, err := dynamicClient.Resource(gvr).Namespace("").List(context.TODO(), metav1.ListOptions{})
 			if err != nil {
 				d.logger.Warn("Force sync: skip GVR", zap.String("gvr", gvrStr), zap.Error(err))
+				listFailed = true
 				continue
 			}
 			totalGVRs++
@@ -401,6 +405,12 @@ func (d *K8sResoureService) ForceSyncResources() {
 
 	if totalGVRs == 0 {
 		d.logger.Warn("Force sync aborted: no GVRs registered yet, informer may not be ready")
+		return
+	}
+
+	// 任一 GVR List 失败时跳过标删：否则该类型活资源会被误判为孤儿
+	if listFailed {
+		d.logger.Warn("Force sync: GVR list failures detected, skipping delete marking to avoid false positives")
 		return
 	}
 

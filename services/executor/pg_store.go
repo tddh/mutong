@@ -22,6 +22,10 @@ type AuditLogStore interface {
 	GetByID(id string) (*ex.AuditLog, error)
 	// UpdateResult 按计划 ID 回写执行结果（执行后验证完成时更新消息与成功标志）
 	UpdateResult(planID string, success bool, message string) error
+	// MarkApproved 按审计 ID 回写审批人与执行结果（审批执行后同步原记录，防重复审批再次执行）
+	MarkApproved(id string, approver string, success bool, message string) error
+	// ReserveApproval 原子占位（仅当 approved_by 为空时成功），跨副本防双执行
+	ReserveApproval(id string, approver string) error
 }
 
 // memoryAuditLogStore wrapper to reuse existing in-memory store implementation
@@ -60,6 +64,14 @@ func (m *MemoryAuditLogStore) GetByID(id string) (*ex.AuditLog, error) {
 
 func (m *MemoryAuditLogStore) UpdateResult(planID string, success bool, message string) error {
 	return m.inner.UpdateResult(planID, success, message)
+}
+
+func (m *MemoryAuditLogStore) MarkApproved(id string, approver string, success bool, message string) error {
+	return m.inner.MarkApproved(id, approver, success, message)
+}
+
+func (m *MemoryAuditLogStore) ReserveApproval(id string, approver string) error {
+	return m.inner.ReserveApproval(id, approver)
 }
 
 // postgresAuditStore implements AuditLogStore using PostgreSQL via GORM
@@ -268,4 +280,30 @@ func (s *PostgresAuditStore) UpdateResult(planID string, success bool, message s
 	}
 	return s.db.Model(&auditLogModel{}).Where("plan_id = ?", planID).
 		Updates(map[string]interface{}{"success": success, "result": message}).Error
+}
+
+func (s *PostgresAuditStore) MarkApproved(id string, approver string, success bool, message string) error {
+	numID, err := strconv.Atoi(strings.TrimPrefix(id, "audit-"))
+	if err != nil {
+		return fmt.Errorf("invalid audit id %q: %w", id, err)
+	}
+	return s.db.Model(&auditLogModel{}).Where("id = ?", numID).
+		Updates(map[string]interface{}{"approved_by": approver, "success": success, "result": message}).Error
+}
+
+func (s *PostgresAuditStore) ReserveApproval(id string, approver string) error {
+	numID, err := strconv.Atoi(strings.TrimPrefix(id, "audit-"))
+	if err != nil {
+		return fmt.Errorf("invalid audit id %q: %w", id, err)
+	}
+	res := s.db.Model(&auditLogModel{}).
+		Where("id = ? AND (approved_by = '' OR approved_by IS NULL)", numID).
+		Update("approved_by", approver)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return fmt.Errorf("audit %s already approved", id)
+	}
+	return nil
 }

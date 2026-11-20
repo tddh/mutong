@@ -18,6 +18,9 @@ type StatsController struct {
 	graphDB   interfaces.GraphDB
 	svc       *services.K8sResoureService
 	sanitizer *services.NGQLSanitizer
+
+	alertStatsFn       func() (active, suppressed int64)
+	inspectionIssuesFn func() int64
 }
 
 func NewStatsController(logger *zap.Logger, db interfaces.GraphDB, svc *services.K8sResoureService) *StatsController {
@@ -29,11 +32,33 @@ func NewStatsController(logger *zap.Logger, db interfaces.GraphDB, svc *services
 	}
 }
 
+// WithAlertStats 注入告警计数来源（活跃数 / 累计抑制数）
+func (c *StatsController) WithAlertStats(fn func() (active, suppressed int64)) *StatsController {
+	c.alertStatsFn = fn
+	return c
+}
+
+// WithInspectionStats 注入巡检异常计数来源
+func (c *StatsController) WithInspectionStats(fn func() int64) *StatsController {
+	c.inspectionIssuesFn = fn
+	return c
+}
+
 func (c *StatsController) GetOverview(ctx *gin.Context) {
 	stats := make(map[string]interface{})
 	stats["resources"] = c.getResourceCounts()
-	stats["alerts"] = map[string]int64{"active": 0}
-	stats["inspection"] = map[string]int64{"issues": 0}
+
+	var active, suppressed int64
+	if c.alertStatsFn != nil {
+		active, suppressed = c.alertStatsFn()
+	}
+	stats["alerts"] = map[string]int64{"active": active, "suppressed": suppressed}
+
+	var issues int64
+	if c.inspectionIssuesFn != nil {
+		issues = c.inspectionIssuesFn()
+	}
+	stats["inspection"] = map[string]int64{"issues": issues}
 	ctx.JSON(http.StatusOK, stats)
 }
 

@@ -22,9 +22,20 @@ alert:
       warning: "slack"
       info: "slack"
 
-    # 声明式抑制规则
+    # 声明式抑制规则（已生效：source/target 条件 + topologyScope + timeWindow，
+    # 规则抑制决策落 inhibition_records 审计表）
     inhibition:
       rules: []
+      # 示例：节点故障抑制其上 Pod 的衍生告警
+      # rules:
+      #   - name: "node-suppress-pods"
+      #     source:
+      #       resourceType: "Node"
+      #       severity: ["critical", "error"]
+      #     target:
+      #       resourceType: "Pod"
+      #     topologyScope: "same_node"   # same_node / same_owner / calls_app_upstream / calls_app_downstream
+      #     timeWindow: 300
       exceptions:
         severity: ["critical"]
         criticality: ["P0"]
@@ -43,8 +54,9 @@ alert:
       maxStakeholderHops: 1
       excludeTeamSelf: true
 
-    # 告警分组
+    # 告警分组（enabled 开启后按组聚合通知，与单条通知并存）
     aggregation:
+      enabled: true
       groupBy: ["alertname", "namespace"]
       groupWait: 10s
       groupInterval: 30s

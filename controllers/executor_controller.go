@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -25,6 +26,8 @@ type ExecutorController struct {
 	exec   *executorpkg.K8sExecutor
 	cfg    *config.Config
 	engine *diagEngine.Engine
+
+	approvalMu sync.Mutex // 审批读-改-执串行化，防并发双执行
 }
 
 func NewExecutorController(logger *zap.Logger, exec *executorpkg.K8sExecutor, cfg *config.Config, diagEng *diagEngine.Engine) *ExecutorController {
@@ -103,13 +106,18 @@ func (c *ExecutorController) approveAudit(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "audit id is required"})
 		return
 	}
-	// 审计列表返回的 ID 形如 "audit-<dbid>"，底层按数字主键查询
-	numID, err := strconv.Atoi(strings.TrimPrefix(id, "audit-"))
+
+	c.approvalMu.Lock()
+	defer c.approvalMu.Unlock()
+
+	// 内存存储 ID 为 audit-<uuid>，PG 存储为 audit-<数字>：先按原始 ID 查，
+	// 失败再按数字主键查，兼容两种存储
+	auditLog, err := c.exec.GetAuditLogByID(id)
 	if err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid audit id: " + id})
-		return
+		if numID, e2 := strconv.Atoi(strings.TrimPrefix(id, "audit-")); e2 == nil {
+			auditLog, err = c.exec.GetAuditLogByID(strconv.Itoa(numID))
+		}
 	}
-	auditLog, err := c.exec.GetAuditLogByID(strconv.Itoa(numID))
 	if err != nil {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "audit log not found: " + id})
 		return
@@ -144,12 +152,21 @@ func (c *ExecutorController) approveAudit(ctx *gin.Context) {
 		zap.String("target", plan.Target),
 		zap.String("approved_by", approver))
 
+	// 执行前原子占位：跨副本并发审批只有一个能成功（PG 条件更新 / 内存锁内检查）
+	if reserveErr := c.exec.ReserveAuditApproval(id, approver); reserveErr != nil {
+		ctx.JSON(http.StatusConflict, gin.H{"error": "该计划已被审批: " + reserveErr.Error()})
+		return
+	}
+
 	res, execErr := c.exec.Execute(ctx.Request.Context(), plan)
 	if execErr != nil {
 		// 执行层业务拒绝（护栏、K8s 拒绝等）：作为执行结果返回，不是接口错误
 		c.logger.Warn("Approved plan execution rejected", zap.Error(execErr), zap.String("plan_id", plan.ID))
-		ctx.JSON(http.StatusOK, exModel.ExecutionResult{Success: false, Message: "执行被拒绝，详见执行审计日志", Timestamp: time.Now()})
-		return
+		res = &exModel.ExecutionResult{Success: false, Message: "执行被拒绝，详见执行审计日志", Timestamp: time.Now()}
+	}
+	// 同步回写原记录审批态：重复审批将命中 ApprovedBy 冲突，而非再次执行
+	if markErr := c.exec.MarkAuditApproved(id, approver, res.Success, res.Message); markErr != nil {
+		c.logger.Error("Failed to mark audit approved", zap.String("audit_id", id), zap.Error(markErr))
 	}
 	ctx.JSON(http.StatusOK, res)
 }

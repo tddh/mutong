@@ -108,6 +108,15 @@ AlertService.Process → processSingleAlert（并发处理每条告警）
    enricher.Enrich(2s 超时，失败降级) → suppressor.CheckSuppression → router.Route
    → storage.Save → aggregator.Add → notifier.Notify（未抑制时）
    → go autoDiagnosisPipeline.OnAlertProcessed
+
+抑制检查顺序（suppressor.CheckSuppression）：severity 豁免 → criticality 豁免
+   → 拓扑路径抑制 → 声明式规则（routing.inhibition.rules：source/target 条件
+   + ${source.xxx} 变量 + topologyScope + timeWindow，first match wins）
+   → 因果链抑制（BusinessApp 索引）。规则抑制决策落 inhibition_records 审计表。
+聚合器按 routing.aggregation（groupBy/groupWait/groupInterval）构造并随服务启动，
+FlushReady 按组龄过滤后分组通知；Stop 时随 AlertService.Stop 一并停止。
+Stakeholder 路由由 routing.impactRouting 配置驱动（开关/severity 降级映射/
+最大跳数/排除本团队/通知去重间隔），渠道支持 Slack 与钉钉。
    ▼
 AutoDiagnosisPipeline（executor.enabled 且 AlertService 就绪时装配）
    入队（满则丢弃并告警日志）→ ShouldAutoDiagnose：
@@ -119,7 +128,7 @@ AutoDiagnosisPipeline（executor.enabled 且 AlertService 就绪时装配）
         └ shouldAuto=false → RecordAudit（"pending approval"，等待人工审批）
 ```
 
-**诊断引擎双路径**（`services/diagnosis/engine.go`）：先跑规则根因分析（`analyzeRootCause`，按 Pod/Node/Deployment/Service 分支）+ `ContextCollector` 并行采集（拓扑、指标、日志、关联告警、知识库/向量检索，信号量默认 4）；加权置信度低于 `diagnosis.confidenceThreshold` 且配置了 LLM 时，走 Eino ReAct Agent（失败回退 HTTP provider，再失败回退纯规则路径）。
+**诊断引擎双路径**（`services/diagnosis/engine.go`）：先跑规则根因分析（`analyzeRootCause`，按 Pod/Node/Deployment/Service 分支）+ `ContextCollector` 并行采集（拓扑、指标、日志、关联告警、知识库/向量检索，信号量默认 4）；加权置信度低于 `diagnosis.confidenceThreshold` 且配置了 LLM 时，走 Eino ReAct Agent（失败回退 HTTP provider，再失败回退纯规则路径）。Agent 由 `NewDiagnosisController.wireDiagnosisAgent` 在控制器构造时注入引擎（`WithEinoAgent`），携带 MCP 工具快照（构造时刻的只读工具集；后续注入的执行类/外部搜索工具不进入自动诊断 Agent），按需查询指标/日志/相似案例；并发槽位上限 2，饱和时回落单次 `Generate`。LLM 返回的 `auto_fixable` 在引擎侧代码强制为 false（`engine.go` LLM 分支），自动执行授权只来自规则/知识库侧标记 + 执行器配置门禁。
 
 **执行门禁**（`services/executor/executor.go`）：
 

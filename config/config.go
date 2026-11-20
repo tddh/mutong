@@ -590,6 +590,7 @@ func (c *Config) migrateDiagnosisTables() error {
 		&diagnosis_model.StatsModel{},
 		&diagnosis_model.FaultReportVector{},
 		&alert_model.StatsModel{},
+		&alert_model.InhibitionRecord{},
 		&retrospective_model.PostmortemModel{},
 		&retrospective_model.DecisionRecord{},
 		&retrospective_model.IncidentKnowledge{},
@@ -1199,23 +1200,31 @@ func (c *Config) InitAlertService(bizCtxProvider interfaces.BusinessContextProvi
 		}
 	}
 
+	suppressionCfg := alert_service.SuppressionConfig{
+		TimeWindowSeconds:     c.Alert.Suppressor.TimeWindowSeconds,
+		MaxDepth:              c.Alert.Suppressor.MaxDepth,
+		SeverityExceptions:    mergeStringLists(c.Alert.Suppressor.SeverityExceptions, c.Alert.Routing.Inhibition.Exceptions.Severity),
+		CriticalityExceptions: mergeStringLists(c.Alert.Suppressor.CriticalityExceptions, c.Alert.Routing.Inhibition.Exceptions.Criticality),
+		MaxAlertAgeMinutes:    c.Alert.Suppressor.MaxAlertAgeMinutes,
+		CleanupIntervalSec:    c.Alert.Suppressor.CleanupIntervalSec,
+	}
 	suppressor, err := alert_service.NewAlertSuppressor(
 		c.GetLogger(),
 		c.GetGraphDB(),
-		nil,
-		alert_service.SuppressionConfig{
-			TimeWindowSeconds:     c.Alert.Suppressor.TimeWindowSeconds,
-			MaxDepth:              c.Alert.Suppressor.MaxDepth,
-			SeverityExceptions:    c.Alert.Suppressor.SeverityExceptions,
-			CriticalityExceptions: c.Alert.Suppressor.CriticalityExceptions,
-			MaxAlertAgeMinutes:    c.Alert.Suppressor.MaxAlertAgeMinutes,
-			CleanupIntervalSec:    c.Alert.Suppressor.CleanupIntervalSec,
-		},
+		convertInhibitionRules(c.Alert.Routing.Inhibition.Rules),
+		suppressionCfg,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create alert suppressor: %w", err)
 	}
 
+	impactRouting := c.Alert.Routing.ImpactRouting
+	// 缺省 1 跳（含 indirect）：enricher 当前只产 indirect 级别，
+	// 缺省 0 会静默关闭全部 stakeholder 通知；显式配 0 表示仅 direct
+	maxHops := 1
+	if impactRouting.MaxStakeholderHops != nil {
+		maxHops = *impactRouting.MaxStakeholderHops
+	}
 	router := alert_service.NewAlertRouter(c.GetLogger(), alert_service.RoutingConfig{
 		DefaultReceiver:        c.Alert.Routing.DefaultReceiver,
 		DefaultChannel:         c.Alert.Routing.DefaultChannel,
@@ -1225,20 +1234,32 @@ func (c *Config) InitAlertService(bizCtxProvider interfaces.BusinessContextProvi
 		BusinessContextRouting: c.Alert.Routing.BusinessContextRouting,
 		ServiceRouting:         c.Alert.Routing.ServiceRouting,
 		SeverityChannelRules:   c.Alert.Routing.SeverityChannelRules,
+		ImpactRouting: alert_service.ImpactRoutingConfig{
+			Enabled:                    impactRouting.Enabled,
+			MinOwnerSeverity:           impactRouting.MinOwnerSeverity,
+			DefaultStakeholderChannel:  impactRouting.DefaultStakeholderChannel,
+			StakeholderDefaultReceiver: impactRouting.StakeholderDefaultReceiver,
+			SeverityDowngrade:          impactRouting.StakeholderSeverityDowngrade,
+			MaxHops:                    maxHops,
+			ExcludeTeamSelf:            impactRouting.ExcludeTeamSelf,
+		},
 	})
 
 	notifier := alert_service.NewAlertNotifier(c.GetLogger(), alert_service.NotifierConfig{
-		SlackWebhookURL: c.Alert.Notifier.SlackWebhookURL,
-		PagerDutyAPIKey: c.Alert.Notifier.PagerDutyAPIKey,
-		DingTalkWebhook: c.Alert.Notifier.DingTalkWebhook,
-		EmailConfig:     convertEmailConfig(c.Alert.Notifier.EmailConfig),
-		ChannelEnabled:  c.Alert.Notifier.ChannelEnabled,
+		SlackWebhookURL:           c.Alert.Notifier.SlackWebhookURL,
+		PagerDutyAPIKey:           c.Alert.Notifier.PagerDutyAPIKey,
+		DingTalkWebhook:           c.Alert.Notifier.DingTalkWebhook,
+		EmailConfig:               convertEmailConfig(c.Alert.Notifier.EmailConfig),
+		ChannelEnabled:            c.Alert.Notifier.ChannelEnabled,
+		StakeholderRepeatInterval: impactRouting.StakeholderRepeatInterval,
 	})
 
 	storage, err := c.initAlertStorage()
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize alert storage: %w", err)
 	}
+
+	aggregator := buildAlertAggregator(c.Alert.Routing.Aggregation)
 
 	alertService := alert_service.NewAlertService(
 		c.GetLogger(),
@@ -1248,7 +1269,7 @@ func (c *Config) InitAlertService(bizCtxProvider interfaces.BusinessContextProvi
 		router,
 		notifier,
 		storage,
-		nil,
+		aggregator,
 	)
 
 	cleanupInterval := time.Duration(c.Alert.Cleanup.CleanupInterval) * time.Hour
@@ -1262,6 +1283,7 @@ func (c *Config) InitAlertService(bizCtxProvider interfaces.BusinessContextProvi
 	alertService.WithCleanupConfig(cleanupInterval, retentionDuration)
 	alertService.WithDB(c.DB)
 	alertService.StartCleanupScheduler()
+	alertService.StartAggregator()
 
 	// 注入外部告警源配置
 	alertSources := make(map[string]*alert_model.AlertSource)
@@ -1296,6 +1318,72 @@ func (c *Config) initAlertStorage() (alert_interfaces.AlertStorage, error) {
 	default:
 		return nil, fmt.Errorf("unsupported alert storage type: %s", storageType)
 	}
+}
+
+// convertInhibitionRules 将 YAML 声明式抑制规则转换为服务层表示
+func convertInhibitionRules(rules []AlertInhibitionRule) []alert_service.InhibitionRule {
+	if len(rules) == 0 {
+		return nil
+	}
+	out := make([]alert_service.InhibitionRule, 0, len(rules))
+	for _, r := range rules {
+		// 无任何 source/target 条件的规则会抑制一切，视为非法配置跳过
+		hasCond := r.Source.ResourceType != "" || r.Source.ServiceType != "" || len(r.Source.Severity) > 0 ||
+			r.Target.ResourceType != "" || len(r.Target.AlertLabels) > 0
+		if !hasCond {
+			continue
+		}
+		out = append(out, alert_service.InhibitionRule{
+			Name: r.Name,
+			Source: alert_service.InhibitionSource{
+				ResourceType: r.Source.ResourceType,
+				ServiceType:  r.Source.ServiceType,
+				Severity:     r.Source.Severity,
+			},
+			Target: alert_service.InhibitionTarget{
+				ResourceType: r.Target.ResourceType,
+				AlertLabels:  r.Target.AlertLabels,
+			},
+			TopologyScope: r.TopologyScope,
+			TimeWindow:    r.TimeWindow,
+		})
+	}
+	return out
+}
+
+// mergeStringLists 合并两个字符串列表并去重（suppressor 与 inhibition.exceptions 双入口）
+func mergeStringLists(a, b []string) []string {
+	seen := make(map[string]struct{}, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for _, list := range [][]string{a, b} {
+		for _, v := range list {
+			if _, ok := seen[v]; ok {
+				continue
+			}
+			seen[v] = struct{}{}
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// buildAlertAggregator 按 routing.aggregation 构建分组聚合器；未启用时返回 nil。
+// groupWait/groupInterval 解析失败时回落 10s/30s（与 example 默认一致）。
+func buildAlertAggregator(cfg AlertAggregation) *alert_service.AlertAggregator {
+	if !cfg.Enabled {
+		return nil
+	}
+	groupWait, err := time.ParseDuration(cfg.GroupWait)
+	if err != nil || groupWait < 0 {
+		groupWait = 10 * time.Second
+	}
+	groupInterval, err := time.ParseDuration(cfg.GroupInterval)
+	if err != nil || groupInterval <= 0 {
+		groupInterval = 30 * time.Second
+	}
+	return alert_service.NewAlertAggregator(groupInterval).
+		WithGroupBy(cfg.GroupBy).
+		WithGroupWait(groupWait)
 }
 
 // convertEmailConfig 转换邮件配置

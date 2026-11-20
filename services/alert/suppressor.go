@@ -2,7 +2,6 @@ package alert
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"sync"
 	"time"
@@ -22,7 +21,8 @@ type AlertSuppressor struct {
 	bizAppAlertIndex map[string]map[string]struct{}
 	indexMu          sync.RWMutex
 	config           SuppressionConfig
-	lastCleanup      time.Time
+	inhibitionRules  []InhibitionRule
+	lastCleanup      time.Time // 由 activeMu 保护
 }
 
 // SuppressorStatus 表示抑制器状态
@@ -67,7 +67,7 @@ type SuppressionConfig struct {
 func NewAlertSuppressor(
 	logger interfaces.Logger,
 	graphDB interfaces.GraphDB,
-	ruleChainDefs []string,
+	inhibitionRules []InhibitionRule,
 	config SuppressionConfig,
 ) (alert_interfaces.AlertSuppressor, error) {
 	suppressor := &AlertSuppressor{
@@ -76,6 +76,7 @@ func NewAlertSuppressor(
 		activeAlerts:     make(map[string]*alert_models.EnrichedAlert),
 		bizAppAlertIndex: make(map[string]map[string]struct{}),
 		config:           config,
+		inhibitionRules:  inhibitionRules,
 	}
 
 	// Apply defaults for zero values
@@ -136,6 +137,17 @@ func (s *AlertSuppressor) CheckSuppression(ctx context.Context, a *alert_models.
 		return result, nil
 	}
 
+	if match := s.checkInhibitionRules(a); match != nil {
+		result.IsSuppressed = true
+		result.SuppressionReason = inhibitionReason(match)
+		result.SuppressedBy = []string{match.SourceFingerprint}
+		s.logger.Debug("alert suppressed by inhibition rule",
+			zap.String("fingerprint", a.Fingerprint),
+			zap.String("rule", match.RuleName),
+			zap.String("source", match.SourceFingerprint))
+		return result, nil
+	}
+
 	if suppressed, reason := s.checkCausalSuppression(a); suppressed {
 		result.IsSuppressed = true
 		result.SuppressionReason = reason
@@ -146,6 +158,20 @@ func (s *AlertSuppressor) CheckSuppression(ctx context.Context, a *alert_models.
 	}
 
 	return result, nil
+}
+
+// checkInhibitionRules 声明式规则检查（手册 §5：source/target 条件 + topologyScope + timeWindow）
+func (s *AlertSuppressor) checkInhibitionRules(a *alert_models.EnrichedAlert) *inhibitionMatch {
+	if len(s.inhibitionRules) == 0 {
+		return nil
+	}
+	s.activeMu.RLock()
+	active := make([]*alert_models.EnrichedAlert, 0, len(s.activeAlerts))
+	for _, alert := range s.activeAlerts {
+		active = append(active, alert)
+	}
+	s.activeMu.RUnlock()
+	return evaluateInhibitionRules(a, active, s.inhibitionRules, s.config.TimeWindowSeconds)
 }
 
 // checkTopologySuppression 检查拓扑抑制规则
@@ -163,7 +189,7 @@ func (s *AlertSuppressor) checkTopologySuppression(a *alert_models.EnrichedAlert
 
 	for i := 0; i < maxDepth; i++ {
 		parent := path[i]
-		parentAlerts := s.getParentAlerts(parent.Type, parent.Name)
+		parentAlerts := s.getParentAlerts(parent.Type, parent.Name, a.Namespace)
 		for _, parentAlert := range parentAlerts {
 			// 跳过自身：告警不应抑制自己（自身已先登记进活跃表，按节点匹配会命中自己）
 			if parentAlert.Fingerprint == a.Fingerprint {
@@ -201,14 +227,20 @@ func (s *AlertSuppressor) isCriticalityException(a *alert_models.EnrichedAlert) 
 	return false
 }
 
-// getParentAlerts 获取父节点的活跃告警
-func (s *AlertSuppressor) getParentAlerts(resourceType, resourceName string) []*alert_models.EnrichedAlert {
+// getParentAlerts 获取父节点的活跃告警（Node 为集群级资源不限 namespace，
+// 其余资源要求同 namespace，避免跨 ns 同名误抑制）
+func (s *AlertSuppressor) getParentAlerts(resourceType, resourceName, namespace string) []*alert_models.EnrichedAlert {
 	s.activeMu.RLock()
 	defer s.activeMu.RUnlock()
 	var alerts []*alert_models.EnrichedAlert
 	for _, alert := range s.activeAlerts {
-		if (resourceType == "Node" && alert.NodeName == resourceName) ||
-			(alert.ResourceType == resourceType && alert.ResourceName == resourceName) {
+		if resourceType == "Node" {
+			if alert.NodeName == resourceName || (alert.ResourceType == "Node" && alert.ResourceName == resourceName) {
+				alerts = append(alerts, alert)
+			}
+			continue
+		}
+		if alert.ResourceType == resourceType && alert.ResourceName == resourceName && alert.Namespace == namespace {
 			alerts = append(alerts, alert)
 		}
 	}
@@ -287,148 +319,20 @@ func (s *AlertSuppressor) evictStaleAlerts() {
 		interval = 60
 	}
 
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+
 	if time.Since(s.lastCleanup) < time.Duration(interval)*time.Second {
 		return
 	}
-
-	s.activeMu.Lock()
-	defer s.activeMu.Unlock()
 
 	cutoff := time.Now().Add(-time.Duration(maxAge) * time.Minute)
 	for fp, alert := range s.activeAlerts {
 		if alert.StartsAt.Before(cutoff) {
 			delete(s.activeAlerts, fp)
+			// 同步清理业务索引，否则过期下游告警会永久误抑制上游
+			s.removeFromBizAppIndex(alert)
 		}
 	}
 	s.lastCleanup = time.Now()
-}
-
-// DefaultSuppressionRuleChain 默认的抑制规则链定义
-var DefaultSuppressionRuleChain = `{
-	"ruleChain": {
-		"id": "alert_suppression",
-		"name": "告警抑制规则链",
-		"root": true
-	},
-	"metadata": {
-		"nodes": [
-			{
-				"id": "s1",
-				"type": "jsFilter",
-				"name": "检查是否为Pod告警",
-				"configuration": {
-					"jsScript": "return msg.resourceType === 'Pod' && msg.status === 'firing';"
-				}
-			}
-		],
-		"connections": []
-	}
-}`
-
-// SuppressionRuleBuilder 抑制规则构建器
-type SuppressionRuleBuilder struct {
-	ruleChainID string
-	conditions  []SuppressionCondition
-}
-
-// SuppressionCondition 抑制条件
-type SuppressionCondition struct {
-	ParentResourceType string
-	ParentAlertNames   []string
-	ChildResourceType  string
-	ChildAlertNames    []string
-}
-
-// NewSuppressionRuleBuilder 创建抑制规则构建器
-func NewSuppressionRuleBuilder(ruleChainID string) *SuppressionRuleBuilder {
-	return &SuppressionRuleBuilder{
-		ruleChainID: ruleChainID,
-		conditions:  []SuppressionCondition{},
-	}
-}
-
-// AddCondition 添加抑制条件
-func (b *SuppressionRuleBuilder) AddCondition(
-	parentType string,
-	parentAlertNames []string,
-	childType string,
-	childAlertNames []string,
-) *SuppressionRuleBuilder {
-	b.conditions = append(b.conditions, SuppressionCondition{
-		ParentResourceType: parentType,
-		ParentAlertNames:   parentAlertNames,
-		ChildResourceType:  childType,
-		ChildAlertNames:    childAlertNames,
-	})
-	return b
-}
-
-// Build 构建规则链 JSON
-func (b *SuppressionRuleBuilder) Build() (string, error) {
-	ruleChain := map[string]interface{}{
-		"ruleChain": map[string]interface{}{
-			"id":   b.ruleChainID,
-			"name": "抑制规则链",
-			"root": true,
-		},
-		"metadata": map[string]interface{}{
-			"nodes":       b.buildNodes(),
-			"connections": b.buildConnections(),
-		},
-	}
-
-	data, err := json.MarshalIndent(ruleChain, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("failed to build rule chain: %w", err)
-	}
-
-	return string(data), nil
-}
-
-func (b *SuppressionRuleBuilder) buildNodes() []map[string]interface{} {
-	var nodes []map[string]interface{}
-
-	for i, cond := range b.conditions {
-		parentNode := map[string]interface{}{
-			"id":   fmt.Sprintf("parent_%d", i),
-			"type": "jsFilter",
-			"name": fmt.Sprintf("检查%s告警", cond.ParentResourceType),
-			"configuration": map[string]interface{}{
-				"jsScript": fmt.Sprintf(
-					"return msg.resourceType === '%s' && msg.status === 'firing';",
-					cond.ParentResourceType,
-				),
-			},
-		}
-		nodes = append(nodes, parentNode)
-
-		childNode := map[string]interface{}{
-			"id":   fmt.Sprintf("child_%d", i),
-			"type": "jsFilter",
-			"name": fmt.Sprintf("抑制%s告警", cond.ChildResourceType),
-			"configuration": map[string]interface{}{
-				"jsScript": fmt.Sprintf(
-					"return msg.resourceType === '%s' && msg.status === 'firing';",
-					cond.ChildResourceType,
-				),
-			},
-		}
-		nodes = append(nodes, childNode)
-	}
-
-	return nodes
-}
-
-func (b *SuppressionRuleBuilder) buildConnections() []map[string]interface{} {
-	var connections []map[string]interface{}
-
-	for i := range b.conditions {
-		connections = append(connections, map[string]interface{}{
-			"fromId": fmt.Sprintf("parent_%d", i),
-			"toId":   fmt.Sprintf("child_%d", i),
-			"type":   "True",
-		})
-	}
-
-	return connections
 }

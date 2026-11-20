@@ -212,14 +212,72 @@ type AlertStorage struct {
 
 // AlertRouting 告警路由配置
 type AlertRouting struct {
-	DefaultReceiver        string            `yaml:"defaultReceiver" json:"defaultReceiver"`
-	DefaultChannel         string            `yaml:"defaultChannel" json:"defaultChannel"`
-	DefaultSeverity        string            `yaml:"defaultSeverity" json:"defaultSeverity"`
-	SeverityMapping        map[string]int    `yaml:"severityMapping" json:"severityMapping"`
-	TeamRouting            map[string]string `yaml:"teamRouting" json:"teamRouting"`
-	BusinessContextRouting map[string]string `yaml:"businessContextRouting" json:"businessContextRouting"`
-	ServiceRouting         map[string]string `yaml:"serviceRouting" json:"serviceRouting"`
-	SeverityChannelRules   map[string]string `yaml:"severityChannelRules" json:"severityChannelRules"`
+	DefaultReceiver        string             `yaml:"defaultReceiver" json:"defaultReceiver"`
+	DefaultChannel         string             `yaml:"defaultChannel" json:"defaultChannel"`
+	DefaultSeverity        string             `yaml:"defaultSeverity" json:"defaultSeverity"`
+	SeverityMapping        map[string]int     `yaml:"severityMapping" json:"severityMapping"`
+	TeamRouting            map[string]string  `yaml:"teamRouting" json:"teamRouting"`
+	BusinessContextRouting map[string]string  `yaml:"businessContextRouting" json:"businessContextRouting"`
+	ServiceRouting         map[string]string  `yaml:"serviceRouting" json:"serviceRouting"`
+	SeverityChannelRules   map[string]string  `yaml:"severityChannelRules" json:"severityChannelRules"`
+	Inhibition             AlertInhibition    `yaml:"inhibition" json:"inhibition"`
+	ImpactRouting          AlertImpactRouting `yaml:"impactRouting" json:"impactRouting"`
+	Aggregation            AlertAggregation   `yaml:"aggregation" json:"aggregation"`
+}
+
+// AlertInhibition 声明式抑制规则配置
+type AlertInhibition struct {
+	Rules      []AlertInhibitionRule     `yaml:"rules" json:"rules"`
+	Exceptions AlertInhibitionExceptions `yaml:"exceptions" json:"exceptions"`
+}
+
+// AlertInhibitionExceptions 抑制豁免（与 suppressor.severityExceptions 合并生效）
+type AlertInhibitionExceptions struct {
+	Severity    []string `yaml:"severity" json:"severity"`
+	Criticality []string `yaml:"criticality" json:"criticality"`
+}
+
+// AlertInhibitionRule 单条声明式抑制规则：source 条件全部满足 + target 条件全部满足
+// + topologyScope 内存在 source 告警 → 抑制 target 告警
+type AlertInhibitionRule struct {
+	Name          string                `yaml:"name" json:"name"`
+	Source        AlertInhibitionSource `yaml:"source" json:"source"`
+	Target        AlertInhibitionTarget `yaml:"target" json:"target"`
+	TopologyScope string                `yaml:"topologyScope" json:"topologyScope"`
+	TimeWindow    int                   `yaml:"timeWindow" json:"timeWindow"`
+}
+
+// AlertInhibitionSource 抑制源（根因告警）匹配条件
+type AlertInhibitionSource struct {
+	ResourceType string   `yaml:"resourceType" json:"resourceType"`
+	ServiceType  string   `yaml:"serviceType" json:"serviceType"`
+	Severity     []string `yaml:"severity" json:"severity"`
+}
+
+// AlertInhibitionTarget 被抑制方（衍生告警）匹配条件，alertLabels 值支持 ${source.xxx} 变量
+type AlertInhibitionTarget struct {
+	ResourceType string            `yaml:"resourceType" json:"resourceType"`
+	AlertLabels  map[string]string `yaml:"alertLabels" json:"alertLabels"`
+}
+
+// AlertImpactRouting Stakeholder 影响通知配置
+type AlertImpactRouting struct {
+	Enabled                      bool              `yaml:"enabled" json:"enabled"`
+	MinOwnerSeverity             string            `yaml:"minOwnerSeverity" json:"minOwnerSeverity"`
+	DefaultStakeholderChannel    string            `yaml:"defaultStakeholderChannel" json:"defaultStakeholderChannel"`
+	StakeholderDefaultReceiver   string            `yaml:"stakeholderDefaultReceiver" json:"stakeholderDefaultReceiver"`
+	StakeholderRepeatInterval    int               `yaml:"stakeholderRepeatInterval" json:"stakeholderRepeatInterval"`
+	StakeholderSeverityDowngrade map[string]string `yaml:"stakeholderSeverityDowngrade" json:"stakeholderSeverityDowngrade"`
+	MaxStakeholderHops           *int              `yaml:"maxStakeholderHops" json:"maxStakeholderHops"`
+	ExcludeTeamSelf              bool              `yaml:"excludeTeamSelf" json:"excludeTeamSelf"`
+}
+
+// AlertAggregation 告警分组配置（groupWait/groupInterval 支持 Go duration 字符串）
+type AlertAggregation struct {
+	Enabled       bool     `yaml:"enabled" json:"enabled"`
+	GroupBy       []string `yaml:"groupBy" json:"groupBy"`
+	GroupWait     string   `yaml:"groupWait" json:"groupWait"`
+	GroupInterval string   `yaml:"groupInterval" json:"groupInterval"`
 }
 
 // AlertNotifier 告警通知配置

@@ -60,7 +60,7 @@ func NewPostgresAlertStorage(logger interfaces.Logger, db *gorm.DB) (alert_inter
 		db:     db,
 	}
 
-	if err := db.AutoMigrate(&AlertModel{}); err != nil {
+	if err := db.AutoMigrate(&AlertModel{}, &alert_models.InhibitionRecord{}); err != nil {
 		return nil, fmt.Errorf("failed to auto migrate alerts table: %w", err)
 	}
 

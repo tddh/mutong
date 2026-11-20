@@ -36,8 +36,12 @@ func TestSessionManagerVerifyRejectsTamperedToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Tamper with the payload
-	tampered := raw[:len(raw)-1] + "X"
+	// Tamper with the payload（替换字符必须与原字符不同，否则概率性变成无操作）
+	repl := byte('X')
+	if raw[len(raw)-1] == 'X' {
+		repl = 'Y'
+	}
+	tampered := raw[:len(raw)-1] + string(repl)
 	_, err = mgr.Verify(tampered)
 	if err == nil {
 		t.Fatal("expected error for tampered token")

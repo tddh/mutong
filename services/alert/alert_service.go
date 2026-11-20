@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -236,7 +237,42 @@ func (s *AlertService) StartCleanupScheduler() {
 func (s *AlertService) Stop() {
 	s.stopOnce.Do(func() {
 		close(s.stopCh)
+		s.StopAggregator()
 	})
+}
+
+// GetAlertCounts 返回活跃告警数与累计抑制数（仪表盘概览用）
+func (s *AlertService) GetAlertCounts() (active, suppressed int64) {
+	stats := s.storage.GetStats()
+	active = stats["firing"]
+	if s.metrics != nil {
+		suppressed = s.metrics.GetSuppressedTotal()
+	}
+	return active, suppressed
+}
+
+// recordInhibition 抑制决策落 inhibition_records 审计表
+func (s *AlertService) recordInhibition(fingerprint string, suppression *alert_models.SuppressionResult) {
+	record := alert_models.InhibitionRecord{
+		Fingerprint:  fingerprint,
+		Reason:       suppression.SuppressionReason,
+		SuppressedAt: suppression.SuppressedAt,
+	}
+	if len(suppression.SuppressedBy) > 0 {
+		record.SuppressedBy = suppression.SuppressedBy[0]
+	}
+	if strings.HasPrefix(suppression.SuppressionReason, "rule: ") {
+		name := strings.TrimPrefix(suppression.SuppressionReason, "rule: ")
+		if i := strings.Index(name, " | "); i >= 0 {
+			name = name[:i]
+		}
+		record.RuleName = name
+	}
+	if err := s.db.Create(&record).Error; err != nil {
+		s.logger.Error("Failed to record inhibition",
+			zap.String("fingerprint", fingerprint),
+			zap.Error(err))
+	}
 }
 
 // StartAggregator starts the alert aggregation scheduler if an aggregator is configured.
@@ -406,6 +442,9 @@ func (s *AlertService) processSingleAlert(parentCtx context.Context, a *alert_mo
 
 	if suppression.IsSuppressed {
 		s.metrics.RecordSuppressed(suppression.SuppressionReason)
+		if s.db != nil {
+			go s.recordInhibition(a.Fingerprint, suppression)
+		}
 	}
 
 	routing, err := s.router.Route(parentCtx, enriched)
@@ -428,7 +467,8 @@ func (s *AlertService) processSingleAlert(parentCtx context.Context, a *alert_mo
 			zap.Error(err))
 	}
 
-	if s.aggregator != nil {
+	// 聚合只收纳未被抑制的 firing 告警：被抑制/已恢复告警进入分组会把降噪掉的噪声重新带回通知
+	if s.aggregator != nil && !suppression.IsSuppressed && processed.Status == "firing" {
 		s.aggregator.Add(processed)
 	}
 
@@ -563,12 +603,15 @@ func (s *AlertService) ProcessExternal(ctx context.Context, alert *alert_models.
 		}
 	} else if suppression.IsSuppressed {
 		s.metrics.RecordSuppressed(suppression.SuppressionReason)
+		if s.db != nil {
+			go s.recordInhibition(alert.Fingerprint, &suppression)
+		}
 		s.logger.Info("External alert suppressed",
 			zap.String("fingerprint", alert.Fingerprint),
 			zap.String("reason", suppression.SuppressionReason))
 	}
 
-	if s.aggregator != nil {
+	if s.aggregator != nil && !suppression.IsSuppressed && processed.Status == "firing" {
 		s.aggregator.Add(processed)
 	}
 

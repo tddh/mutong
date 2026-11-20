@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 
@@ -8,6 +9,7 @@ import (
 	"go.uber.org/zap"
 
 	"gitee.com/tddh/mutong/interfaces"
+	retro_model "gitee.com/tddh/mutong/models/retrospective"
 	"gitee.com/tddh/mutong/services/retrospective"
 )
 
@@ -104,6 +106,18 @@ func (c *RetrospectiveController) getPostmortemText(ctx *gin.Context) {
 	if fingerprint == "" {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "fingerprint is required"})
 		return
+	}
+
+	// 优先读存档（保留人工修正的 Final 字段）；仅无存档时才重新生成，
+	// 避免导出动作触发 UPSERT 覆盖人工编辑
+	if model, err := c.service.GetPostmortemByFingerprint(ctx.Request.Context(), fingerprint); err == nil && model != nil && model.ReportJSON != "" {
+		var report retro_model.PostmortemReport
+		if err := json.Unmarshal([]byte(model.ReportJSON), &report); err == nil {
+			ctx.Header("Content-Type", "text/markdown")
+			ctx.String(http.StatusOK, c.service.FormatReport(&report))
+			return
+		}
+		c.logger.Warn("Failed to decode saved postmortem, regenerating", zap.Error(err))
 	}
 
 	report, err := c.service.GeneratePostmortem(ctx.Request.Context(), fingerprint)

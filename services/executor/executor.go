@@ -90,6 +90,35 @@ func (m *memoryAuditStore) UpdateResult(planID string, success bool, message str
 	return fmt.Errorf("audit log not found for plan: %s", planID)
 }
 
+func (m *memoryAuditStore) MarkApproved(id string, approver string, success bool, message string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.logs {
+		if m.logs[i].ID == id {
+			m.logs[i].ApprovedBy = approver
+			m.logs[i].Result.Success = success
+			m.logs[i].Result.Message = message
+			return nil
+		}
+	}
+	return fmt.Errorf("audit log not found: %s", id)
+}
+
+func (m *memoryAuditStore) ReserveApproval(id string, approver string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.logs {
+		if m.logs[i].ID == id {
+			if m.logs[i].ApprovedBy != "" {
+				return fmt.Errorf("audit %s already approved", id)
+			}
+			m.logs[i].ApprovedBy = approver
+			return nil
+		}
+	}
+	return fmt.Errorf("audit log not found: %s", id)
+}
+
 // GetByID returns an audit log by its ID from the in-memory store
 func (m *memoryAuditStore) GetByID(id string) (*ex.AuditLog, error) {
 	m.mu.RLock()
@@ -125,6 +154,10 @@ func NewK8sExecutor(logger interfaces.Logger, k8sClient *kubernetes.Clientset, c
 		cfg:        conf,
 		auditStore: store,
 		stopCh:     make(chan struct{}),
+	}
+	// typed-nil 防御：nil *Clientset 装入 Interface 字段后非 nil，会使下游判空守卫失效
+	if k8sClient == nil {
+		e.k8sClient = nil
 	}
 	if conf != nil {
 		e.autoMode.Store(conf.GetExecutorConf().AutoMode)
@@ -381,6 +414,17 @@ func (e *K8sExecutor) GetAuditLogByID(id string) (*ex.AuditLog, error) {
 	return e.auditStore.GetByID(id)
 }
 
+// MarkAuditApproved 审批执行后回写原审计记录的审批态与结果，
+// 使重复审批命中 ApprovedBy 冲突检查而非再次执行
+func (e *K8sExecutor) MarkAuditApproved(id string, approver string, success bool, message string) error {
+	return e.auditStore.MarkApproved(id, approver, success, message)
+}
+
+// ReserveAuditApproval 执行前原子占位审批态（跨副本防双执行）
+func (e *K8sExecutor) ReserveAuditApproval(id string, approver string) error {
+	return e.auditStore.ReserveApproval(id, approver)
+}
+
 func (e *K8sExecutor) appendAuditLog(a ex.AuditLog) error {
 	var errs []error
 	if err := e.auditStore.Save(a); err != nil {
@@ -471,6 +515,14 @@ func (e *K8sExecutor) restartPod(ctx context.Context, namespace, name string) er
 func (e *K8sExecutor) deletePod(ctx context.Context, namespace, name string) error {
 	if namespace == "" {
 		namespace = e.cfg.GetExecutorConf().DefaultNamespace
+	}
+	// 裸 Pod（无控制器）删除后不会重建，拒绝执行
+	pod, err := e.k8sClient.CoreV1().Pods(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("get Pod: %w", err)
+	}
+	if len(pod.OwnerReferences) == 0 {
+		return fmt.Errorf("refusing to delete bare Pod %s/%s without controller: it will not be recreated", namespace, name)
 	}
 	gracePeriod := int64(e.cfg.GetExecutorConf().DeleteGracePeriodSec)
 	return e.k8sClient.CoreV1().Pods(namespace).Delete(ctx, name, metav1.DeleteOptions{
@@ -868,51 +920,59 @@ func (e *K8sExecutor) executeUpdateResourceLimits(ctx context.Context, plan ex.E
 	if err != nil {
 		return fmt.Errorf("get Deployment: %w", err)
 	}
-	idx := 0
-	if plan.ContainerName != "" {
-		for i, c := range deploy.Spec.Template.Spec.Containers {
-			if c.Name == plan.ContainerName {
-				idx = i
-				break
-			}
-		}
+	idx, err := findContainerIndex(deploy, plan.ContainerName)
+	if err != nil {
+		return err
 	}
 	if len(plan.ConfigData) > 0 {
-		e.parseResourceLimitsFromConfig(plan.ConfigData, &deploy.Spec.Template.Spec.Containers[idx])
+		if err := e.parseResourceLimitsFromConfig(plan.ConfigData, &deploy.Spec.Template.Spec.Containers[idx]); err != nil {
+			return err
+		}
 	}
 	_, err = e.k8sClient.AppsV1().Deployments(ns).Update(ctx, deploy, metav1.UpdateOptions{})
 	return err
 }
 
-func (e *K8sExecutor) parseResourceLimitsFromConfig(data map[string]string, c *corev1.Container) {
-	if cpuLimit, ok := data["cpu_limit"]; ok {
-		q, _ := resource.ParseQuantity(cpuLimit)
-		if c.Resources.Limits == nil {
-			c.Resources.Limits = corev1.ResourceList{}
-		}
-		c.Resources.Limits[corev1.ResourceCPU] = q
+// findContainerIndex 定位目标容器；指定了容器名但不存在时报错，
+// 不得静默落到第一个容器（避免改错对象）
+func findContainerIndex(deploy *appsv1.Deployment, containerName string) (int, error) {
+	if containerName == "" {
+		return 0, nil
 	}
-	if memLimit, ok := data["memory_limit"]; ok {
-		q, _ := resource.ParseQuantity(memLimit)
-		if c.Resources.Limits == nil {
-			c.Resources.Limits = corev1.ResourceList{}
+	for i, c := range deploy.Spec.Template.Spec.Containers {
+		if c.Name == containerName {
+			return i, nil
 		}
-		c.Resources.Limits[corev1.ResourceMemory] = q
 	}
-	if cpuReq, ok := data["cpu_request"]; ok {
-		q, _ := resource.ParseQuantity(cpuReq)
-		if c.Resources.Requests == nil {
-			c.Resources.Requests = corev1.ResourceList{}
+	return 0, fmt.Errorf("container %q not found in Deployment %s", containerName, deploy.Name)
+}
+
+func (e *K8sExecutor) parseResourceLimitsFromConfig(data map[string]string, c *corev1.Container) error {
+	apply := func(key string, list *corev1.ResourceList, name corev1.ResourceName) error {
+		v, ok := data[key]
+		if !ok {
+			return nil
 		}
-		c.Resources.Requests[corev1.ResourceCPU] = q
-	}
-	if memReq, ok := data["memory_request"]; ok {
-		q, _ := resource.ParseQuantity(memReq)
-		if c.Resources.Requests == nil {
-			c.Resources.Requests = corev1.ResourceList{}
+		q, err := resource.ParseQuantity(v)
+		if err != nil {
+			return fmt.Errorf("invalid %s %q: %w", key, v, err)
 		}
-		c.Resources.Requests[corev1.ResourceMemory] = q
+		if *list == nil {
+			*list = corev1.ResourceList{}
+		}
+		(*list)[name] = q
+		return nil
 	}
+	if err := apply("cpu_limit", &c.Resources.Limits, corev1.ResourceCPU); err != nil {
+		return err
+	}
+	if err := apply("memory_limit", &c.Resources.Limits, corev1.ResourceMemory); err != nil {
+		return err
+	}
+	if err := apply("cpu_request", &c.Resources.Requests, corev1.ResourceCPU); err != nil {
+		return err
+	}
+	return apply("memory_request", &c.Resources.Requests, corev1.ResourceMemory)
 }
 
 func (e *K8sExecutor) executeUpdateDeploymentImage(ctx context.Context, plan ex.ExecutionPlan) error {
@@ -924,14 +984,9 @@ func (e *K8sExecutor) executeUpdateDeploymentImage(ctx context.Context, plan ex.
 	if err != nil {
 		return fmt.Errorf("get Deployment: %w", err)
 	}
-	idx := 0
-	if plan.ContainerName != "" {
-		for i, c := range deploy.Spec.Template.Spec.Containers {
-			if c.Name == plan.ContainerName {
-				idx = i
-				break
-			}
-		}
+	idx, err := findContainerIndex(deploy, plan.ContainerName)
+	if err != nil {
+		return err
 	}
 	deploy.Spec.Template.Spec.Containers[idx].Image = plan.Image
 	_, err = e.k8sClient.AppsV1().Deployments(ns).Update(ctx, deploy, metav1.UpdateOptions{})

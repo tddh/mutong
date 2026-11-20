@@ -39,7 +39,7 @@ type DiagnosisController struct {
 }
 
 func NewDiagnosisController(logger interfaces.Logger, engine *diagnosis_svc.Engine, metricsQuerier interfaces.MetricsQuerier, chatManager *diagnosis_svc.ChatSessionManager, cacheTTL time.Duration, k8sClient *kubernetes.Clientset, logQuerier interfaces.LogQuerier, cache interfaces.Cache, inspectionSvc interfaces.InspectionProcessor, informerGetter func() dynamicinformer.DynamicSharedInformerFactory, sseWriteTimeout time.Duration) *DiagnosisController {
-	return &DiagnosisController{
+	ctrl := &DiagnosisController{
 		logger:          logger,
 		engine:          engine,
 		metricsQuerier:  metricsQuerier,
@@ -52,6 +52,30 @@ func NewDiagnosisController(logger interfaces.Logger, engine *diagnosis_svc.Engi
 		inspectionSvc:   inspectionSvc,
 		sseWriteTimeout: sseWriteTimeout,
 	}
+	ctrl.wireDiagnosisAgent()
+	return ctrl
+}
+
+// wireDiagnosisAgent 将 MCP 工具集注入引擎 ReAct Agent，使自动诊断按需取数（指标/日志/相似案例）。
+// 工具快照取构造时刻：后续注入的执行类/外部搜索工具不进入自动诊断 Agent（执行提议只走 bridge 门禁）。
+func (c *DiagnosisController) wireDiagnosisAgent() {
+	if c.engine == nil || c.chatManager == nil || c.mcpSrv == nil {
+		return
+	}
+	provider, ok := c.chatManager.GetLLMProvider().(*diagnosis_svc.EinoLLMProvider)
+	if !ok || provider == nil {
+		return
+	}
+	tools := diagnosis_svc.ConvertToEinoTools(agentSafeToolSnapshot(c.mcpSrv.GetEinoToolDefsAndHandlers()), c.logger)
+	c.engine.WithEinoAgent(diagnosis_svc.NewDiagnosisAgent(provider.GetChatModel(), tools, c.logger))
+	c.logger.Info("Diagnosis engine wired with Eino ReAct agent", zap.Int("tools", len(tools)))
+}
+
+// agentSafeToolSnapshot 剔除会递归触发引擎诊断的工具：
+// run_diagnosis → engine.Diagnose → Agent → run_diagnosis 形成无界嵌套
+func agentSafeToolSnapshot(all map[string]diagnosis_svc.ToolDefAndHandler) map[string]diagnosis_svc.ToolDefAndHandler {
+	delete(all, "run_diagnosis")
+	return all
 }
 
 func (c *DiagnosisController) SetRetrospectiveGenerator(gen func(ctx context.Context, fingerprint string) (string, error)) {

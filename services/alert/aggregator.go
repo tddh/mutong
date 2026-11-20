@@ -2,6 +2,7 @@ package alert
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +18,9 @@ type AlertAggregator struct {
 	mu     sync.RWMutex
 	window time.Duration
 
+	groupBy   []string      // 分组标签（默认 alertname+namespace+owner）
+	groupWait time.Duration // 新组首次通知前的等待期
+
 	ticker   *time.Ticker
 	done     chan struct{}
 	stopOnce sync.Once
@@ -28,6 +32,7 @@ type AlertGroup struct {
 	Alerts       []*alert_models.ProcessedAlert
 	FirstSeen    time.Time
 	LastSeen     time.Time
+	CreatedAt    time.Time // 组创建墙钟时间（groupWait 组龄基准，不用事件时间）
 	Summary      string
 	ResourceKind string
 	Namespace    string
@@ -42,11 +47,30 @@ func NewAlertAggregator(window time.Duration) *AlertAggregator {
 	}
 }
 
+// WithGroupBy 配置分组标签（支持 alertname/namespace/owner/resourceType 及任意告警标签）
+func (ag *AlertAggregator) WithGroupBy(labels []string) *AlertAggregator {
+	ag.groupBy = labels
+	return ag
+}
+
+// WithGroupWait 配置新组首次通知等待期（groupWait 语义：组龄达到 wait 才随下次 flush 通知）
+func (ag *AlertAggregator) WithGroupWait(wait time.Duration) *AlertAggregator {
+	ag.groupWait = wait
+	return ag
+}
+
 // GroupKey derives a grouping key for an alert.
-// Priority: alertname (from labels) + namespace + owner (from enriched alert)
+// 配置了 groupBy 时按声明标签拼接；否则沿用 alertname + namespace + owner。
 func (ag *AlertAggregator) GroupKey(pa *alert_models.ProcessedAlert) string {
 	if pa == nil {
 		return ""
+	}
+	if len(ag.groupBy) > 0 {
+		parts := make([]string, 0, len(ag.groupBy))
+		for _, label := range ag.groupBy {
+			parts = append(parts, ag.groupValue(pa, label))
+		}
+		return strings.Join(parts, "|")
 	}
 	var name, ns, owner string
 	if pa.Labels != nil {
@@ -61,6 +85,22 @@ func (ag *AlertAggregator) GroupKey(pa *alert_models.ProcessedAlert) string {
 		owner = pa.OwnerName
 	}
 	return fmt.Sprintf("%s|%s|%s", name, ns, owner)
+}
+
+func (ag *AlertAggregator) groupValue(pa *alert_models.ProcessedAlert, label string) string {
+	switch label {
+	case "namespace":
+		return pa.Namespace
+	case "owner":
+		return pa.OwnerName
+	case "resourceType", "kind":
+		return pa.ResourceType
+	default:
+		if pa.Labels != nil {
+			return pa.Labels[label]
+		}
+		return ""
+	}
 }
 
 // Add inserts an alert into its corresponding group, creating the group if needed.
@@ -83,6 +123,7 @@ func (ag *AlertAggregator) Add(alert *alert_models.ProcessedAlert) {
 			Alerts:    []*alert_models.ProcessedAlert{alert},
 			FirstSeen: alert.StartsAt,
 			LastSeen:  alert.StartsAt,
+			CreatedAt: time.Now(),
 			Namespace: alert.Namespace,
 		}
 		if alert.ResourceType != "" {
@@ -122,6 +163,26 @@ func (ag *AlertAggregator) Flush() []*AlertGroup {
 	return groups
 }
 
+// FlushReady 返回组龄达到 minAge 的组并移除，未达龄的组保留到下次 flush（groupWait 语义）。
+// minAge <= 0 时等价于 Flush。
+func (ag *AlertAggregator) FlushReady(minAge time.Duration) []*AlertGroup {
+	ag.mu.Lock()
+	defer ag.mu.Unlock()
+	now := time.Now()
+	ready := make([]*AlertGroup, 0, len(ag.groups))
+	for key, g := range ag.groups {
+		if minAge > 0 && now.Sub(g.CreatedAt) < minAge {
+			continue
+		}
+		if g.Summary == "" {
+			g.Summary = fmt.Sprintf("%d alert(s) in namespace %s", len(g.Alerts), g.Namespace)
+		}
+		ready = append(ready, g)
+		delete(ag.groups, key)
+	}
+	return ready
+}
+
 // StartFlushScheduler starts a periodic flush with the given interval. The callback is
 // invoked with the list of aggregated groups on each flush.
 func (ag *AlertAggregator) StartFlushScheduler(interval time.Duration, callback func([]*AlertGroup)) {
@@ -134,6 +195,7 @@ func (ag *AlertAggregator) StartFlushScheduler(interval time.Duration, callback 
 	ticker := time.NewTicker(interval)
 	ag.ticker = ticker
 	done := ag.done
+	wait := ag.groupWait
 	ag.mu.Unlock()
 
 	go func() {
@@ -142,7 +204,7 @@ func (ag *AlertAggregator) StartFlushScheduler(interval time.Duration, callback 
 		for {
 			select {
 			case <-ticker.C:
-				groups := ag.Flush()
+				groups := ag.FlushReady(wait)
 				if len(groups) > 0 && callback != nil {
 					callback(groups)
 				}

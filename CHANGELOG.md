@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+### Added
+
+- 声明式抑制规则真实接线：`routing.inhibition.rules`（source/target 条件、`${source.xxx}` 变量、same_node/same_owner/calls_app_upstream/calls_app_downstream 作用域、timeWindow）由新匹配器 `services/alert/inhibition_rules.go` 评估，规则抑制决策落 `inhibition_records` 审计表；`inhibition.exceptions` 与 `suppressor.*Exceptions` 合并生效
+- Stakeholder 影响通知配置化：`routing.impactRouting`（开关、severity 降级映射、最大跳数、排除本团队、通知去重间隔）接入路由与通知器，渠道支持 Slack/钉钉
+- 告警分组聚合接线：`routing.aggregation`（groupBy/groupWait/groupInterval）构造聚合器并随服务启动/停止，FlushReady 按组龄过滤
+- 自动诊断接入带 MCP 工具的 Eino ReAct Agent（`wireDiagnosisAgent`）：按需查询指标/日志/相似案例，并发上限 2，饱和/失败降级单次 LLM → 纯规则；Agent 模式与单次模式共享上下文渲染与 JSON 契约
+
+### Fixed
+
+- 抑制器：`lastCleanup` 竞态加锁；过期告警驱逐同步清理业务索引（修复永久误抑制）；父节点匹配区分 namespace（Node 除外）
+- Kafka 消费 Added 分支：已删顶点拒绝复活（`isAlreadyDeleted` 守卫，防乱序 Added 覆盖 Deleted）
+- 复盘 Markdown 导出优先读取存档（保留人工修正 Final 字段），不再每次导出触发重生成 UPSERT 覆盖；向量 upsert 仅在成功生成新 embedding 时更新该列
+- 仪表盘概览告警/巡检计数接入真实数据源（此前硬编码 0）
+- PagerDuty 聚合通知 payload 补必填 `severity`，dedup_key 按批次区分（此前固定值导致所有聚合合并为单 incident）
+- 执行器护栏：裸 Pod（无控制器）拒绝删除；容器名不匹配报错而非静默改第一个容器；资源量解析失败中断而非置零；审批读-改-执加锁防并发双执行；审批 ID 兼容内存存储 UUID 形态
+- 删除 jsFilter 死代码规则链构建器（被声明式匹配器取代）
+- 复审修复：聚合只收纳未被抑制的 firing 告警（此前被抑制/已恢复告警进入分组通知，把降噪掉的噪声带回）；AlertService.Stop 接入 main 停机链路（聚合/清理协程不再泄漏）；自动诊断 Agent 工具快照剔除 run_diagnosis（防 Agent→Diagnose→Agent 无界递归）；Agent 并发槽位改 defer 释放（panic 不泄漏）
+- 独立审查修复（第二批）：审批执行后回写原审计记录审批态（MarkApproved，三存储实现），重复审批命中 409 冲突而非再次执行；执行器构造器 typed-nil 防御（nil *Clientset 不再绕过判空守卫）；maxStakeholderHops 语义生效（0=仅 direct）；聚合增加 enabled 开关并尊重 ChannelEnabled，PD 按组稳定 dedup_key + 组内最高 severity；groupWait 组龄改用组创建墙钟时间（事件 StartsAt 陈旧不再绕过等待期）；InhibitionRecord 迁移补入 DB 初始化路径（memory 存储 + DB 场景不再写表失败）；抑制规则空变量展开不再 ""=="" 误命中、全空规则配置层跳过；ProcessExternal 抑制审计与 Process 对齐；ForceSync 任一 GVR List 失败时跳过标删（防误标活资源）；stakeholder 去重改原子占位、未投递不占窗口
+- 独立审查修复（第三批）：maxStakeholderHops 改 *int，缺省归一 1 跳（enricher 只产 indirect，缺省 0 会静默关闭全部 stakeholder 通知）；审批执行前 ReserveApproval 原子占位（PG 条件更新 WHERE approved_by=''，跨副本防双执行）；ForceSync 集群级跳过（RootRestConfig  nil / dynamic client 构造失败）同样置 listFailed；PD severity 取组内实际最高级（不再下限 error）、dedup_key 超 255 字符截断+哈希；规则显式空标签值按字面比较（仅变量展开为空才拒绝）
+- 测试修复：session 篡改测试替换字符保证与原字符不同（消除 ~1/64 概率 flaky）
+
+### Security
+
+- LLM 返回的 `auto_fixable` 在引擎侧代码强制为 false（此前仅 prompt 约束），兑现「LLM 不可越权」；自动执行授权只来自规则/知识库侧标记 + 执行器配置门禁
+
 ## [0.1.0] - 2026-11-12
 
 首个标记版本。包含平台核心功能与两轮安全加固。

@@ -36,6 +36,7 @@ type Engine struct {
 	db                  *gorm.DB
 	metrics             *DiagnosisMetrics
 	agent               *DiagnosisAgent
+	agentSem            chan struct{} // Agent 并发护栏：饱和时回落单次 LLM 路径
 	vectorRetriever     *VectorRetriever
 	hybridRetriever     *HybridRetriever
 	collector           *ContextCollector
@@ -106,6 +107,7 @@ func NewEngine(logger interfaces.Logger, graphDB interfaces.GraphDB, alertStorag
 		confidenceThreshold: 0.8,
 		querier:             querier,
 		assessor:            assessor,
+		agentSem:            make(chan struct{}, 2),
 		stopCh:              make(chan struct{}),
 	}
 }
@@ -143,6 +145,24 @@ func (e *Engine) WithMetrics(m *DiagnosisMetrics) *Engine {
 func (e *Engine) WithEinoAgent(agent *DiagnosisAgent) *Engine {
 	e.agent = agent
 	return e
+}
+
+// acquireAgentSlot 非阻塞获取 Agent 并发槽位；饱和时返回 false，调用方回落单次 LLM 路径
+func (e *Engine) acquireAgentSlot() bool {
+	select {
+	case e.agentSem <- struct{}{}:
+		return true
+	default:
+		e.logger.Debug("Agent concurrency saturated, falling back to one-shot LLM")
+		return false
+	}
+}
+
+func (e *Engine) releaseAgentSlot() {
+	select {
+	case <-e.agentSem:
+	default:
+	}
 }
 
 func (e *Engine) WithCollector(c *ContextCollector) *Engine {
@@ -326,10 +346,13 @@ func (e *Engine) DiagnoseWithTopology(ctx context.Context, req diagnosis.Diagnos
 		var llmResult *interfaces.LLMDiagnosisResult
 		var llmErr error
 
-		if e.agent != nil {
-			sysPrompt := buildDiagnosisSystemPromptFromPrompt(diagnosisPrompt)
-			userMsg := "请基于以上告警信息进行根因诊断，返回严格的 JSON 格式结果。"
-			agentResult, aerr := e.agent.Run(ctx, userMsg, sysPrompt)
+		if e.agent != nil && e.acquireAgentSlot() {
+			agentResult, aerr := func() (*AgentResult, error) {
+				defer e.releaseAgentSlot()
+				sysPrompt := buildAgentDiagnosisSystemPrompt(diagnosisPrompt, nil)
+				userMsg := "请基于以上告警与拓扑上下文进行根因诊断。可调用工具补充指标、日志与历史案例证据；调查完成后仅输出最终 JSON 结果。"
+				return e.agent.Run(ctx, userMsg, sysPrompt)
+			}()
 			if aerr != nil {
 				e.logger.Warn("Eino agent diagnosis failed, falling back to HTTP provider", zap.Error(aerr))
 			} else if agentResult != nil {
@@ -351,6 +374,11 @@ func (e *Engine) DiagnoseWithTopology(ctx context.Context, req diagnosis.Diagnos
 				e.metrics.RecordLLMFallback(false)
 			}
 		} else {
+			// LLM 自报的 auto_fixable 不构成执行授权：代码强制 false，
+			// 自动执行只能来自规则/知识库侧显式标记 + 执行器配置门禁
+			for i := range llmResult.Remediation {
+				llmResult.Remediation[i].AutoFixable = false
+			}
 			// 注入 LLM 返回的业务影响分析
 			if llmResult.BusinessImpact != nil {
 				pipelineCtx.Impact.BusinessImpact = llmResult.BusinessImpact

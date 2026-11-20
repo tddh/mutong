@@ -69,11 +69,12 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 
 - **拓扑感知抑制**: 基于资源拓扑关系，同一作用域内自动抑制衍生告警
 - **因果链抑制**: 识别告警间因果关系（如 Kafka 故障自动抑制上游 Consumer 超时），消除告警风暴
-- **声明式抑制规则**: YAML 配置声明式抑制规则，按拓扑作用域（same_node / calls_app_upstream / same_owner）精准抑制
-- **Owner / Stakeholder 双维度路由**: 中间件告警同时通知负责方（PagerDuty）与所有受影响业务方（Slack）
+- **声明式抑制规则**: YAML 配置声明式抑制规则（`routing.inhibition.rules`），source/target 条件匹配 + `${source.xxx}` 变量展开，按拓扑作用域（same_node / same_owner / calls_app_upstream / calls_app_downstream）与时间窗精准抑制；规则抑制决策落 `inhibition_records` 审计表
+- **告警分组**: `routing.aggregation` 配置 groupBy 标签 / groupWait 首通知等待 / groupInterval 刷新间隔，分组聚合通知
+- **Owner / Stakeholder 双维度路由**: 中间件告警同时通知负责方（PagerDuty）与所有受影响业务方（Slack/钉钉）；`routing.impactRouting` 配置开关、severity 降级映射、最大跳数、排除本团队、通知去重间隔
 - **混合 AI 诊断引擎**:
   - 多维度自动置信度评分：规则诊断分 + 关联告警 + 业务关键度，分够直接返回结果
-  - LLM 深度分析：基于 Eino ADK Runner（cloudwego/eino）ReAct Agent，全量注册 MCP 工具（29 个，含执行类自愈提议工具），LLM 按需选择调用
+  - LLM 深度分析：基于 Eino ADK Runner（cloudwego/eino）ReAct Agent，全量注册 MCP 工具（29 个，含执行类自愈提议工具），LLM 按需选择调用；自动诊断管道同样接入带工具的 ReAct Agent（按需查询指标/日志/相似案例，并发上限 2，饱和或失败自动降级单次 LLM → 纯规则）
   - 容错机制：SafeTool middleware 工具失败不中断、ModelRetryConfig 自动重试（3 次指数退避）
   - 全流程 SSE 流式输出（`text/event-stream`），前端增量渲染 + 工具调用浮动面板 + 分层超时
   - 自动降级：LLM 不可用时无缝降级到纯规则诊断
@@ -98,7 +99,7 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 
 - **支持操作**（13 类，API 参数使用 snake_case，枚举定义见 `models/executor/executor.go`）:
   - `restart_pod`: Pod 优雅重启（先尝试 Eviction API，失败后 fallback 到 Delete）
-  - `delete_pod`: 删除 Pod（由 Deployment/StatefulSet/DaemonSet 控制器自动重建）
+  - `delete_pod`: 删除 Pod（由 Deployment/StatefulSet/DaemonSet 控制器自动重建；无控制器的裸 Pod 拒绝执行）
   - `scale_deployment`: Deployment 副本扩缩容（有 maxReplicas 上限保护）
   - `rollout_restart`: 滚动重启 Deployment（改写 pod template 注解触发，等价 `kubectl rollout restart`）
   - `create_hpa`: 创建 HPA（Horizontal Pod Autoscaler）
@@ -129,7 +130,7 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 - **改进项看板**: Prevent / Detect / Mitigate 三列看板，每项含 ExitCriteria + Owner + DueDate
 - **图增强混合检索**: pgvector 向量语义 + NebulaGraph 拓扑结构双路检索，融合排序，自动发现同 Deployment / 同 Node 的历史相似故障
 - **复盘-资源双向关联**: 通过资源 UID 查询关联的所有历史复盘，从资源视角回溯故障历史
-- **历史复盘页**: 独立列表页（筛选 + 详情查看 + 编辑修正 + Markdown 导出），fingerprint 重复生成自动覆盖（UPSERT）
+- **历史复盘页**: 独立列表页（筛选 + 详情查看 + 编辑修正 + Markdown 导出），fingerprint 重复生成自动覆盖（UPSERT）；Markdown 导出优先读取存档，保留人工修正内容
 
 ### 7. 日志与指标
 

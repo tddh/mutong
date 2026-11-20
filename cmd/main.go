@@ -204,6 +204,9 @@ func runApp(cmd *cobra.Command, args []string) {
 		<-ctx.Done()
 		logger.Info("Context cancelled, shutting down server...")
 		k8sresourceSvc.Stop()
+		if aSvc, ok := alertProcessor.(*alert.AlertService); ok {
+			aSvc.Stop()
+		}
 		if k8sExec != nil {
 			k8sExec.Stop()
 		}
@@ -838,6 +841,18 @@ func initializeGin(ctx context.Context, ctrls *controllers.Controllers, userSvc 
 	}
 
 	statsCtrl := controllers.NewStatsController(logger, db, k8sSvc)
+	if aSvc, ok := alertProcessor.(*alert.AlertService); ok {
+		statsCtrl.WithAlertStats(aSvc.GetAlertCounts)
+	}
+	if inspectionProcessor != nil {
+		statsCtrl.WithInspectionStats(func() int64 {
+			report, err := inspectionProcessor.GetLatestReport()
+			if err != nil || report == nil {
+				return 0
+			}
+			return int64(report.Summary.Critical + report.Summary.Warning)
+		})
+	}
 	statsCtrl.RegisterRoutes(engine)
 
 	clusterCtrl := controllers.NewClusterController(logger, cfg.Cluster, db)

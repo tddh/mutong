@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>虹桥 · 宋画还原</title>
+<style>
+  /* 宋画淡彩 UI：纸色为底，墨线为框，朱砂为印 */
+  html,body{margin:0;height:100%;overflow:hidden;background:#d9c69e;
+    font-family:"Songti SC","STSong","SimSun",serif;color:#33291f;}
+  #stage{position:fixed;inset:0;}
+  .panel{background:rgba(240,230,206,.92);border:1px solid rgba(51,41,31,.55);
+    box-shadow:0 2px 10px rgba(51,41,31,.18);}
+  #title{position:fixed;left:18px;top:16px;padding:10px 16px;z-index:5;}
+  #title h1{margin:0;font-size:21px;font-weight:600;letter-spacing:3px;}
+  #title p{margin:6px 0 0;font-size:12px;opacity:.75;letter-spacing:1px;}
+  #btns{position:fixed;right:18px;top:16px;z-index:5;display:flex;gap:10px;}
+  #btns button{font-family:inherit;font-size:15px;letter-spacing:6px;padding:8px 14px 8px 20px;
+    color:#33291f;background:rgba(240,230,206,.92);border:1px solid rgba(51,41,31,.6);
+    cursor:pointer;box-shadow:0 2px 6px rgba(51,41,31,.15);}
+  #btns button:hover{background:#e4d5b4;}
+  /* 题跋卷轴 */
+  #colophon{position:fixed;right:26px;top:70px;width:400px;max-height:calc(100vh - 120px);
+    z-index:9;display:none;}
+  #colophon.open{display:block;}
+  #colophon .roller{height:16px;background:linear-gradient(#6b5136,#3d2e1e 60%,#5a4530);
+    border-radius:8px;border:1px solid #2c2115;margin:0 -8px;}
+  #colophon .paper{background:#f2e7cd;border-left:1px solid rgba(51,41,31,.5);
+    border-right:1px solid rgba(51,41,31,.5);padding:18px 24px 22px;
+    max-height:calc(100vh - 160px);overflow-y:auto;}
+  #colophon h2{margin:0 0 4px;font-size:19px;letter-spacing:4px;text-align:center;}
+  #colophon .sub{text-align:center;font-size:12px;opacity:.65;margin-bottom:12px;letter-spacing:2px;}
+  #colophon h3{font-size:15px;letter-spacing:2px;margin:14px 0 6px;
+    border-bottom:1px solid rgba(51,41,31,.35);padding-bottom:4px;}
+  #colophon ul{margin:0;padding-left:20px;font-size:13px;line-height:1.85;}
+  #colophon .note{font-size:12px;line-height:1.8;opacity:.8;margin-top:12px;}
+  #seal{float:right;margin-top:14px;width:44px;height:44px;background:#a63b2a;color:#f2e7cd;
+    display:flex;align-items:center;justify-content:center;font-size:17px;letter-spacing:2px;
+    writing-mode:vertical-rl;border-radius:4px;box-shadow:0 1px 4px rgba(51,41,31,.3);}
+  #closeCol{position:absolute;right:2px;top:22px;width:26px;height:26px;border:1px solid rgba(51,41,31,.5);
+    background:#e9dcbd;color:#33291f;font-size:14px;cursor:pointer;font-family:inherit;z-index:2;}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="title" class="panel">
+  <h1>虹桥 · 宋画还原</h1>
+  <p>左键拖动旋转 · 滚轮缩放 · 右键平移</p>
+</div>
+<div id="btns">
+  <button id="resetBtn">归 位</button>
+  <button id="colBtn">题 跋</button>
+</div>
+<div id="colophon">
+  <div class="roller"></div>
+  <div class="paper">
+    <button id="closeCol">×</button>
+    <h2>虹桥记</h2>
+    <div class="sub">绢本淡彩 · 编木为拱 · 舟行其下</div>
+    <h3>一 · 照图还原</h3>
+    <ul>
+      <li>桥身起拱如虹，两端落岸，水中不立一墩。</li>
+      <li>拱下粗木斜搭，两套梁系统穿插叠压，编木成券，横木贯之。</li>
+      <li>大船正过拱洞之下，桅杆向后放倒，缆绳自桅顶牵于船头船尾。</li>
+      <li>船工数人，持长篙斜插水中，货箱篷舱俱备。</li>
+      <li>桥上戴斗笠者、挑担者（扁担两端吊筐）、骑马者、摆摊者（货案遮阳棚），皆可辨其事。</li>
+      <li>伞盖摊棚，错落桥面；栏杆立柱随拱而起；人物俯身、回首、抬臂、侧身，姿态各异。</li>
+      <li>两岸柳树垂条，屋舍坡顶，岸边人群往来。</li>
+      <li>纸色为底，淡彩敷物，墨线勾勒，不设阴影，不求写实。</li>
+    </ul>
+    <h3>二 · 以意补之</h3>
+    <ul>
+      <li>画之背面与桥体内部榫卯，图所不载，以意度之。</li>
+      <li>人物面目，画中止于点笔，今亦不求眉目，但存其态。</li>
+      <li>水作鱼鳞网眼细笔满幅，瓦垄、板缝、柳叶点簇皆以墨线加密，取其笔意。</li>
+      <li>桥上人数、货物名目，约略布置，非复画中一一。</li>
+      <li>岸上屋舍超出画框者，推想补全，未必合于旧制。</li>
+      <li>色彩浓淡、绢色旧气，以淡赭、花青、汁绿仿佛之，不敢言似。</li>
+    </ul>
+    <div class="note">右军有言：「意在笔先。」是图也，先读画，后落笔；所补者皆注明于右，观者察之。</div>
+    <div id="seal">虹桥</div>
+    <div style="clear:both"></div>
+  </div>
+  <div class="roller"></div>
+</div>
+
+<script>@@THREE@@</script>
+<script>@@SILK@@</script>
+<script>
+/* ================= 虹桥 · 宋画还原 =================
+   单文件离线场景：three.js r128 已内联于上一脚本块。
+   风格：纸色底 + 低饱和淡彩 + EdgesGeometry 墨线，无阴影无 PBR。 */
+(function(){
+'use strict';
+var PAPER = 0xd9c69e, INK = 0x33291f;
+/* 淡彩色谱：赭石 / 木褐 / 花青 / 汁绿 / 灰褐 / 绢白 / 瓦青 */
+var C = {
+  beam:0x9a7050, wood:0xb08a63, deck:0xb99a72, rail:0x8f6b4a,
+  huaqing:0x64788a, zhilv:0x7d8f6a, huihe:0x8a7a66,
+  robe1:0x6d7f8e, robe2:0x87907a, robe3:0xa9805a, robe4:0xcfc4ae,
+  skin:0xcfae8e, hat:0xc2a06a, umbrella:0xb8a06a,
+  water:0xcfc0a0, bank:0xc8b28a, wall:0xdfd0ae, roof:0x6f7d80,
+  hull:0x9c7450, cargo:0xa8875f, horse:0x8a5f43, stone:0x9b8d78
+};
+
+var scene = new THREE.Scene();
+scene.background = new THREE.Color(PAPER);
+scene.fog = new THREE.Fog(PAPER, 70, 190);
+
+var camera = new THREE.PerspectiveCamera(46, innerWidth/innerHeight, 0.1, 500);
+var renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = false; /* 宋画不要阴影 */
+document.getElementById('stage').appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xf7eeda, 0xb3a78d, 0.72));
+var sun = new THREE.DirectionalLight(0xfff2dc, 0.42);
+sun.position.set(35, 60, 25);
+scene.add(sun);
+
+/* ---------- 工具：淡彩材质 + 墨线 ---------- */
+function mat(c){ return new THREE.MeshLambertMaterial({color:c}); }
+var inkMat = new THREE.LineBasicMaterial({color:INK, transparent:true, opacity:0.55});
+function ink(mesh, th){ /* 给网格加墨线勾勒 */
+  var e = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, th||25), inkMat);
+  mesh.add(e); return mesh;
+}
+function box(w,h,d,c,x,y,z,noInk){
+  var m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat(c));
+  m.position.set(x||0,y||0,z||0);
+  if(!noInk) ink(m);
+  return m;
+}
+var XAXIS = new THREE.Vector3(1,0,0);
+function beam(a, b, t, w, c, noInk){ /* 两点之间搭一根方梁 */
+  var dir = new THREE.Vector3().subVectors(b,a), len = dir.length();
+  var m = new THREE.Mesh(new THREE.BoxGeometry(len, t, w), mat(c));
+  m.position.copy(a).addScaledVector(dir, 0.5);
+  m.quaternion.setFromUnitVectors(XAXIS, dir.normalize());
+  if(!noInk) ink(m);
+  return m;
+}
+function line(pts, c, op){
+  var g = new THREE.BufferGeometry().setFromPoints(pts);
+  return new THREE.Line(g, new THREE.LineBasicMaterial({color:c||INK, transparent:true, opacity:op==null?0.5:op}));
+}
+var rnd = (function(){ var s=42; return function(){ s=(s*16807)%2147483647; return s/2147483647; }; })();
+
+/* ---------- 水面与波纹 ---------- */
+var water = new THREE.Mesh(new THREE.PlaneGeometry(260,260), mat(C.water));
+water.rotation.x = -Math.PI/2; water.position.y = 0;
+scene.add(water);
+function ripple(cx, cz, len, amp){ /* 一笔墨线波纹 */
+  var pts=[];
+  for(var i=0;i<=24;i++){ var t=i/24;
+    pts.push(new THREE.Vector3(cx-len/2+len*t, 0.03, cz+Math.sin(t*Math.PI*3)*amp)); }
+  scene.add(line(pts, INK, 0.22));
+}
+ripple(-8, 14, 14, .35); ripple(10, 20, 12, .3); ripple(-14, 26, 16, .4);
+ripple(6, 32, 14, .35); ripple(-4, -12, 12, .3); ripple(14, -18, 14, .3);
+ripple(-16, -24, 12, .35); ripple(2, 44, 18, .4); ripple(16, 8, 10, .25);
+/* 鱼鳞网眼水纹：满幅细笔，单 LineSegments */
+(function(){
+  var pts=[];
+  for(var rz=-70;rz<=70;rz+=2.6){
+    var off=(Math.round(rz/2.6)%2)?1.7:0;
+    for(var rx=-22+off;rx<=22;rx+=3.4){
+      if(Math.abs(rx)<3.5&&Math.abs(rz)<10)continue;
+      pts.push(new THREE.Vector3(rx,0.04,rz),new THREE.Vector3(rx+1.7,0.04,rz-0.9),
+               new THREE.Vector3(rx+1.7,0.04,rz-0.9),new THREE.Vector3(rx+3.4,0.04,rz));
+    }
+  }
+  scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts),
+    new THREE.LineBasicMaterial({color:INK,transparent:true,opacity:0.16})));
+})();
+/* 船尾 wakes：两道撇笔 */
+scene.add(line([new THREE.Vector3(-1.2,.03,9.5),new THREE.Vector3(-4,.03,19),new THREE.Vector3(-7,.03,30)], INK, .25));
+scene.add(line([new THREE.Vector3(2.4,.03,9.5),new THREE.Vector3(5,.03,19),new THREE.Vector3(8,.03,30)], INK, .25));
+
+/* ---------- 两岸 ---------- */
+function bank(sign){
+  var g = new THREE.Group();
+  var ground = box(48, 2.4, 150, C.bank, sign*48, 1.0, 0);
+  g.add(ground);
+  g.add(box(1.2, 2.6, 150, C.stone, sign*24.2, 1.0, 0)); /* 岸沿石 */
+  scene.add(g);
+}
+bank(-1); bank(1);
+
+/* ---------- 虹桥：编木拱 ----------
+   圆弧：半径 R，圆心 (0, CY)，桥跨 X 轴，河沿 Z 轴。
+   两套斜梁系统（A 偶数节间、B 奇数节间）半径错开，横木贯联，叠压成券。 */
+var R = 36.5, CY = -25.3, PHI = 0.7167, N = 12, HW = 2.8;
+function pt(phi, r, z){ return new THREE.Vector3(r*Math.sin(phi), CY + r*Math.cos(phi), z||0); }
+function phiAt(i){ return -PHI + 2*PHI*i/N; }
+var bridge = new THREE.Group(); scene.add(bridge);
+
+/* 桥面木板：随拱弧分段倾斜 */
+for(var i=0;i<N;i++){
+  bridge.add(beam(pt(phiAt(i),R+0.12), pt(phiAt(i+1),R+0.12), 0.3, HW*2, C.deck));
+}
+/* 桥面木板缝：节点处横墨线 */
+(function(){
+  var pts=[];
+  for(var i=0;i<=N;i++){var p=pt(phiAt(i),R+0.3);
+    pts.push(new THREE.Vector3(p.x,p.y,-HW),new THREE.Vector3(p.x,p.y,HW));}
+  scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts),
+    new THREE.LineBasicMaterial({color:INK,transparent:true,opacity:0.3})));
+})();
+/* 系统 A：偶数起、跨两节间，半径 R-0.95，三排 */
+[-2.3, 0, 2.3].forEach(function(z){
+  for(var i=0;i+2<=N;i+=2)
+    bridge.add(beam(pt(phiAt(i),R-0.95,z), pt(phiAt(i+2),R-0.95,z), 0.55, 0.5, C.beam));
+});
+/* 系统 B：奇数起、跨两节间，半径 R-1.9，两排，与 A 穿插 */
+[-1.2, 1.2].forEach(function(z){
+  for(var i=1;i+2<=N;i+=2)
+    bridge.add(beam(pt(phiAt(i),R-1.9,z), pt(phiAt(i+2),R-1.9,z), 0.55, 0.5, C.beam));
+});
+/* 横向联系梁：每个节点一根，夹在 A、B 两层之间 */
+for(var i=0;i<=N;i++)
+  bridge.add(beam(pt(phiAt(i),R-1.45,-HW-0.15), pt(phiAt(i),R-1.45,HW+0.15), 0.45, 0.45, C.wood));
+/* 底弦：收住拱脚下缘 */
+[-2.3, 2.3].forEach(function(z){
+  for(var i=0;i<N;i++)
+    bridge.add(beam(pt(phiAt(i),R-2.6,z), pt(phiAt(i+1),R-2.6,z), 0.4, 0.4, C.beam));
+});
+/* 侧面斜撑：两面 X 形 lattice，如原画桥侧密木 */
+[-HW-0.05, HW+0.05].forEach(function(z){
+  for(var i=0;i<N;i++){
+    bridge.add(beam(pt(phiAt(i),R-0.35,z), pt(phiAt(i+1),R-2.5,z), 0.2, 0.2, C.wood));
+    bridge.add(beam(pt(phiAt(i+1),R-0.35,z), pt(phiAt(i),R-2.5,z), 0.2, 0.2, C.wood));
+  }
+});
+/* 栏杆：立柱 + 扶手 + 中栏，随弧 */
+[-HW+0.05, HW-0.05].forEach(function(z){
+  for(var i=0;i<=N;i++){
+    bridge.add(beam(pt(phiAt(i),R+0.25,z), pt(phiAt(i),R+1.35,z), 0.13, 0.13, C.rail, true));
+    if(i<N){
+      bridge.add(beam(pt(phiAt(i),R+1.35,z), pt(phiAt(i+1),R+1.35,z), 0.14, 0.14, C.rail));
+      bridge.add(beam(pt(phiAt(i),R+0.8,z), pt(phiAt(i+1),R+0.8,z), 0.09, 0.09, C.rail, true));
+    }
+  }
+});
+/* 两端岸上桥台（无水中墩） */
+bridge.add(box(3.4, 2.4, 6.6, C.stone, -24.6, 1.1, 0));
+bridge.add(box(3.4, 2.4, 6.6, C.stone,  24.6, 1.1, 0));
+
+/* ---------- 人物与道具 ---------- */
+function person(o){ /* o: {robe, hat, pole, umbrella} 本地朝 +Z */
+  var g = new THREE.Group();
+  g.add(box(0.46,0.72,0.3, o.robe, 0,0.78,0));
+  g.add(box(0.14,0.44,0.16, o.robe, -0.12,0.22,0, true));
+  g.add(box(0.14,0.44,0.16, o.robe,  0.12,0.22,0, true));
+  var head = new THREE.Mesh(new THREE.SphereGeometry(0.155,10,8), mat(C.skin));
+  head.position.y = 1.32; g.add(head);
+  if(o.look) head.rotation.y = 0.7;              /* 回首 */
+  if(o.arm){ var arm=box(0.12,0.5,0.12,o.robe,0.28,1.02,0.08,true); arm.rotation.z=-0.8; g.add(arm); } /* 抬臂拉缆 */
+  if(o.bend) g.rotation.x = 0.18;                /* 俯身 */
+  if(o.lean) g.rotation.z = 0.12;                /* 侧身 */
+  if(o.hat){ /* 斗笠：锥形 */
+    var hat = new THREE.Mesh(new THREE.ConeGeometry(0.32,0.2,10), mat(C.hat));
+    hat.position.y = 1.46; ink(hat); g.add(hat);
+  }
+  if(o.pole){ /* 挑担：扁担 + 两端吊筐 */
+    g.add(box(1.7,0.07,0.07, C.wood, 0,1.18,0, true));
+    [-0.8,0.8].forEach(function(x){
+      g.add(line([new THREE.Vector3(x,1.16,0),new THREE.Vector3(x,0.92,0)], INK, .6));
+      var b = new THREE.Mesh(new THREE.CylinderGeometry(0.17,0.13,0.24,8), mat(C.cargo));
+      b.position.set(x,0.8,0); ink(b); g.add(b);
+    });
+  }
+  if(o.umbrella){ /* 伞：杆 + 锥盖 */
+    g.add(box(0.05,1.5,0.05, C.wood, 0.28,1.5,0, true));
+    var u = new THREE.Mesh(new THREE.ConeGeometry(0.72,0.28,10), mat(C.umbrella));
+    u.position.set(0.28,2.25,0); ink(u); g.add(u);
+  }
+  return g;
+}
+function stall(){ /* 摆摊：货案 + 货 + 遮阳棚 */
+  var g = new THREE.Group();
+  g.add(box(1.5,0.12,0.85, C.wood, 0,0.78,0));
+  [[-0.65,-0.35],[0.65,-0.35],[-0.65,0.35],[0.65,0.35]].forEach(function(p){
+    g.add(box(0.08,0.75,0.08, C.wood, p[0],0.38,p[1], true));
+  });
+  g.add(box(0.3,0.2,0.25, C.robe3, -0.4,0.94,0, true));
+  g.add(box(0.26,0.16,0.22, C.zhilv, 0.05,0.92,0.1, true));
+  g.add(box(0.24,0.22,0.2, C.robe1, 0.42,0.95,-0.08, true));
+  g.add(box(0.06,1.9,0.06, C.wood, -0.7,0.95,-0.4, true));
+  g.add(box(0.06,1.9,0.06, C.wood,  0.7,0.95,-0.4, true));
+  var canopy = box(1.9,0.06,1.25, C.umbrella, 0,1.95,0.1);
+  canopy.rotation.x = 0.14; g.add(canopy);
+  return g;
+}
+function horseRider(){ /* 马 + 骑者，本地朝 +Z */
+  var g = new THREE.Group();
+  g.add(box(0.44,0.55,1.3, C.horse, 0,0.98,0));
+  [[-0.15,0.5],[0.15,0.5],[-0.15,-0.5],[0.15,-0.5]].forEach(function(p){
+    g.add(box(0.12,0.72,0.12, C.horse, p[0],0.36,p[1], true));
+  });
+  var neck = box(0.2,0.6,0.22, C.horse, 0,1.35,0.62); neck.rotation.x = 0.45; g.add(neck);
+  g.add(box(0.2,0.24,0.46, C.horse, 0,1.62,0.82));
+  g.add(box(0.08,0.5,0.08, C.horse, 0,1.05,-0.72, true));
+  var rider = person({robe:C.robe1, hat:true});
+  rider.position.set(0,0.72,-0.1); rider.scale.set(0.95,0.85,0.95);
+  g.add(rider);
+  return g;
+}
+var ROBES = [C.robe1, C.robe2, C.robe3, C.robe4];
+function robe(){ return ROBES[Math.floor(rnd()*4)]; }
+
+/* 桥上人群：沿拱弧摆放，外组随坡倾斜，内组定朝向 */
+function onBridge(phi, z, obj, yaw){
+  var wrap = new THREE.Group();
+  wrap.position.copy(pt(phi, R+0.28, z));
+  wrap.rotation.z = -phi;
+  obj.rotation.y = yaw==null ? (rnd()<0.5?0:Math.PI) : yaw;
+  wrap.add(obj); bridge.add(wrap);
+}
+var crowd = [
+  [-0.62,-1.4,{hat:true}], [-0.55,0.6,{pole:true}], [-0.48,-0.5,{robe:C.robe4}],
+  [-0.42,1.5,{hat:true,pole:true}], [-0.36,-1.6,{}], [-0.3,-0.2,{hat:true}],
+  [-0.24,1.2,{pole:true}], [-0.18,-1.0,{robe:C.robe2}], [-0.12,0.4,{hat:true}],
+  [-0.05,-1.5,{pole:true}], [0.02,1.4,{hat:true}], [0.08,-0.4,{}],
+  [0.14,0.8,{umbrella:true}], [0.2,-1.3,{hat:true}], [0.26,0.2,{pole:true}],
+  [0.33,1.5,{robe:C.robe3}], [0.4,-0.9,{hat:true}], [0.46,0.6,{}],
+  [0.52,-1.5,{hat:true,pole:true}], [0.58,1.1,{robe:C.robe4}], [0.64,-0.3,{hat:true}],
+  [-0.66,1.6,{robe:C.robe2}], [0.66,1.6,{pole:true}], [-0.2,1.7,{robe:C.robe3}],
+  [-0.58,-1.7,{hat:true}], [-0.45,0.9,{robe:C.robe1}], [-0.27,-1.2,{hat:true,pole:true}],
+  [-0.09,1.0,{robe:C.robe4}], [0.05,-0.8,{hat:true}], [0.17,1.6,{pole:true}],
+  [0.36,0.9,{robe:C.robe2,hat:true}], [0.55,-0.6,{hat:true}], [0.62,0.9,{robe:C.robe3}],
+  [-0.15,-1.7,{robe:C.robe4,hat:true}]
+];
+crowd.forEach(function(c){ onBridge(c[0], c[1], person({robe:c[2].robe||robe(), hat:c[2].hat, pole:c[2].pole, umbrella:c[2].umbrella})); });
+for(var k=0;k<30;k++){ /* 加密：两列错步，姿态各异 */
+  var ph=-0.66+1.32*k/29+(rnd()-0.5)*0.02;
+  var zz=(k%2?1.95:-1.95)+(rnd()-0.5)*0.5;
+  if((Math.abs(ph+0.52)<0.07||Math.abs(ph-0.5)<0.07||Math.abs(ph-0.3)<0.07)&&Math.abs(zz)>1.2)continue;
+  onBridge(ph,zz,person({robe:robe(),hat:k%3===0,pole:k%4===1,umbrella:k%9===2,
+    look:k%5===0,bend:k%6===3,lean:k%7===4}));
+}
+onBridge(-0.34, -0.9, horseRider(), 0);           /* 骑马者，偏左如原画 */
+onBridge(-0.52, 1.7, stall(), Math.PI/2);        /* 桥左摊 */
+onBridge(0.5, 1.7, stall(), Math.PI/2);          /* 桥右摊 */
+onBridge(0.3, -1.6, stall(), -Math.PI/2);
+
+/* ---------- 大船：正过拱下，放桅撑篙 ---------- */
+var boat = new THREE.Group();
+boat.position.set(0.4, -0.25, 0.6); boat.rotation.y = 0.05;
+scene.add(boat);
+/* 船体：侧面轮廓挤出，头尾起翘 */
+var hs = new THREE.Shape();
+hs.moveTo(-8.2,1.9); hs.lineTo(-7,1.1); hs.lineTo(-6.2,0.35); hs.lineTo(-4,0.05);
+hs.lineTo(4,0.05); hs.lineTo(6.2,0.35); hs.lineTo(7.2,1.0); hs.lineTo(8.2,1.7);
+hs.lineTo(7.4,1.5); hs.lineTo(6,0.9); hs.lineTo(4,0.78); hs.lineTo(-4,0.78);
+hs.lineTo(-6,0.9); hs.lineTo(-7.2,1.6); hs.closePath();
+var hullGeo = new THREE.ExtrudeGeometry(hs, {depth:3.2, bevelEnabled:false});
+hullGeo.translate(0,0,-1.6);
+var hull = new THREE.Mesh(hullGeo, mat(C.hull));
+hull.rotation.y = Math.PI/2; ink(hull, 20); boat.add(hull);
+boat.add(box(3.0,0.1,12.4, C.deck, 0,0.82,0));
+boat.add(box(0.12,0.3,12.4, C.hull, -1.55,1.0,0, true));
+boat.add(box(0.12,0.3,12.4, C.hull,  1.55,1.0,0, true));
+/* 篷舱：盒 + 半圆拱顶 */
+boat.add(box(2.6,1.0,3.6, C.wood, 0,1.35,2.6));
+var cabinRoof = new THREE.Mesh(new THREE.CylinderGeometry(1.32,1.32,3.8,12,1,false,Math.PI/2,Math.PI), mat(C.huihe));
+cabinRoof.rotation.x = Math.PI/2; cabinRoof.position.set(0,1.85,2.6); ink(cabinRoof, 30); boat.add(cabinRoof);
+/* 货箱 */
+boat.add(box(1.0,0.7,1.0, C.cargo, -0.7,1.2,-3.2));
+boat.add(box(0.8,0.55,0.8, C.robe3, 0.6,1.12,-2.6));
+boat.add(box(0.9,0.6,1.1, C.cargo, 0.2,1.15,-4.3));
+boat.add(box(0.7,0.5,0.7, C.zhilv, -0.8,1.1,-1.6));
+/* 桅杆：绕根部放倒，与甲板约 35°，最高点低于拱底 */
+var mastPivot = new THREE.Group();
+mastPivot.position.set(0,0.9,-0.5); mastPivot.rotation.x = -0.96; /* 向船头方向放倒，仰角约 35°，桅顶落於拱洞内 */
+var mast = new THREE.Mesh(new THREE.CylinderGeometry(0.1,0.14,7.5,8), mat(C.wood));
+mast.position.y = 3.75; ink(mast, 40); mastPivot.add(mast);
+boat.add(mastPivot);
+var mastTip = new THREE.Vector3(0, 0.9+7.5*Math.cos(0.96), -0.5-7.5*Math.sin(0.96));
+boat.add(line([mastTip, new THREE.Vector3(0,1.9,-8.0)], INK, .65));  /* 缆绳牵船头 */
+boat.add(line([mastTip, new THREE.Vector3(0,1.7, 8.0)], INK, .65));  /* 缆绳牵船尾 */
+boat.add(line([mastTip, new THREE.Vector3(-1.4,1.0,-4.0)], INK, .45));
+/* 船工：持长篙斜插入水 */
+function boatman(x, z, yaw, tiltZ, tiltX){
+  var p = person({robe:robe(), hat:rnd()<0.7, bend:true, arm:rnd()<0.5, look:rnd()<0.3});
+  p.position.set(x,0.87,z); p.rotation.y = yaw; boat.add(p);
+  var pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045,0.045,5.6,6), mat(C.wood));
+  pole.position.set(x*1.35, 1.15, z+0.3);
+  pole.rotation.z = tiltZ; pole.rotation.x = tiltX;
+  boat.add(pole);
+}
+boatman(-1.1,-5.6, 0.4,  0.5, 0.45);
+boatman( 1.1,-4.6,-0.4, -0.5, 0.45);
+boatman(-1.1,-0.6, 0.6,  0.55,0.3);
+boatman( 1.1, 0.4,-0.6, -0.55,0.3);
+boatman( 0.0, 6.6, Math.PI, 0.15, -0.7);  /* 船尾橹手 */
+boatman(-0.6, 4.6, 0.2, 0.4, 0.5);
+
+/* ---------- 屋舍 ---------- */
+function house(w, d, h, x, z, ry){
+  var g = new THREE.Group();
+  g.add(box(w,h,d, C.wall, 0,h/2,0));
+  var sl = Math.sqrt((d/2+0.4)*(d/2+0.4)+1.1*1.1);
+  var a = Math.atan2(1.1, d/2+0.4);
+  var r1 = box(w+0.7,0.12,sl, C.roof, 0,h+0.55,-(d/4+0.1)); r1.rotation.x = -a; g.add(r1);
+  var r2 = box(w+0.7,0.12,sl, C.roof, 0,h+0.55, (d/4+0.1)); r2.rotation.x =  a; g.add(r2);
+  g.add(box(w+0.7,0.14,0.3, C.huihe, 0,h+1.1,0, true)); /* 脊 */
+  var tp=[]; /* 瓦垄：两坡各四道平行墨线 */
+  for(var t=1;t<=4;t++){var f=t/5, yy=h+1.1-1.1*f, zz2=(d/2+0.4)*f;
+    tp.push(new THREE.Vector3(-(w/2+0.3),yy,-zz2),new THREE.Vector3(w/2+0.3,yy,-zz2),
+            new THREE.Vector3(-(w/2+0.3),yy,zz2),new THREE.Vector3(w/2+0.3,yy,zz2));}
+  g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(tp),
+    new THREE.LineBasicMaterial({color:INK,transparent:true,opacity:0.4})));
+  g.add(box(0.7,1.1,0.06, C.huihe, 0,0.55,d/2+0.02, true)); /* 门 */
+  g.position.set(x,2.2,z); g.rotation.y = ry||0;
+  scene.add(g);
+}
+house(6,4.5,2.6, -31, -10, 0.1);
+house(7,5,3.0, -36,   4, -0.05);
+house(5.5,4,2.4, -30,  16, 0.15);
+house(6.5,4.5,2.8, -38, -22, 0);
+house(5,4,2.4, -33,  28, -0.1);
+house(6,4.5,2.6,  32, -14, 0.08);
+house(7,5,2.9,  37,   2, 0);
+house(5.5,4,2.4,  31,  18, -0.12);
+/* 上游远处屋舍柳影，补足画框上缘 */
+house(6,4.5,2.6, -33, -40, 0.05);
+house(7,5,2.9, -40, -52, 0);
+house(6,4.5,2.6,  33, -38, -0.06);
+house(6.5,4.5,2.8,  39, -52, 0.04);
+house(5.5,4,2.4, -30, -62, 0.1);
+
+/* ---------- 柳树 ---------- */
+var leafPts=[];
+function willow(x, z, s){
+  var g = new THREE.Group();
+  var trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14*s,0.22*s,2.6*s,7), mat(C.huihe));
+  trunk.position.y = 1.3*s; ink(trunk, 40); g.add(trunk);
+  var crown = new THREE.Mesh(new THREE.SphereGeometry(0.45*s,8,6), mat(0x8fa07a));
+  crown.position.y = 2.75*s; crown.scale.y = 0.6; g.add(crown);
+  for(var k=0;k<14;k++){ /* 下垂枝条：墨绿线 */
+    var a = k/14*Math.PI*2 + rnd()*0.4;
+    var r0 = 0.5*s, r1 = (1.3+rnd()*0.7)*s;
+    var curve = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(Math.cos(a)*r0, 2.8*s, Math.sin(a)*r0),
+      new THREE.Vector3(Math.cos(a)*r1*1.1, 2.6*s, Math.sin(a)*r1*1.1),
+      new THREE.Vector3(Math.cos(a)*r1, (0.3+rnd()*0.6)*s, Math.sin(a)*r1));
+    var cp=curve.getPoints(9);
+    g.add(line(cp, 0x6a7d55, 0.8));
+    for(var j=1;j<9;j++){ /* 叶点：短撇 */
+      var sg=(j%2)?1:-1;
+      leafPts.push(new THREE.Vector3(cp[j].x+x, cp[j].y+2.2, cp[j].z+z),
+        new THREE.Vector3(cp[j].x+x+0.14*s*sg, cp[j].y+2.2-0.06*s, cp[j].z+z+0.1*s));
+    }
+  }
+  g.position.set(x,2.2,z); scene.add(g);
+}
+willow(-27, -18, 1.2); willow(-28, 10, 1.0); willow(-26.5, 24, 1.3);
+willow( 27, -8, 1.1); willow( 28, 14, 1.25); willow( 26.5, 30, 1.0);
+willow(-44, -2, 1.4); willow( 42, 24, 1.3);
+willow(-29, -34, 1.6); willow( 29, -30, 1.5); willow(-36, -46, 1.4); willow( 35, -44, 1.5);
+scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(leafPts),
+  new THREE.LineBasicMaterial({color:0x6a7d55,transparent:true,opacity:0.7})));
+
+/* ---------- 岸边人群 ---------- */
+function bankPerson(x, z, o){
+  var p = person(o); p.position.set(x,2.2,z); p.rotation.y = rnd()*Math.PI*2;
+  scene.add(p);
+}
+for(var i=0;i<24;i++){
+  var z = -30 + i*2.6 + rnd()*1.6;
+  bankPerson(-26 - rnd()*5, z, {robe:robe(), hat:rnd()<0.5, pole:rnd()<0.25, umbrella:rnd()<0.12, look:rnd()<0.3, bend:rnd()<0.2});
+}
+for(var i=0;i<20;i++){
+  var z = -26 + i*2.8 + rnd()*1.6;
+  bankPerson(26 + rnd()*5, z, {robe:robe(), hat:rnd()<0.5, pole:rnd()<0.2, umbrella:rnd()<0.12, look:rnd()<0.3, bend:rnd()<0.2});
+}
+/* 桥头引桥处几人 */
+bankPerson(-25.5, -4.5, {robe:C.robe2, hat:true});
+bankPerson(-26.5,  4.0, {robe:C.robe3, pole:true});
+bankPerson( 25.5, -3.5, {robe:C.robe1});
+bankPerson( 26.5,  5.0, {robe:C.robe4, hat:true});
+/* 岸摊 */
+var bs = stall(); bs.position.set(-28.5,2.2,6); bs.rotation.y = 0.4; scene.add(bs);
+var bs2 = stall(); bs2.position.set(28.5,2.2,-6); bs2.rotation.y = -0.5; scene.add(bs2);
+/* 泊岸小船：各一人撑篙 */
+function moored(x,z,ry){
+  var g=new THREE.Group();
+  g.add(box(1.5,0.5,4.6,C.hull,0,0.25,0));
+  g.add(box(1.2,0.5,1.8,C.huihe,0,0.7,0.6));
+  var p=person({robe:robe(),hat:true,bend:true}); p.position.set(0,0.5,-1.4); g.add(p);
+  var pole=new THREE.Mesh(new THREE.CylinderGeometry(0.04,0.04,4,5),mat(C.wood));
+  pole.position.set(0.8,0.6,-1.6); pole.rotation.z=0.5; g.add(pole);
+  g.position.set(x,0.05,z); g.rotation.y=ry; scene.add(g);
+}
+moored(-21,22,0.35); moored(21,-18,-0.25);
+
+/* ---------- 球面轨道控制（自写，无外部文件） ---------- */
+var DEF = {theta:-0.45, phi:1.27, radius:44, target:new THREE.Vector3(-2,6.0,0.5)};
+var params = new URLSearchParams(location.search);
+if(params.get('side')==='1'){ DEF = {theta:1.12, phi:1.32, radius:56, target:new THREE.Vector3(0,6,0)}; }
+var theta=DEF.theta, phi=DEF.phi, radius=DEF.radius, target=DEF.target.clone();
+function applyCam(){
+  phi = Math.max(0.15, Math.min(1.52, phi));
+  radius = Math.max(14, Math.min(150, radius));
+  camera.position.set(
+    target.x + radius*Math.sin(phi)*Math.sin(theta),
+    target.y + radius*Math.cos(phi),
+    target.z + radius*Math.sin(phi)*Math.cos(theta));
+  camera.lookAt(target);
+}
+var dom = renderer.domElement, drag=null;
+dom.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+dom.addEventListener('pointerdown', function(e){ drag={b:e.button,x:e.clientX,y:e.clientY}; dom.setPointerCapture(e.pointerId); });
+dom.addEventListener('pointermove', function(e){
+  if(!drag) return;
+  var dx=e.clientX-drag.x, dy=e.clientY-drag.y; drag.x=e.clientX; drag.y=e.clientY;
+  if(drag.b===0){ theta -= dx*0.005; phi -= dy*0.005; }
+  else if(drag.b===2){
+    var right = new THREE.Vector3().setFromMatrixColumn(camera.matrix,0);
+    var up = new THREE.Vector3().setFromMatrixColumn(camera.matrix,1);
+    target.addScaledVector(right, -dx*radius*0.0011).addScaledVector(up, dy*radius*0.0011);
+  }
+  applyCam();
+});
+dom.addEventListener('pointerup', function(){ drag=null; });
+dom.addEventListener('wheel', function(e){ e.preventDefault(); radius *= Math.exp(e.deltaY*0.001); applyCam(); }, {passive:false});
+applyCam();
+
+/* ---------- UI ---------- */
+document.getElementById('resetBtn').onclick = function(){
+  theta=DEF.theta; phi=DEF.phi; radius=DEF.radius; target.copy(DEF.target); applyCam();
+};
+var col = document.getElementById('colophon');
+document.getElementById('colBtn').onclick = function(){ col.classList.toggle('open'); };
+document.getElementById('closeCol').onclick = function(){ col.classList.remove('open'); };
+if(params.get('colophon')==='1') col.classList.add('open');
+
+addEventListener('resize', function(){
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+silkOverlay(40);
+(function loop(){ requestAnimationFrame(loop); renderer.render(scene, camera); })();
+})();
+</script>
+</body>
+</html>

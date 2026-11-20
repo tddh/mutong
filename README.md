@@ -330,9 +330,11 @@ mutong/
 │   └── safe/                    #   goroutine 安全封装（recover + 堆栈）
 ├── view/                        # 前端代码 (Vue 3 + Vite)
 │   └── src/                     #   15 个功能页面 + 2 个认证页面 + 共享组件
+├── code-city/                   # 代码可视化三件套：3D 代码城 / 重明上河图 / 虹桥（离线单文件，见 docs/code-city.md）
 ├── docs/                        # 项目文档
 │   ├── PROJECT_ARCHITECTURE.md   # 分层架构、目录职责与关键流程
 │   ├── evolution.md              # 项目演进手记与设计思考（英文版 evolution.en.md）
+│   ├── code-city.md              # 代码城三件套数据口径与设计说明
 │   ├── mutongctl-usage.md        # CLI 工具速查与使用手册
 │   ├── ngql.md                   # NebulaGraph Schema 参考与查询示例
 │   ├── TODO.md                   # 待办事项与竞品差距分析

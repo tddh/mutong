@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>重明上河图 · 交互长卷</title>
+<style>
+  :root{--paper:#ece0c8;--paper2:#e4d7ba;--ink:#33291f;--ink2:#5a4c3a;
+    --cinnabar:#b03a2e;--indigo:#3f5d78}
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:100%;height:100%;overflow:hidden;background:var(--paper);
+    font-family:"Songti SC","STSong","SimSun",serif;color:var(--ink)}
+  #bar{position:fixed;top:0;left:0;right:0;height:56px;z-index:5;display:flex;
+    align-items:center;gap:14px;padding:0 16px;background:rgba(236,224,200,.94);
+    border-bottom:1px solid var(--ink2)}
+  #bar h1{font-size:21px;letter-spacing:5px;display:flex;align-items:center;gap:9px}
+  #bar .seal{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;
+    background:var(--cinnabar);color:#f5ead3;font-size:12px;writing-mode:vertical-rl;
+    border-radius:3px;letter-spacing:1px;flex:none}
+  #bar .stats{font-size:12px;color:var(--ink2)}
+  #bar .sp{flex:1}
+  button{font-family:inherit;font-size:13px;letter-spacing:2px;color:var(--ink);
+    background:var(--paper);border:1px solid var(--ink2);padding:5px 12px;cursor:pointer}
+  button:hover{background:var(--cinnabar);color:#f5ead3;border-color:var(--cinnabar)}
+  #wrap{position:fixed;inset:56px 0 0 0;overflow:auto;cursor:grab}
+  #wrap.drag{cursor:grabbing}
+  #wrap svg{display:block}
+  .panel{position:fixed;background:rgba(236,224,200,.94);border:1px solid var(--ink2);
+    box-shadow:2px 2px 0 rgba(51,41,31,.25);padding:10px 14px;z-index:6}
+  #info{bottom:16px;left:16px;max-width:380px;display:none;font-size:13px;line-height:1.8}
+  #info h2{font-size:17px;border-bottom:1px solid var(--ink2);padding-bottom:4px;margin-bottom:6px}
+  #info .path{font-size:11px;color:var(--ink2);word-break:break-all;font-family:Menlo,monospace}
+  #info .nums{display:flex;gap:14px;margin:6px 0}
+  #info .nums b{font-size:18px;color:var(--cinnabar)}
+  #info .refs{font-size:12px;color:var(--ink2)}
+  #info .close{position:absolute;top:6px;right:8px;border:none;background:none;font-size:16px;padding:2px 6px}
+  #hint{bottom:16px;right:16px;font-size:12px;color:var(--ink2);line-height:1.9}
+  #tip{position:fixed;pointer-events:none;display:none;background:rgba(51,41,31,.9);color:#f0e6d0;
+    font-size:12px;padding:4px 8px;border-radius:2px;z-index:9;white-space:nowrap}
+  #colophon{position:fixed;inset:0;background:rgba(51,41,31,.45);display:none;z-index:10;
+    align-items:center;justify-content:center}
+  #colophon .scroll{background:var(--paper);border:2px solid var(--ink2);max-width:640px;width:92%;
+    max-height:84vh;overflow:auto;padding:26px 30px;position:relative;
+    box-shadow:4px 4px 0 rgba(51,41,31,.35)}
+  #colophon h2{letter-spacing:8px;font-size:22px;text-align:center;margin-bottom:4px}
+  #colophon .sub{text-align:center;font-size:12px;color:var(--ink2);margin-bottom:14px}
+  #colophon h3{font-size:15px;margin:14px 0 6px;color:var(--cinnabar);letter-spacing:2px}
+  #colophon p,#colophon li{font-size:13px;line-height:1.9}
+  #colophon ul{padding-left:18px}
+  #colophon code{font-family:Menlo,monospace;font-size:11px;background:var(--paper2);padding:1px 4px}
+  #colophon .close{position:absolute;top:10px;right:12px}
+  #colophon .stamp{position:absolute;bottom:18px;right:22px;width:44px;height:44px;background:var(--cinnabar);
+    color:#f5ead3;display:flex;align-items:center;justify-content:center;writing-mode:vertical-rl;
+    font-size:15px;letter-spacing:2px;border-radius:4px;opacity:.85}
+  .house{cursor:pointer}
+  .house:hover .wall{fill:#fff8e6}
+  .win{cursor:pointer}
+  .win:hover rect{fill:#fff8e6}
+</style>
+</head>
+<body>
+<div id="bar">
+  <h1><span class="seal">重明</span>重明上河图</h1>
+  <span class="stats" id="stats"></span>
+  <span class="sp"></span>
+  <button id="zoomOut">缩 小</button>
+  <button id="zoomIn">放 大</button>
+  <button id="btnReset">归 位</button>
+  <button id="btnColophon">题 跋</button>
+</div>
+<div id="wrap"></div>
+
+<div id="info" class="panel">
+  <button class="close" id="infoClose">✕</button>
+  <h2 id="infoName"></h2>
+  <div class="path" id="infoPath"></div>
+  <div class="nums">
+    <span>行数 <b id="infoLoc"></b></span>
+    <span>提交 <b id="infoCommits"></b></span>
+    <span>修复 <b id="infoFixes"></b></span>
+  </div>
+  <div class="refs" id="infoRefs"></div>
+  <div class="refs" id="infoWin" style="display:none;margin-top:6px;border-top:1px dashed var(--ink2);padding-top:6px"></div>
+  <div class="refs" id="infoSyms" style="margin-top:6px;max-height:150px;overflow:auto"></div>
+</div>
+
+<div id="hint" class="panel">
+  长卷自右向左展开 · 拖动平移 · 点屋舍追踪引用<br>
+  <b>朱线朱舟</b>＝引用出去　<b>青线青舟</b>＝引用进来<br>
+  屋高＝行数 · 窗亮＝提交 · 炊烟＝fix · 坊门＝Go 包<br>
+  <b>窗上题名</b>＝函数/变量（前四）· 逐窗可点查详情
+</div>
+
+<div id="tip"></div>
+
+<div id="colophon">
+  <div class="scroll">
+    <button class="close" id="colophonClose">✕</button>
+    <h2>题 跋</h2>
+    <div class="sub">数有所本，补有所明；舟行水上，线出源码。</div>
+    <h3>一、数有所本（皆为真实命令所得）</h3>
+    <ul>
+      <li>屋舍：<code>git ls-files</code> 中 Go 非测试源文件与 <code>view/src</code> 非测试 .js/.html，共 <b id="cCount"></b> 栋；一屋一文件，无虚构之屋。</li>
+      <li>屋高＝文件行数；窗之明暗＝<code>git log --follow</code> 提交数；炊烟浓淡＝其中 <code>fix</code> 开头之提交数（全仓 <b id="cFix"></b> 次）。</li>
+      <li>连线与舟：Go 取 import 本模块之包（落于对方<b>坊门</b>），前端取 import / script src 解析到真实文件。朱青二线、舟之所行，端点皆实，无一虚连。</li>
+      <li>函数 / 变量名：正则解析源码具名声明，按行数取前列；<b>题于窗牖</b>（横窗前四，一窗一符号，<b>逐窗可点</b>查全名与起始行；色分函数/变量/类），点选屋舍另列于面板，并挂<b>楹联</b>于屋旁（左函数名、右计数）。</li>
+    </ul>
+    <h3>二、格物之限（数据本身的边界）</h3>
+    <ul>
+      <li>Go import 乃<b>包级</b>引用，不能精确到文件，故线落坊门（包目录）；「引进来」亦按本楼所在包计。</li>
+      <li>前端调用后端之 HTTP 关系，import 中不可见，<b>未画</b>——故河上虹桥空无一人一舟，非忘绘也，乃无所本也。</li>
+      <li>测试、CSS、文档不建屋；行数含空行与注释。</li>
+    </ul>
+    <h3>三、以意补之（图中所无、笔者自补）</h3>
+    <ul>
+      <li>宋代界画屋形、坊名（服务坊、命令行坊等）、街巷位置、河流虹桥、岸柳装饰舟，皆笔者想象。</li>
+      <li>炊烟之形、窗牖之格、舟之样式为画法；<b>唯连线端点与舟数多寡属实</b>。河上三二闲舟为点景，不载引用。</li>
+      <li>坊之次序自右向左：命令行、服务、接口、模型、契约、配置、工具，渡河至前端坊，取「由本及末」之意，与目录先后无关。</li>
+    </ul>
+    <p style="margin-top:14px;font-size:12px;color:var(--ink2)">
+      数据快照：<span id="cSnap"></span>。再生成：<code>python3 code-city/build.py</code>
+    </p>
+    <div class="stamp">重明之印</div>
+  </div>
+</div>
+
+<script>const CITY_DATA = @@DATA@@;</script>
+<script>@@SILK@@</script>
+<script>
+(function(){
+"use strict";
+const D=CITY_DATA,M=D.meta,NS='http://www.w3.org/2000/svg';
+const INK='#33291f',INK2='#5a4c3a',CIN='#b03a2e',IND='#3f5d78';
+const WARD_COLOR={cmd:'#7a8b99',services:'#8a9b7a',controllers:'#b09a6a',models:'#9a8a9b',
+  interfaces:'#7f9a96',config:'#a98f7f',pkg:'#8b8f9a',view:'#b3837a'};
+const CX=80,CY=112,BPAD=26,WPAD=56,STREET=90,RIVER=300,MARGIN=90;
+const WIN_KIND={func:'#ffdf9e',var:'#b9cdb9',class:'#d8b98a'};
+function mulberry(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;
+  let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function hash(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
+function el(n,attrs,parent){const e=document.createElementNS(NS,n);
+  for(const k in attrs)e.setAttribute(k,attrs[k]);if(parent)parent.appendChild(e);return e}
+function levelOf(c){return c===0?0:c<=2?1:c<=5?2:c<=10?3:c<=15?4:5}
+
+/* ---------- 布局 ---------- */
+const blocks=D.blocks.map(b=>({...b,buildings:[]}));
+const blockById={};blocks.forEach(b=>blockById[b.id]=b);
+const bById={};D.buildings.forEach(b=>{bById[b.id]=b;blockById[b.block].buildings.push(b)});
+blocks.forEach(bl=>{const n=bl.buildings.length,cols=Math.ceil(Math.sqrt(n)),rows=Math.ceil(n/cols);
+  bl.cols=cols;bl.rows=rows;bl.w=cols*CX+BPAD*2;bl.d=rows*CY+BPAD*2;
+  bl.buildings.sort((a,b)=>b.loc-a.loc)});
+const wards={};
+[...new Set(blocks.map(b=>b.ward))].forEach(w=>{
+  const bs=blocks.filter(b=>b.ward===w).sort((a,b)=>b.buildings.length-a.buildings.length);
+  const cols=Math.ceil(Math.sqrt(bs.length)),rows=Math.ceil(bs.length/cols);
+  const colW=[],rowD=[];
+  bs.forEach((b,i)=>{const c=i%cols,r=(i/cols)|0;
+    colW[c]=Math.max(colW[c]||0,b.w);rowD[r]=Math.max(rowD[r]||0,b.d)});
+  let y=WPAD;
+  for(let r=0;r<rows;r++){let x=WPAD;
+    for(let c=0;c<cols;c++){const b=bs[r*cols+c];if(!b)break;
+      b.rx=x+colW[c]/2;b.ry=y+rowD[r]/2;x+=colW[c]+BPAD}
+    y+=rowD[r]+BPAD}
+  wards[w]={id:w,blocks:bs,w:colW.reduce((s,v)=>s+v,0)+(cols-1)*BPAD+WPAD*2,
+    d:rowD.reduce((s,v)=>s+v,0)+(rows-1)*BPAD+WPAD*2};
+});
+const ORDER=['cmd','services','controllers','models','interfaces','config','pkg'];
+const maxD=Math.max(...Object.values(wards).map(w=>w.d));
+const H=maxD+MARGIN*2;
+const goW=ORDER.reduce((s,w)=>s+wards[w].w,0)+STREET*(ORDER.length-1);
+const W=MARGIN*2+goW+STREET*2+RIVER+wards.view.w;
+let cursor=W-MARGIN;
+ORDER.forEach(w=>{const wd=wards[w];wd.x=cursor-wd.w;cursor=wd.x-STREET});
+const riverX=cursor-RIVER; /* 河带 */
+cursor=riverX-STREET;
+wards.view.x=cursor-wards.view.w;
+Object.values(wards).forEach(w=>{w.y=H-MARGIN-w.d;
+  w.blocks.forEach(bl=>{bl.cx=w.x+bl.rx;bl.cy=w.y+bl.ry;
+    bl.gx=bl.cx;bl.gy=bl.cy-bl.d/2-10;
+    bl.buildings.forEach((b,k)=>{const c=k%bl.cols,r=(k/bl.cols)|0;
+      b.hx=bl.cx-bl.w/2+BPAD+CX/2+c*CX;
+      b.hy=bl.cy-bl.d/2+BPAD+CY*0.72+r*CY;
+      b.wallH=Math.min(40,16+Math.sqrt(b.loc)*0.42)})})});
+
+/* ---------- 画布 ---------- */
+const wrap=document.getElementById('wrap');
+const svg=el('svg',{viewBox:`0 0 ${W} ${H}`,xmlns:NS});
+wrap.appendChild(svg);
+const defs=el('defs',{},svg);
+const grain=el('filter',{id:'grain',x:'0',y:'0',width:'100%',height:'100%'},defs);
+el('feTurbulence',{type:'fractalNoise',baseFrequency:'0.9',numOctaves:'2',result:'n'},grain);
+el('feColorMatrix',{in:'n',type:'matrix',values:'0 0 0 0 0.35 0 0 0 0 0.3 0 0 0 0 0.22 0 0 0 0.05 0'},grain);
+el('rect',{x:0,y:0,width:W,height:H,fill:'#e0cfa8'},svg);
+el('rect',{x:0,y:0,width:W,height:H,filter:'url(#grain)'},svg);
+el('rect',{x:14,y:14,width:W-28,height:H-28,fill:'none',stroke:INK2,'stroke-width':2},svg);
+el('rect',{x:22,y:22,width:W-44,height:H-44,fill:'none',stroke:INK2,'stroke-width':0.7},svg);
+/* 卷首题签 */
+(function(){
+  const g=el('g',{transform:`translate(${W-72},40)`},svg);
+  el('rect',{x:0,y:0,width:44,height:210,fill:'#f3ead6',stroke:INK,'stroke-width':1.4},g);
+  const t=el('text',{x:22,y:14,fill:INK,'font-size':26,'text-anchor':'start',
+    style:'writing-mode:vertical-rl','letter-spacing':6},g);
+  t.textContent='重明上河圖';
+  el('rect',{x:8,y:222,width:28,height:28,fill:CIN,rx:3},g);
+  const s=el('text',{x:22,y:228,fill:'#f5ead3','font-size':12,'text-anchor':'start',
+    style:'writing-mode:vertical-rl'},g);
+  s.textContent='重明';
+})();
+
+/* 河流与虹桥（点景） */
+const river=el('g',{},svg);
+el('rect',{x:riverX,y:24,width:RIVER,height:H-48,fill:'#cfc0a0',opacity:0.6},river);
+for(let s=0;s<2;s++){const bx=riverX+(s?RIVER:0);
+  let d=`M ${bx} 24`;for(let y=24;y<H-24;y+=60)d+=` q ${s?-10:10} 30 0 60`;
+  el('path',{d,fill:'none',stroke:INK2,'stroke-width':1.4,opacity:0.6},river)}
+let netD='';
+for(let y=40;y<H-40;y+=15){const off=(Math.round(y/15)%2)?9:0;
+  for(let x=riverX+12+off;x<riverX+RIVER-24;x+=18)
+    netD+=`M ${x} ${y} q 9 -7 18 0 `}
+el('path',{d:netD,fill:'none',stroke:INK2,'stroke-width':0.8,opacity:0.3},river);
+function boatGlyph(parent,x,y,scale,color){
+  const g=el('g',{transform:`translate(${x},${y}) scale(${scale})`},parent);
+  el('path',{d:'M -16 0 Q 0 7 16 0 L 12 -3 L -12 -3 Z',fill:'#8a6f4d',stroke:INK,'stroke-width':0.8},g);
+  el('path',{d:'M -7 -3 Q 0 -10 7 -3 Z',fill:'#a99878',stroke:INK,'stroke-width':0.7},g);
+  el('line',{x1:10,y1:-3,x2:13,y2:-11,stroke:INK,'stroke-width':0.9},g);
+  el('circle',{cx:13,cy:-12,r:1.8,fill:color||INK},g);
+  return g}
+boatGlyph(river,riverX+RIVER*0.3,H*0.2,1.4,INK2);
+boatGlyph(river,riverX+RIVER*0.65,H*0.62,1.2,INK2);
+boatGlyph(river,riverX+RIVER*0.4,H*0.85,1.5,INK2);
+/* 虹桥：拱 + 编木梁 + 栏杆，空桥 */
+(function(){
+  const bx0=riverX-50,bx1=riverX+RIVER+50,by=H*0.42,span=bx1-bx0,rise=64;
+  const g=el('g',{},svg);
+  const deck=x=>{const t=(x-bx0)/span;return by-rise*4*t*(1-t)};
+  let d=`M ${bx0} ${by}`;for(let i=1;i<=24;i++){const x=bx0+span*i/24;d+=` L ${x} ${deck(x)}`}
+  el('path',{d,fill:'none',stroke:'#8a6f4d','stroke-width':7},g);
+  el('path',{d,fill:'none',stroke:INK,'stroke-width':1,opacity:0.6},g);
+  for(let i=0;i<12;i++){const x1=bx0+span*i/12,x2=bx0+span*(i+1)/12;
+    const y1=deck(x1)+16,y2=deck(x2)+16;
+    el('line',{x1,y1:y1+10,x2,y2:y2-6,stroke:'#7a5f40','stroke-width':3.4},g);
+    el('line',{x1,y1:y1-6,x2,y2:y2+10,stroke:'#7a5f40','stroke-width':3.4},g);
+    el('line',{x1,y1:y1+10,x2,y2:y2-6,stroke:INK,'stroke-width':0.6,opacity:0.5},g)}
+  for(let i=0;i<=24;i+=2){const x=bx0+span*i/24,y=deck(x);
+    el('line',{x1:x,y1:y-2,x2:x,y2:y-14,stroke:'#7a5f40','stroke-width':1.6},g)}
+  let rd=`M ${bx0} ${by-14}`;for(let i=1;i<=24;i++){const x=bx0+span*i/24;rd+=` L ${x} ${deck(x)-14}`}
+  el('path',{d:rd,fill:'none',stroke:'#7a5f40','stroke-width':2},g);
+})();
+
+/* 坊：台基、坊名、街坊坊门 */
+Object.values(wards).forEach(w=>{
+  const g=el('g',{},svg);
+  el('rect',{x:w.x,y:w.y,width:w.w,height:w.d,fill:'#d5c093',opacity:0.55,
+    stroke:INK2,'stroke-width':1},g);
+  el('line',{x1:w.x+8,y1:w.y+w.d+6,x2:w.x+w.w-8,y2:w.y+w.d+6,stroke:INK2,'stroke-width':1.2,opacity:0.5},g);
+  const bn=el('g',{transform:`translate(${w.x+18},${w.y+16})`},g);
+  el('rect',{x:0,y:0,width:34,height:150,fill:WARD_COLOR[w.id],opacity:0.85,stroke:INK,'stroke-width':1},bn);
+  const t=el('text',{x:17,y:12,fill:'#f5ead3','font-size':20,'text-anchor':'start',
+    style:'writing-mode:vertical-rl','letter-spacing':4},bn);
+  t.textContent=D.wardNames[w.id]||w.id;
+  const cnt=el('text',{x:17,y:166,fill:INK2,'font-size':12,'text-anchor':'middle'},g);
+  cnt.setAttribute('transform',`translate(${w.x+18},${w.y+16})`);
+  cnt.textContent=w.blocks.reduce((s,b)=>s+b.buildings.length,0)+' 栋';
+  w.blocks.forEach(bl=>{
+    const gt=el('g',{transform:`translate(${bl.gx},${bl.gy})`},g);
+    el('line',{x1:-12,y1:0,x2:-12,y2:-16,stroke:INK,'stroke-width':1.6},gt);
+    el('line',{x1:12,y1:0,x2:12,y2:-16,stroke:INK,'stroke-width':1.6},gt);
+    el('line',{x1:-16,y1:-16,x2:16,y2:-16,stroke:INK,'stroke-width':1.6},gt);
+    el('path',{d:'M -18 -16 Q 0 -24 18 -16',fill:'none',stroke:INK,'stroke-width':2},gt);
+    el('line',{x1:-14,y1:-10,x2:14,y2:-10,stroke:INK,'stroke-width':1},gt);
+    const lb=el('text',{x:0,y:12,'font-size':9,fill:INK2,'text-anchor':'middle'},gt);
+    lb.textContent=bl.id.split('/').slice(-1)[0];
+  });
+});
+
+/* 屋舍 */
+const faint=el('g',{},svg);
+const houses=el('g',{},svg);
+D.buildings.forEach((b,i)=>{
+  const rnd=mulberry(hash(b.id));
+  const g=el('g',{class:'house',transform:`translate(${b.hx},${b.hy})`,'data-i':i},houses);
+  const bands=Math.min((b.syms||[]).length,4);
+  b.wallH=Math.min(60,Math.max(b.wallH,bands*9+20));
+  const wh=b.wallH,hw=26;
+  el('rect',{class:'wall',x:-hw,y:-wh,width:hw*2,height:wh,fill:'#efe3c4',stroke:INK,'stroke-width':1.3},g);
+  el('rect',{x:-hw,y:-wh,width:hw*2,height:wh,fill:WARD_COLOR[b.ward],opacity:0.14},g);
+  /* 窗 */
+  const lv=levelOf(b.commits),prob=[0.05,0.2,0.35,0.5,0.68,0.85][lv];
+  for(let i=0;i<bands;i++){ /* 题名横窗：一窗一符号，可点 */
+    const sy=b.syms[i],y=-wh+4+i*9;
+    const wg=el('g',{class:'win','data-si':i},g);
+    el('rect',{x:-20,y,width:40,height:7,fill:WIN_KIND[sy.k]||'#ffdf9e',
+      stroke:INK,'stroke-width':0.6},wg);
+    const t=el('text',{x:0,y:y+5.2,'font-size':5,fill:INK,'text-anchor':'middle',
+      style:'font-family:Menlo,Consolas,monospace'},wg);
+    t.textContent=sy.n.length>16?sy.n.slice(0,15)+'…':sy.n;}
+  const rows=Math.max(1,Math.floor((wh-8-bands*9)/12));
+  for(let r=0;r<rows;r++)for(let c=0;c<3;c++){
+    const x=-20+c*14,y=-wh+5+bands*9+r*12;
+    const lit=rnd()<prob;
+    el('rect',{x,y,width:9,height:8,fill:lit?'#ffdf9e':'#d8cdb4',stroke:INK,'stroke-width':0.6},g)}
+  el('rect',{x:-5,y:-12,width:10,height:12,fill:'#6b5b43',stroke:INK,'stroke-width':0.7},g);
+  /* 屋顶 */
+  el('path',{d:`M ${-hw-7} ${-wh} C ${-hw-2} ${-wh-2} ${-hw+2} ${-wh-11} ${-hw+6} ${-wh-13}
+    L ${hw-6} ${-wh-13} C ${hw-2} ${-wh-11} ${hw+2} ${-wh-2} ${hw+7} ${-wh} Z`,
+    fill:'#4a4f57',stroke:INK,'stroke-width':1.3},g);
+  el('line',{x1:-hw+6,y1:-wh-13,x2:hw-6,y2:-wh-13,stroke:INK,'stroke-width':2},g);
+  el('path',{d:`M ${-hw+6} ${-wh-13} q -3 -3 -5 -1 M ${hw-6} ${-wh-13} q 3 -3 5 -1`,
+    fill:'none',stroke:INK,'stroke-width':1.2},g);
+  for(let t=1;t<=3;t++){const f=t/4;
+    el('line',{x1:-hw+8,y1:-wh-13+13*f,x2:hw-8,y2:-wh-13+13*f,
+      stroke:INK,'stroke-width':0.5,opacity:0.45},g)}
+  /* 炊烟 */
+  if(b.fixes){const strands=Math.min(b.fixes,4);
+    for(let s=0;s<strands;s++){const ox=(s-strands/2)*5;
+      el('path',{d:`M ${ox} ${-wh-14} c 5 -7 -5 -11 1 -18 c 5 -7 -4 -10 1 -16`,
+        fill:'none',stroke:'#6b645a','stroke-width':1+Math.min(b.fixes,8)*0.3,
+        opacity:0.2+Math.min(b.fixes,8)*0.05,'stroke-linecap':'round'},g)}}
+  /* 牌匾 */
+  el('rect',{x:-hw,y:5,width:hw*2,height:13,fill:'#ece0c8',stroke:INK2,'stroke-width':0.8},g);
+  const nm=b.name.length>13?b.name.slice(0,12)+'…':b.name;
+  const tx=el('text',{x:0,y:15,'font-size':8.5,fill:INK,'text-anchor':'middle'},g);
+  tx.textContent=nm;
+  b.roofY=b.hy-wh-14;
+});
+
+/* ---------- 引用连线 ---------- */
+function edgePath(a,b){
+  const mx=(a.x+b.x)/2,my=(a.y+b.y)/2,dx=b.x-a.x,dy=b.y-a.y;
+  const dist=Math.hypot(dx,dy)||1,off=Math.min(120,dist*0.14);
+  const cx=mx-dy/dist*off,cy=my+dx/dist*off-dist*0.06;
+  return `M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`}
+const edgeRecs=[];
+D.goEdges.forEach(e=>{const sb=bById[e.from],bl=blockById[e.to];if(!sb||!bl)return;
+  edgeRecs.push({from:e.from,to:e.to,kind:'go',
+    a:{x:sb.hx,y:sb.roofY},b:{x:bl.gx,y:bl.gy-16}})});
+D.feEdges.forEach(e=>{const sb=bById[e.from],tb=bById[e.to];if(!sb||!tb)return;
+  edgeRecs.push({from:e.from,to:e.to,kind:'fe',
+    a:{x:sb.hx,y:sb.roofY},b:{x:tb.hx,y:tb.roofY}})});
+edgeRecs.forEach(r=>{r.d=edgePath(r.a,r.b);
+  el('path',{d:r.d,fill:'none',stroke:INK2,'stroke-width':0.8,opacity:0.06},faint)});
+const selG=el('g',{},svg);
+const outBy={},inBy={};
+edgeRecs.forEach((r,i)=>{r.i=i;
+  (outBy[r.from]=outBy[r.from]||[]).push(r);
+  const key=r.kind==='go'?'B:'+r.to:'F:'+r.to;
+  (inBy[key]=inBy[key]||[]).push(r)});
+function clearSel(){while(selG.firstChild)selG.removeChild(selG.firstChild)}
+function showWin(b,sy){document.getElementById('infoWin').innerHTML=
+  '<b>窗牖题名</b> <code style="font-family:Menlo,monospace;font-size:12px">'+sy.n+'</code><br>'+
+  sy.k+' · 占 '+sy.l+' 行 · 自文件第 '+sy.s+' 行起';
+  document.getElementById('infoWin').style.display='block';}
+function hideWin(){document.getElementById('infoWin').style.display='none';}
+function select(b){
+  clearSel();
+  const outs=outBy[b.id]||[];
+  const ins=(inBy['B:'+b.block]||[]).concat(inBy['F:'+b.id]||[])
+    .filter(r=>r.from!==b.id);
+  let boats=0;
+  function draw(r,color){
+    const id='ep'+r.i;
+    const p=el('path',{id,d:r.d,fill:'none',stroke:color,'stroke-width':1.8,opacity:0.85},selG);
+    if(boats<30){boats++;
+      const bg=el('g',{},selG);
+      boatGlyph(bg,0,0,0.9,color);
+      const am=el('animateMotion',{dur:(4+Math.hypot(r.b.x-r.a.x,r.b.y-r.a.y)/220)+'s',
+        repeatCount:'indefinite',rotate:'auto',begin:'0s'},bg);
+      const mp=el('mpath',{href:'#'+id},am);
+      mp.setAttributeNS('http://www.w3.org/1999/xlink','xlink:href','#'+id)}
+  }
+  outs.forEach(r=>draw(r,CIN));
+  ins.forEach(r=>draw(r,IND));
+  if(b.syms&&b.syms.length){ /* 楹联：左函数名，右计数 */
+    const fs=b.syms.filter(s=>s.k==='func').slice(0,2);
+    const lh=Math.min(120,Math.max(4,...fs.map(s=>s.n.length))*8+12);
+    const cg=el('g',{transform:`translate(${b.hx},${b.hy-b.wallH-16})`},selG);
+    el('rect',{x:-66,y:-lh,width:30,height:lh,fill:'#f3ead6',stroke:INK2,'stroke-width':0.8},cg);
+    fs.forEach((s,i)=>{const t=el('text',{x:-60+i*14,y:-lh+8,fill:INK,'font-size':7.5,
+      style:'writing-mode:vertical-rl'},cg);t.textContent=s.n});
+    el('rect',{x:36,y:-lh,width:16,height:lh,fill:'#f3ead6',stroke:INK2,'stroke-width':0.8},cg);
+    const rt=el('text',{x:44,y:-lh+8,fill:INK,'font-size':7.5,
+      style:'writing-mode:vertical-rl'},cg);
+    rt.textContent=b.nf+'函数'+b.nv+'变量';
+  }
+  document.getElementById('infoName').textContent=b.name;
+  document.getElementById('infoPath').textContent=b.id+' · '+(D.wardNames[b.ward]||b.ward);
+  document.getElementById('infoLoc').textContent=b.loc;
+  document.getElementById('infoCommits').textContent=b.commits;
+  document.getElementById('infoFixes').textContent=b.fixes;
+  document.getElementById('infoRefs').innerHTML=
+    '引用出去 <b>'+outs.length+'</b> 条（Go 落对方坊门）<br>引用进来 <b>'+ins.length+
+    '</b> 条（Go 按本楼所在包计）<br>舟行朱青二线，即真实引用之路。';
+  document.getElementById('infoSyms').innerHTML=(b.syms&&b.syms.length)?
+    '<b>函数 / 变量</b>（按行数取前八 · 全屋 '+b.nf+' 函数 '+b.nv+' 变量）:<br>'+
+    b.syms.slice(0,8).map(s=>'<code style="font-family:Menlo,monospace;font-size:11px">'+
+      s.n+'</code> <span style="opacity:.7">'+s.k+' · '+s.l+' 行</span>').join('<br>'):'';
+  document.getElementById('info').style.display='block';
+}
+
+/* ---------- 交互 ---------- */
+let zoom=1;
+function fitZoom(){return Math.max(0.2,(innerHeight-76)/H)}
+function applyZoom(){svg.setAttribute('width',W*zoom);svg.setAttribute('height',H*zoom)}
+zoom=fitZoom();applyZoom();
+wrap.scrollLeft=wrap.scrollWidth;
+document.getElementById('zoomIn').onclick=()=>{zoom=Math.min(2.5,zoom*1.25);applyZoom()};
+document.getElementById('zoomOut').onclick=()=>{zoom=Math.max(0.15,zoom/1.25);applyZoom()};
+document.getElementById('btnReset').onclick=()=>{clearSel();
+  document.getElementById('info').style.display='none';
+  zoom=fitZoom();applyZoom();wrap.scrollLeft=wrap.scrollWidth;wrap.scrollTop=0};
+let drag=null;
+wrap.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,
+  sl:wrap.scrollLeft,st:wrap.scrollTop,moved:false};wrap.classList.add('drag')});
+addEventListener('pointermove',e=>{
+  if(drag){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+    if(Math.abs(dx)+Math.abs(dy)>4)drag.moved=true;
+    wrap.scrollLeft=drag.sl-dx;wrap.scrollTop=drag.st-dy}});
+addEventListener('pointerup',e=>{
+  if(drag&&!drag.moved){
+    const w=e.target.closest&&e.target.closest('.win');
+    const h=e.target.closest&&e.target.closest('.house');
+    if(h){const b=D.buildings[+h.getAttribute('data-i')];select(b);
+      if(w){const sy=b.syms[+w.getAttribute('data-si')];
+        if(sy)showWin(b,sy);else hideWin();}
+      else hideWin();}
+    else{clearSel();hideWin();document.getElementById('info').style.display='none'}}
+  drag=null;wrap.classList.remove('drag')});
+const tip=document.getElementById('tip');
+svg.addEventListener('pointermove',e=>{
+  const w=e.target.closest&&e.target.closest('.win');
+  const h=e.target.closest&&e.target.closest('.house');
+  if(h&&!drag){const b=D.buildings[+h.getAttribute('data-i')];
+    let txt=b.name+' · '+b.loc+' 行 · '+b.commits+' 提交 · '+b.fixes+' 修复';
+    if(w){const sy=b.syms[+w.getAttribute('data-si')];
+      if(sy)txt=sy.n+' · '+sy.k+' · '+sy.l+' 行 · 第 '+sy.s+' 行起 · 点窗查看';}
+    tip.style.display='block';tip.style.left=(e.clientX+14)+'px';tip.style.top=(e.clientY+12)+'px';
+    tip.textContent=txt;
+  }else tip.style.display='none'});
+svg.addEventListener('pointerleave',()=>tip.style.display='none');
+document.getElementById('infoClose').onclick=()=>{clearSel();hideWin();
+  document.getElementById('info').style.display='none'};
+const colophon=document.getElementById('colophon');
+document.getElementById('btnColophon').onclick=()=>colophon.style.display='flex';
+document.getElementById('colophonClose').onclick=()=>colophon.style.display='none';
+colophon.addEventListener('click',e=>{if(e.target===colophon)colophon.style.display='none'});
+document.getElementById('stats').textContent=
+  M.buildingCount+' 屋 · '+M.totalCommits+' 提交 · '+M.totalFixCommits+' fix · '+
+  (M.goEdgeCount+M.feEdgeCount)+' 引用';
+document.getElementById('cCount').textContent=M.buildingCount;
+document.getElementById('cFix').textContent=M.totalFixCommits;
+document.getElementById('cSnap').textContent=
+  M.generatedAt+' @ '+M.headCommit+'（Go '+M.goBuildingCount+' / 前端 '+M.feBuildingCount+'）';
+const pp=new URLSearchParams(location.search).get('pick');
+if(pp&&bById[pp]){select(bById[pp]);zoom=Math.max(fitZoom(),1.3);applyZoom();
+  const b=bById[pp];wrap.scrollLeft=b.hx*zoom-innerWidth/2;wrap.scrollTop=b.hy*zoom-innerHeight/2}
+if(new URLSearchParams(location.search).get('colophon'))colophon.style.display='flex';
+silkOverlay(40);
+addEventListener('resize',()=>{zoom=fitZoom();applyZoom()});
+})();
+</script>
+</body>
+</html>

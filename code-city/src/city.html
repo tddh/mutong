@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>重明代码城 · 3D</title>
+<style>
+  :root{
+    --paper:#ece0c8; --paper2:#e4d7ba; --ink:#33291f; --ink2:#5a4c3a;
+    --cinnabar:#b03a2e; --indigo:#3f5d78;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:100%;height:100%;overflow:hidden;background:var(--paper);
+    font-family:"Songti SC","STSong","SimSun",serif;color:var(--ink)}
+  #stage{position:fixed;inset:0}
+  canvas{display:block}
+  .panel{position:fixed;background:rgba(236,224,200,.92);border:1px solid var(--ink2);
+    box-shadow:2px 2px 0 rgba(51,41,31,.25);padding:10px 14px}
+  #title{top:16px;left:16px;max-width:340px}
+  #title h1{font-size:26px;letter-spacing:6px;font-weight:700;display:flex;align-items:center;gap:10px}
+  #title .seal{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;
+    background:var(--cinnabar);color:#f5ead3;font-size:13px;letter-spacing:1px;line-height:1.1;
+    writing-mode:vertical-rl;border-radius:3px;flex:none}
+  #title p{font-size:12px;color:var(--ink2);margin-top:6px;line-height:1.7}
+  #btns{top:16px;right:16px;display:flex;gap:8px;padding:8px}
+  button{font-family:inherit;font-size:14px;letter-spacing:2px;color:var(--ink);
+    background:var(--paper);border:1px solid var(--ink2);padding:6px 14px;cursor:pointer}
+  button:hover{background:var(--cinnabar);color:#f5ead3;border-color:var(--cinnabar)}
+  #legend{bottom:16px;right:16px;font-size:12px;line-height:1.9;color:var(--ink2)}
+  #legend b{color:var(--ink)}
+  #info{bottom:16px;left:16px;max-width:380px;display:none;font-size:13px;line-height:1.8}
+  #info h2{font-size:17px;letter-spacing:1px;border-bottom:1px solid var(--ink2);padding-bottom:4px;margin-bottom:6px}
+  #info .path{font-size:11px;color:var(--ink2);word-break:break-all;font-family:Menlo,monospace}
+  #info .nums{display:flex;gap:14px;margin:6px 0}
+  #info .nums span b{font-size:18px;color:var(--cinnabar)}
+  #info .refs{font-size:12px;color:var(--ink2)}
+  #info .close{position:absolute;top:6px;right:8px;border:none;background:none;font-size:16px;padding:2px 6px}
+  #tip{position:fixed;pointer-events:none;display:none;background:rgba(51,41,31,.9);color:#f0e6d0;
+    font-size:12px;padding:4px 8px;border-radius:2px;z-index:9;white-space:nowrap}
+  #colophon{position:fixed;inset:0;background:rgba(51,41,31,.45);display:none;z-index:10;
+    align-items:center;justify-content:center}
+  #colophon .scroll{background:var(--paper);border:2px solid var(--ink2);max-width:640px;width:92%;
+    max-height:84vh;overflow:auto;padding:26px 30px;position:relative;
+    box-shadow:4px 4px 0 rgba(51,41,31,.35)}
+  #colophon h2{letter-spacing:8px;font-size:22px;text-align:center;margin-bottom:4px}
+  #colophon .sub{text-align:center;font-size:12px;color:var(--ink2);margin-bottom:14px}
+  #colophon h3{font-size:15px;margin:14px 0 6px;color:var(--cinnabar);letter-spacing:2px}
+  #colophon p,#colophon li{font-size:13px;line-height:1.9;color:var(--ink)}
+  #colophon ul{padding-left:18px}
+  #colophon code{font-family:Menlo,monospace;font-size:11px;background:var(--paper2);padding:1px 4px}
+  #colophon .close{position:absolute;top:10px;right:12px}
+  #colophon .stamp{position:absolute;bottom:18px;right:22px;width:44px;height:44px;background:var(--cinnabar);
+    color:#f5ead3;display:flex;align-items:center;justify-content:center;writing-mode:vertical-rl;
+    font-size:15px;letter-spacing:2px;border-radius:4px;opacity:.85}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+
+<div id="title" class="panel">
+  <h1><span class="seal">重明</span>重明代码城</h1>
+  <p id="stats"></p>
+  <p>拖动旋转 · 滚轮缩放 · 右键平移 · 点楼看它的引用</p>
+</div>
+
+<div id="btns" class="panel">
+  <button id="btnReset">归 位</button>
+  <button id="btnColophon">题 跋</button>
+</div>
+
+<div id="legend" class="panel">
+  <b>楼高</b>＝代码行数　<b>窗亮</b>＝提交次数<br>
+  <b>炊烟</b>＝fix 提交数　<b>驿使光点</b>＝真实引用<br>
+  <b>窗上题名</b>＝函数/变量（暖＝函数 青＝变量 赭＝类）· 点窗查看<br>
+  <span style="color:var(--cinnabar)">朱线</span>＝此楼引用出去　<span style="color:var(--indigo)">青线</span>＝他楼引用进来
+</div>
+
+<div id="info" class="panel">
+  <button class="close" id="infoClose">✕</button>
+  <h2 id="infoName"></h2>
+  <div class="path" id="infoPath"></div>
+  <div class="nums">
+    <span>行数 <b id="infoLoc"></b></span>
+    <span>提交 <b id="infoCommits"></b></span>
+    <span>修复 <b id="infoFixes"></b></span>
+  </div>
+  <div class="refs" id="infoRefs"></div>
+  <div class="refs" id="infoWin" style="display:none;margin-top:6px;border-top:1px dashed var(--ink2);padding-top:6px"></div>
+  <div class="refs" id="infoSyms" style="margin-top:6px;max-height:150px;overflow:auto"></div>
+</div>
+
+<div id="tip"></div>
+
+<div id="colophon">
+  <div class="scroll">
+    <button class="close" id="colophonClose">✕</button>
+    <h2>题 跋</h2>
+    <div class="sub" id="colophonSub"></div>
+    <h3>一、数有所本（皆为真实命令所得）</h3>
+    <ul>
+      <li>建楼：<code>git ls-files</code> 中的 Go 非测试源文件，及 <code>view/src</code> 下非测试 .js/.html，共 <b id="cCount"></b> 栋。</li>
+      <li>楼高＝文件实际行数；窗亮＝<code>git log --follow --pretty=%s -- 文件</code> 的提交数。</li>
+      <li>炊烟＝上述提交中以 <code>fix</code> 开头者（conventional commits 口径），全仓 fix 提交 <b id="cFix"></b> 次。</li>
+      <li>引用：Go 取文件内 import 本模块（<code>gitee.com/tddh/mutong/…</code>）之包；前端取 import / script src 相对路径解析到真实文件。朱青二线、驿使光点之端点皆出于此，无一虚连。</li>
+      <li>函数 / 变量名：正则解析源码具名声明（Go 取顶层，前端含缩进），按名去重；<b>名字写在窗上</b>：前六函数＋前二主要变量/类（楼矮者减半），一窗一符号，<b>窗可点击</b>查全名与起始行；色分函数（暖）/变量（青）/类（赭）；无名窗之明暗仍＝提交数。非完整语义分析。</li>
+    </ul>
+    <h3>二、格物之限（数据本身的边界）</h3>
+    <ul>
+      <li>Go 之 import 乃<b>包级</b>引用，不能精确到文件：故「引出去」落在对方街坊（包目录），「引进来」按本楼所在包计。此 Go 语法所限，非不为也。</li>
+      <li>前端页面调用后端 API 之 HTTP 关系，import 中不可见，<b>未画</b>。前后端两坊之间因此暂无连线。</li>
+      <li>测试文件、CSS、文档不建楼；行数含空行与注释。</li>
+    </ul>
+    <h3>三、以意补之（图中所无、笔者自补）</h3>
+    <ul>
+      <li>屋舍形制、宋画淡彩与墨线、坊名（服务坊、命令行坊等）、街巷布局，皆为笔者想象，源码中无之。</li>
+      <li>炊烟之形、窗牖之格、驿使往来之弧线路径为示意画法；<b>唯端点与车次多寡属实</b>。</li>
+      <li>楼之朝向、间距、坊之位置按目录规模算出，与真实地理无关。</li>
+      <li>屋作板壁坡顶、正脊垂脊、出檐起翘、瓦垄墨线，窗上题名之制：皆宋式想象，源码中无之。</li>
+    </ul>
+    <p style="margin-top:14px;font-size:12px;color:var(--ink2)">
+      数据快照：<span id="cSnap"></span>。再生成：<code>python3 code-city/build.py</code>
+    </p>
+    <div class="stamp">重明之印</div>
+  </div>
+</div>
+
+<script>@@THREE@@</script>
+<script>const CITY_DATA = @@DATA@@;</script>
+<script>@@SILK@@</script>
+<script>
+(function(){
+"use strict";
+const D = CITY_DATA, M = D.meta;
+const INK = 0x33291f, PAPER = 0xd9c69e;
+const WARD_COLOR = {
+  cmd:0x7a8b99, services:0x8a9b7a, controllers:0xb09a6a, models:0x9a8a9b,
+  interfaces:0x7f9a96, config:0xa98f7f, pkg:0x8b8f9a, view:0xb3837a
+};
+const CELL=3.4, FOOT=2.4, BLOCK_PAD=2.5, WARD_PAD=7, STREET=16;
+
+function mulberry(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;
+  let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function hash(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
+
+/* ---------- 布局：坊 → 街坊(包) → 楼 ---------- */
+const blocks = D.blocks.map(b=>({...b, buildings:[]}));
+const blockById = {}; blocks.forEach(b=>blockById[b.id]=b);
+const bById = {}; D.buildings.forEach(b=>{bById[b.id]=b; blockById[b.block].buildings.push(b)});
+blocks.forEach(bl=>{
+  const n=bl.buildings.length, cols=Math.ceil(Math.sqrt(n)), rows=Math.ceil(n/cols);
+  bl.cols=cols; bl.rows=rows; bl.w=cols*CELL+BLOCK_PAD*2; bl.d=rows*CELL+BLOCK_PAD*2;
+  bl.buildings.sort((a,b)=>b.loc-a.loc);
+});
+const wardIds=[...new Set(blocks.map(b=>b.ward))];
+const wards={};
+wardIds.forEach(w=>{
+  const bs=blocks.filter(b=>b.ward===w).sort((a,b)=>b.buildings.length-a.buildings.length);
+  const cols=Math.ceil(Math.sqrt(bs.length));
+  const rows=Math.ceil(bs.length/cols);
+  const colW=[],rowD=[];
+  bs.forEach((b,i)=>{const c=i%cols,r=(i/cols)|0;
+    colW[c]=Math.max(colW[c]||0,b.w); rowD[r]=Math.max(rowD[r]||0,b.d)});
+  let z=WARD_PAD;
+  for(let r=0;r<rows;r++){let xx=WARD_PAD;
+    for(let c=0;c<cols;c++){const b=bs[r*cols+c];if(!b)break;
+      b.x=xx+colW[c]/2; b.z=z+rowD[r]/2; xx+=colW[c]+BLOCK_PAD;}
+    z+=rowD[r]+BLOCK_PAD;}
+  wards[w]={id:w,blocks:bs,
+    w:colW.reduce((s,v)=>s+v,0)+(cols-1)*BLOCK_PAD+WARD_PAD*2,
+    d:rowD.reduce((s,v)=>s+v,0)+(rows-1)*BLOCK_PAD+WARD_PAD*2};
+});
+const ROWS=[["cmd","services"],["view","controllers","models"],["interfaces","config","pkg"]];
+let gz=0, maxW=0;
+ROWS.forEach(row=>{
+  const ws=row.filter(w=>wards[w]).map(w=>wards[w]);
+  const rw=ws.reduce((s,w)=>s+w.w,0)+(ws.length-1)*STREET;
+  maxW=Math.max(maxW,rw);
+  let x=-rw/2; const rh=Math.max(...ws.map(w=>w.d));
+  ws.forEach(w=>{w.x=x+w.w/2; w.z=gz+rh/2; x+=w.w+STREET});
+  gz+=rh+STREET;
+});
+const totalD=gz-STREET;
+blocks.forEach(bl=>{const w=wards[bl.ward];
+  bl.cx=w.x-w.w/2+bl.x; bl.cz=w.z-w.d/2+bl.z;});
+D.buildings.forEach((b,i)=>{
+  const bl=blockById[b.block], k=bl.buildings.indexOf(b);
+  const c=k%bl.cols, r=(k/bl.cols)|0;
+  b.x=bl.cx-bl.w/2+BLOCK_PAD+CELL/2+c*CELL;
+  b.z=bl.cz-bl.d/2+BLOCK_PAD+CELL/2+r*CELL;
+  b.h=Math.min(18, 1.6+Math.sqrt(b.loc)*0.24);
+});
+const CX=0, CZ=totalD/2;
+
+/* ---------- 场景 ---------- */
+const stage=document.getElementById('stage');
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+stage.appendChild(renderer.domElement);
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(PAPER);
+scene.fog=new THREE.Fog(PAPER, 240, 620);
+const camera=new THREE.PerspectiveCamera(45,innerWidth/innerHeight,0.1,1000);
+scene.add(new THREE.AmbientLight(0xfff4e0,0.85));
+const sun=new THREE.DirectionalLight(0xffe8c0,0.7); sun.position.set(60,100,40); scene.add(sun);
+
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(900,900),
+  new THREE.MeshLambertMaterial({color:0xcfb691}));
+ground.rotation.x=-Math.PI/2; ground.position.set(CX,-0.25,CZ); scene.add(ground);
+
+/* 坊台与坊名 */
+function textSprite(text,sub){
+  const c=document.createElement('canvas');c.width=512;c.height=160;
+  const g=c.getContext('2d');
+  g.fillStyle='rgba(236,224,200,0.85)';g.fillRect(60,10,392,140);
+  g.strokeStyle='#5a4c3a';g.lineWidth=4;g.strokeRect(60,10,392,140);
+  g.fillStyle='#33291f';g.font='700 64px "Songti SC","STSong",serif';
+  g.textAlign='center';g.fillText(text,256,84);
+  g.font='30px "Songti SC",serif';g.fillStyle='#5a4c3a';g.fillText(sub,256,128);
+  const t=new THREE.CanvasTexture(c);
+  const s=new THREE.Sprite(new THREE.SpriteMaterial({map:t,transparent:true}));
+  s.scale.set(22,6.9,1);return s;
+}
+const edgePts=[];
+Object.values(wards).forEach(w=>{
+  const slab=new THREE.Mesh(new THREE.BoxGeometry(w.w,0.5,w.d),
+    new THREE.MeshLambertMaterial({color:0xc7ae87}));
+  slab.position.set(w.x,0,CZ+w.z-totalD/2);scene.add(slab);
+  const eg=new THREE.EdgesGeometry(slab.geometry);
+  const pos=eg.attributes.position;
+  for(let i=0;i<pos.count;i++){
+    edgePts.push(pos.getX(i)+w.x,pos.getY(i)+0,pos.getZ(i)+CZ+w.z-totalD/2);}
+  const label=textSprite(D.wardNames[w.id]||w.id, w.blocks.reduce((s,b)=>s+b.buildings.length,0)+' 栋');
+  label.position.set(w.x, 22, CZ+w.z-totalD/2); scene.add(label);
+  w.czWorld=CZ+w.z-totalD/2;
+});
+blocks.forEach(bl=>{bl.czWorld=CZ+bl.cz-totalD/2; bl.cxWorld=bl.cx});
+(function(){const pts=[];
+  function rect(x0,x1,z0,z1,y){pts.push(x0,y,z0,x1,y,z0,x1,y,z0,x1,y,z1,
+    x1,y,z1,x0,y,z1,x0,y,z1,x0,y,z0)}
+  blocks.forEach(bl=>rect(bl.cxWorld-bl.w/2,bl.cxWorld+bl.w/2,
+    bl.czWorld-bl.d/2,bl.czWorld+bl.d/2,0.56));
+  Object.values(wards).forEach(w=>rect(w.x-w.w/2+1.5,w.x+w.w/2-1.5,
+    w.czWorld-w.d/2+1.5,w.czWorld+w.d/2-1.5,0.52));
+  scene.add(new THREE.LineSegments(
+    new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(pts,3)),
+    new THREE.LineBasicMaterial({color:INK,transparent:true,opacity:0.35})));
+})();
+
+/* ---------- 楼 ---------- */
+function levelOf(commits){return commits===0?0:commits<=2?1:commits<=5?2:commits<=10?3:commits<=15?4:5}
+const texCache={};
+function facadeFor(b){ /* 板壁 + 题名窗：名字写在窗上 */
+  const c=document.createElement('canvas');c.width=512;c.height=1024;
+  const g=c.getContext('2d');
+  g.fillStyle='#e7d9b9';g.fillRect(0,0,512,1024);
+  g.fillStyle='#'+WARD_COLOR[b.ward].toString(16).padStart(6,'0');
+  g.globalAlpha=0.22;g.fillRect(0,0,512,1024);g.globalAlpha=1;
+  const rnd=mulberry(hash(b.id));
+  g.strokeStyle='rgba(51,41,31,0.16)';g.lineWidth=2;
+  for(let x=16;x<512;x+=24){g.beginPath();g.moveTo(x,0);g.lineTo(x,1024);g.stroke()}
+  const rows=b.winRows;
+  for(let i=0;i<b.winSyms.length;i++){ /* 题名窗：一窗一符号 */
+    const sy=b.winSyms[i],r=(i/2)|0,col=i%2;
+    const x=col*256,y=r*128;
+    g.fillStyle=WIN_KIND[sy.k]||'#ffdf9e';g.fillRect(x+14,y+12,228,104);
+    g.strokeStyle='rgba(51,41,31,.85)';g.lineWidth=4;g.strokeRect(x+14,y+12,228,104);
+    g.fillStyle='#33291f';g.font='34px Menlo,Consolas,monospace';
+    g.textAlign='center';g.textBaseline='middle';
+    let nm=sy.n;if(nm.length>12)nm=nm.slice(0,11)+'…';
+    g.fillText(nm,x+128,y+64);
+  }
+  const prob=[0.02,0.14,0.28,0.45,0.62,0.8][levelOf(b.commits)];
+  for(let r=0;r<6;r++)for(let col=0;col<4;col++){ /* 无名棂格窗：亮＝提交 */
+    const x=20+col*124,y=rows*128+16+r*((1024-rows*128-32)/6);
+    const hh=(1024-rows*128-32)/6-14;
+    g.fillStyle=rnd()<prob?'#ffdf9e':'rgba(40,34,26,0.30)';g.fillRect(x,y,96,hh);
+    g.strokeStyle='rgba(51,41,31,0.55)';g.lineWidth=3;g.strokeRect(x,y,96,hh);
+    g.beginPath();g.moveTo(x+48,y);g.lineTo(x+48,y+hh);
+    g.moveTo(x,y+hh/2);g.lineTo(x+96,y+hh/2);g.stroke();
+  }
+  return new THREE.CanvasTexture(c);
+}
+function symAt(b,hit){ /* UV 定位到题名窗 */
+  if(!hit.uv||Math.abs(hit.face.normal.y)>0.5)return null;
+  const t=(1-hit.uv.v)*8;
+  if(t>=b.winRows)return null;
+  const idx=Math.floor(t)*2+Math.floor(hit.uv.u*2);
+  return b.winSyms[idx]||null;
+}
+const roofMat=new THREE.MeshLambertMaterial({color:0x494e56,flatShading:true,side:THREE.DoubleSide});
+const tilePts=[];
+function hipRoof(cx,cz,baseY,scale,rh){ /* 坡顶：正脊+垂脊+出檐起翘 */
+  const bw=(FOOT/2+0.55)*scale,bd=(FOOT/2+0.55)*scale,rw=FOOT/2*0.55*scale;
+  const lift=0.22*scale;
+  const V=[[-bw,baseY+lift,-bd],[bw,baseY+lift,-bd],[bw,baseY+lift,bd],[-bw,baseY+lift,bd],
+    [-rw,baseY+rh,0],[rw,baseY+rh,0]];
+  const F=[[0,1,5,4],[2,3,4,5],[3,0,4],[1,2,5]];
+  const pos=[];
+  F.forEach(f=>{for(let k=1;k<f.length-1;k++)
+    [f[0],f[k],f[k+1]].forEach(ix=>pos.push(V[ix][0]+cx,V[ix][1],V[ix][2]+cz))});
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  geo.computeVertexNormals();
+  scene.add(new THREE.Mesh(geo,roofMat));
+  [[0,1],[1,2],[2,3],[3,0],[4,5],[0,4],[1,5],[2,5],[3,4]].forEach(e=>
+    edgePts.push(V[e[0]][0]+cx,V[e[0]][1],V[e[0]][2]+cz,
+      V[e[1]][0]+cx,V[e[1]][1],V[e[1]][2]+cz));
+  const ridge=new THREE.Mesh(new THREE.BoxGeometry(rw*2+0.35,0.16*scale,0.24*scale),roofMat);
+  ridge.position.set(cx,baseY+rh+0.08*scale,cz);scene.add(ridge);
+  [-1,1].forEach(sg=>{const hook=new THREE.Mesh(
+    new THREE.BoxGeometry(0.14*scale,0.34*scale,0.2*scale),roofMat);
+    hook.position.set(cx+sg*(rw+0.16*scale),baseY+rh+0.2*scale,cz);
+    hook.rotation.z=sg*0.35;scene.add(hook)});
+  for(let t=1;t<=7;t++){const f=t/8; /* 瓦垄 */
+    const xr=-rw+2*rw*f,xb=-bw+2*bw*f;
+    tilePts.push(cx+xr,baseY+rh,cz,cx+xb,baseY+lift,cz-bd,
+      cx+xr,baseY+rh,cz,cx+xb,baseY+lift,cz+bd);}
+}
+const WIN_KIND={func:'#ffdf9e',var:'#b9cdb9',class:'#d8b98a'};
+D.buildings.forEach(b=>{ /* 前六函数 + 前二主要变量/类，题于窗上 */
+  b.winRows=b.h>=6?4:2;
+  const fs=(b.syms||[]).filter(x=>x.k==='func').slice(0,6);
+  const vs=(b.syms||[]).filter(x=>x.k!=='func').slice(0,2);
+  b.winSyms=fs.concat(vs).slice(0,b.winRows*2);
+});
+const pickMeshes=[];
+D.buildings.forEach(b=>{
+  const geo=new THREE.BoxGeometry(FOOT,b.h,FOOT);
+  const tex=facadeFor(b);
+  const mesh=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({map:tex}));
+  mesh.position.set(b.x,b.h/2+0.25,b.zWorld=CZ+b.z-totalD/2);
+  mesh.userData.b=b;scene.add(mesh);pickMeshes.push(mesh);
+  hipRoof(b.x,b.zWorld,b.h+0.25,1,1.5);
+  if(b.h>9)hipRoof(b.x,b.zWorld,b.h*0.40,1.18,0.95);
+  const eg=new THREE.EdgesGeometry(geo);
+  const pos=eg.attributes.position;
+  for(let i=0;i<pos.count;i++)
+    edgePts.push(pos.getX(i)+b.x,pos.getY(i)+b.h/2+0.25,pos.getZ(i)+b.zWorld);
+});
+scene.add(new THREE.LineSegments(
+  new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(tilePts,3)),
+  new THREE.LineBasicMaterial({color:INK,transparent:true,opacity:0.35})));
+const inkLines=new THREE.LineSegments(
+  new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(edgePts,3)),
+  new THREE.LineBasicMaterial({color:INK,transparent:true,opacity:0.5}));
+scene.add(inkLines);
+
+/* ---------- 炊烟（fix 越多烟越浓） ---------- */
+const smokeTex=(function(){const c=document.createElement('canvas');c.width=64;c.height=64;
+  const g=c.getContext('2d');const gr=g.createRadialGradient(32,32,2,32,32,30);
+  gr.addColorStop(0,'rgba(90,84,74,0.9)');gr.addColorStop(1,'rgba(90,84,74,0)');
+  g.fillStyle=gr;g.fillRect(0,0,64,64);return new THREE.CanvasTexture(c)})();
+const smokeP=[];
+D.buildings.forEach(b=>{if(!b.fixes)return;
+  const n=Math.min(b.fixes,8)*5;
+  for(let i=0;i<n;i++)smokeP.push({x:b.x,z:b.zWorld,y0:b.h+1.4,
+    rise:4+b.fixes*0.7,sp:0.5+Math.random()*0.7,ph:Math.random(),
+    dx:(Math.random()-0.5)*1.2,dz:(Math.random()-0.5)*1.2,
+    max:0.22+Math.min(b.fixes,8)*0.05});
+});
+const sGeo=new THREE.BufferGeometry();
+const sPos=new Float32Array(smokeP.length*3),sAl=new Float32Array(smokeP.length),sSz=new Float32Array(smokeP.length);
+sGeo.setAttribute('position',new THREE.BufferAttribute(sPos,3));
+sGeo.setAttribute('aAlpha',new THREE.BufferAttribute(sAl,1));
+sGeo.setAttribute('aSize',new THREE.BufferAttribute(sSz,1));
+const smoke=new THREE.Points(sGeo,new THREE.ShaderMaterial({
+  uniforms:{uMap:{value:smokeTex}},transparent:true,depthWrite:false,
+  vertexShader:'attribute float aAlpha;attribute float aSize;varying float vA;'+
+    'void main(){vA=aAlpha;vec4 mv=modelViewMatrix*vec4(position,1.0);'+
+    'gl_PointSize=aSize*(300.0/-mv.z);gl_Position=projectionMatrix*mv;}',
+  fragmentShader:'uniform sampler2D uMap;varying float vA;'+
+    'void main(){vec4 t=texture2D(uMap,gl_PointCoord);gl_FragColor=vec4(0.36,0.33,0.29,t.a*vA);}'
+}));
+scene.add(smoke);
+
+/* ---------- 引用：驿使光点 + 淡弧 ---------- */
+const blockCenter=id=>{const bl=blockById[id];return bl?{x:bl.cxWorld,z:bl.czWorld}:null};
+const arcs=[];
+D.traffic.forEach(t=>{
+  const a=blockCenter(t.from),b=blockCenter(t.to);if(!a||!b)return;
+  const dist=Math.hypot(b.x-a.x,b.z-a.z);
+  arcs.push({a,b,cy:5+dist*0.1,n:Math.min(t.n,3)});
+});
+const arcPts=[];
+function bez(a,b,cy,t){const x=(1-t)*(1-t)*a.x+2*(1-t)*t*(a.x+b.x)/2+t*t*b.x;
+  const z=(1-t)*(1-t)*a.z+2*(1-t)*t*(a.z+b.z)/2+t*t*b.z;
+  const y=(1-t)*(1-t)*0.8+2*(1-t)*t*cy+t*t*0.8;return[x,y,z]}
+arcs.forEach(arc=>{for(let i=0;i<16;i++){
+  const p=bez(arc.a,arc.b,arc.cy,i/16),q=bez(arc.a,arc.b,arc.cy,(i+1)/16);
+  arcPts.push(...p,...q)}});
+scene.add(new THREE.LineSegments(
+  new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(arcPts,3)),
+  new THREE.LineBasicMaterial({color:0x5a4c3a,transparent:true,opacity:0.07})));
+const riders=[];arcs.forEach(arc=>{for(let i=0;i<arc.n;i++)
+  riders.push({arc,t:i/arc.n,sp:0.04+Math.random()*0.05})});
+const dotTex=(function(){const c=document.createElement('canvas');c.width=32;c.height=32;
+  const g=c.getContext('2d');const gr=g.createRadialGradient(16,16,1,16,16,14);
+  gr.addColorStop(0,'rgba(176,58,46,1)');gr.addColorStop(0.5,'rgba(176,58,46,0.6)');
+  gr.addColorStop(1,'rgba(176,58,46,0)');g.fillStyle=gr;g.fillRect(0,0,32,32);
+  return new THREE.CanvasTexture(c)})();
+const rGeo=new THREE.BufferGeometry();
+const rPos=new Float32Array(riders.length*3);
+rGeo.setAttribute('position',new THREE.BufferAttribute(rPos,3));
+scene.add(new THREE.Points(rGeo,new THREE.PointsMaterial({
+  map:dotTex,size:1.5,transparent:true,depthWrite:false,color:0xffffff})));
+
+/* ---------- 选中高亮 ---------- */
+let selLines=null;
+const outGo={},inGo={},outFe={},inFe={};
+D.goEdges.forEach(e=>{(outGo[e.from]=outGo[e.from]||[]).push(e.to);
+  (inGo[e.to]=inGo[e.to]||[]).push(e.from)});
+D.feEdges.forEach(e=>{(outFe[e.from]=outFe[e.from]||[]).push(e.to);
+  (inFe[e.to]=inFe[e.to]||[]).push(e.from)});
+function clearSel(){if(selLines){scene.remove(selLines);selLines.geometry.dispose();selLines=null}}
+function select(b){
+  clearSel();
+  const pts=[],cols=[];
+  const cin=new THREE.Color(0xb03a2e),ind=new THREE.Color(0x3f5d78);
+  const from={x:b.x,y:b.h+1.2,z:b.zWorld};
+  (outGo[b.id]||[]).forEach(t=>{const c=blockCenter(t);if(!c)return;
+    pts.push(from.x,from.y,from.z,c.x,2,c.z);cols.push(cin.r,cin.g,cin.b,cin.r,cin.g,cin.b)});
+  (outFe[b.id]||[]).forEach(t=>{const tb=bById[t];if(!tb)return;
+    pts.push(from.x,from.y,from.z,tb.x,tb.h+1.2,tb.zWorld);
+    cols.push(cin.r,cin.g,cin.b,cin.r,cin.g,cin.b)});
+  (inGo[b.block]||[]).forEach(fid=>{const sb=bById[fid];if(!sb||sb.id===b.id)return;
+    pts.push(sb.x,sb.h+1.2,sb.zWorld,from.x,from.y,from.z);
+    cols.push(ind.r,ind.g,ind.b,ind.r,ind.g,ind.b)});
+  (inFe[b.id]||[]).forEach(fid=>{const sb=bById[fid];if(!sb)return;
+    pts.push(sb.x,sb.h+1.2,sb.zWorld,from.x,from.y,from.z);
+    cols.push(ind.r,ind.g,ind.b,ind.r,ind.g,ind.b)});
+  if(pts.length){
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));
+    g.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));
+    selLines=new THREE.LineSegments(g,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:0.85}));
+    scene.add(selLines);
+  }
+  const nOut=(outGo[b.id]||[]).length+(outFe[b.id]||[]).length;
+  const nIn=(inGo[b.block]||[]).length+(inFe[b.id]||[]).length;
+  document.getElementById('infoName').textContent=b.name;
+  document.getElementById('infoPath').textContent=b.id+' · '+(D.wardNames[b.ward]||b.ward);
+  document.getElementById('infoLoc').textContent=b.loc;
+  document.getElementById('infoCommits').textContent=b.commits;
+  document.getElementById('infoFixes').textContent=b.fixes;
+  document.getElementById('infoRefs').innerHTML=
+    '引用出去 <b>'+nOut+'</b> 条（Go 落在对方包目录）<br>引用进来 <b>'+nIn+'</b> 条（Go 按本楼所在包计）';
+  document.getElementById('infoSyms').innerHTML=(b.syms&&b.syms.length)?
+    '<b>函数 / 变量</b>（按行数取前八 · 全楼 '+b.nf+' 函数 '+b.nv+' 变量）:<br>'+
+    b.syms.slice(0,8).map(s=>'<code style="font-family:Menlo,monospace;font-size:11px">'+
+      s.n+'</code> <span style="opacity:.7">'+s.k+' · '+s.l+' 行</span>').join('<br>'):'';
+  document.getElementById('info').style.display='block';
+}
+
+/* ---------- 相机控制 ---------- */
+const maxDim=Math.max(maxW,totalD);
+scene.fog.near=maxDim*1.05;scene.fog.far=maxDim*2.8;
+const HOME={theta:-0.65,phi:1.10,r:maxDim*1.02,tx:CX,ty:4,tz:CZ};
+const cam={...HOME};
+function applyCam(){
+  const sp=Math.sin(cam.phi),x=cam.tx+cam.r*sp*Math.sin(cam.theta),
+    y=cam.ty+cam.r*Math.cos(cam.phi),z=cam.tz+cam.r*sp*Math.cos(cam.theta);
+  camera.position.set(x,y,z);camera.lookAt(cam.tx,cam.ty,cam.tz);
+}
+applyCam();
+let drag=null;
+renderer.domElement.addEventListener('pointerdown',e=>{
+  drag={x:e.clientX,y:e.clientY,btn:e.button,shift:e.shiftKey,moved:false};
+  renderer.domElement.setPointerCapture(e.pointerId);
+});
+renderer.domElement.addEventListener('pointermove',e=>{
+  if(drag){
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+    if(Math.abs(dx)+Math.abs(dy)>3)drag.moved=true;
+    if(drag.btn===2||drag.shift){
+      const s=cam.r*0.0016;
+      const ct=Math.cos(cam.theta),st=Math.sin(cam.theta);
+      cam.tx-=(dx*ct)*s; cam.tz+=(dx*st)*s;
+      cam.tx+=(dy*st)*s; cam.tz+=(dy*ct)*s;
+    }else{
+      cam.theta-=dx*0.005;
+      cam.phi=Math.max(0.15,Math.min(1.45,cam.phi-dy*0.005));
+    }
+    drag.x=e.clientX;drag.y=e.clientY;applyCam();
+  }else hover(e);
+});
+renderer.domElement.addEventListener('pointerup',e=>{
+  if(drag&&!drag.moved&&drag.btn===0)pick(e);
+  drag=null;
+});
+renderer.domElement.addEventListener('wheel',e=>{
+  e.preventDefault();
+  cam.r=Math.max(20,Math.min(500,cam.r*(1+e.deltaY*0.001)));applyCam();
+},{passive:false});
+renderer.domElement.addEventListener('contextmenu',e=>e.preventDefault());
+
+/* ---------- 拾取 ---------- */
+const ray=new THREE.Raycaster(),mouse=new THREE.Vector2();
+function castAt(e){
+  mouse.x=(e.clientX/innerWidth)*2-1;mouse.y=-(e.clientY/innerHeight)*2+1;
+  ray.setFromCamera(mouse,camera);
+  const hit=ray.intersectObjects(pickMeshes,false);
+  return hit.length?hit[0]:null;
+}
+function showWin(b,s){document.getElementById('infoWin').innerHTML=
+  '<b>窗牖题名</b> <code style="font-family:Menlo,monospace;font-size:12px">'+s.n+'</code><br>'+
+  s.k+' · 占 '+s.l+' 行 · 自文件第 '+s.s+' 行起';
+  document.getElementById('infoWin').style.display='block';}
+function hideWin(){document.getElementById('infoWin').style.display='none';}
+const tip=document.getElementById('tip');
+let hoverTick=0;
+function hover(e){
+  if(++hoverTick%2)return;
+  const hit=castAt(e);
+  if(hit){const b=hit.object.userData.b;const s=symAt(b,hit);let txt;
+    if(s){txt=s.n+' · '+s.k+' · '+s.l+' 行 · 第 '+s.s+' 行起 · 点窗查看';}
+    else txt=b.name+' · '+b.loc+' 行 · '+b.commits+' 提交 · '+b.fixes+' 修复';
+    tip.style.display='block';
+    tip.style.left=(e.clientX+14)+'px';tip.style.top=(e.clientY+10)+'px';
+    tip.textContent=txt;
+    renderer.domElement.style.cursor='pointer';
+  }else{tip.style.display='none';renderer.domElement.style.cursor='grab'}
+}
+function pick(e){const hit=castAt(e);
+  if(hit){const b=hit.object.userData.b;select(b);
+    const s=symAt(b,hit);
+    if(s)showWin(b,s);else hideWin();
+  }else{clearSel();hideWin();
+    document.getElementById('info').style.display='none'}}
+
+/* ---------- UI ---------- */
+document.getElementById('stats').textContent=
+  M.buildingCount+' 栋楼 · '+M.totalCommits+' 次提交 · '+M.totalFixCommits+
+  ' 次 fix · '+(M.goEdgeCount+M.feEdgeCount)+' 条真实引用';
+document.getElementById('btnReset').onclick=()=>{Object.assign(cam,HOME);applyCam()};
+document.getElementById('infoClose').onclick=()=>{clearSel();hideWin();
+  document.getElementById('info').style.display='none'};
+const colophon=document.getElementById('colophon');
+document.getElementById('btnColophon').onclick=()=>{colophon.style.display='flex'};
+document.getElementById('colophonClose').onclick=()=>{colophon.style.display='none'};
+colophon.addEventListener('click',e=>{if(e.target===colophon)colophon.style.display='none'});
+document.getElementById('cCount').textContent=M.buildingCount;
+document.getElementById('cFix').textContent=M.totalFixCommits;
+document.getElementById('cSnap').textContent=
+  M.generatedAt+' @ '+M.headCommit+'（Go '+M.goBuildingCount+' 栋 / 前端 '+M.feBuildingCount+' 栋）';
+document.getElementById('colophonSub').textContent=
+  '观其城，知其人；数有所本，补有所明。';
+
+/* ---------- 动画 ---------- */
+const clock=new THREE.Clock();
+function tick(){
+  requestAnimationFrame(tick);
+  const t=clock.getElapsedTime();
+  for(let i=0;i<smokeP.length;i++){
+    const p=smokeP[i],life=((t*p.sp+p.ph)%1);
+    sPos[i*3]=p.x+p.dx*life*2+Math.sin(t*0.7+p.ph*9)*0.3*life;
+    sPos[i*3+1]=p.y0+life*p.rise;
+    sPos[i*3+2]=p.z+p.dz*life*2;
+    sAl[i]=p.max*(life<0.15?life/0.15:1-(life-0.15)/0.85);
+    sSz[i]=2.5+life*5;
+  }
+  sGeo.attributes.position.needsUpdate=true;
+  sGeo.attributes.aAlpha.needsUpdate=true;
+  sGeo.attributes.aSize.needsUpdate=true;
+  for(let i=0;i<riders.length;i++){
+    const r=riders[i];r.t=(r.t+r.sp*0.016)%1;
+    const p=bez(r.arc.a,r.arc.b,r.arc.cy,r.t);
+    rPos[i*3]=p[0];rPos[i*3+1]=p[1];rPos[i*3+2]=p[2];
+  }
+  rGeo.attributes.position.needsUpdate=true;
+  renderer.render(scene,camera);
+}
+tick();
+const pickParam=new URLSearchParams(location.search).get('pick');
+if(pickParam&&bById[pickParam]){const pb=bById[pickParam];select(pb);
+  cam.tx=pb.x;cam.ty=pb.h*0.55;cam.tz=pb.zWorld;cam.r=Math.max(16,pb.h*2.0);cam.theta=-0.35;cam.phi=1.25;applyCam();}
+if(new URLSearchParams(location.search).get('colophon'))colophon.style.display='flex';
+silkOverlay(40);
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+})();
+</script>
+</body>
+</html>

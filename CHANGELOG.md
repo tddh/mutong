@@ -11,6 +11,16 @@
 
 ### Fixed
 
+- 验证诚实性（`services/executor/verify.go`）：改名重建（Deployment/RS/Job）按「当前 Pod − 执行前兄弟 UID 集合」识别真替身，不再对名字序第一个 Pod 下结论（避免健康兄弟冒充新 Pod）；替身须持续就绪 ≥30s 且重启次数不增长才算稳定（防 OOM 间歇 Ready 蒙混）；就绪后宽限 60s 回查触发告警，仍 firing 降级为「就绪但告警未恢复（根因未消除）」，不记完全成功、不更新 knownGood（可选注入 `AlertStatusReader`，nil 时退化为仅就绪检查）
+- 抑制语义（`services/alert/suppressor.go`、`inhibition_rules.go`）：拓扑路径按身份跳自身而非 `maxDepth=len-1` 砍尾，修复 Owner（Deployment）告警压不了自己 Pod 的漏压；Node 父告警只认 Node 自身告警，修复同节点兄弟 Pod 互相误抑制；声明式 `same_owner` 加同 namespace 守卫、`calls_app` 按应用实例 (name, namespace) 匹配源（`BusinessAppRef` 增 Namespace 字段，`enrichBizCalls`/`QueryBusinessAppCalls` 填充），修复跨 ns 同名误抑制；因果链下游索引键改用下游自身 ns
+- 长故障降噪（`services/alert`）：活跃告警增 `LastReceivedAt`，老化与抑制源新鲜度改按「最近收到 firing 信号」判定（而非 StartsAt），长燃根因持续重发即持续抑制衍生告警，不再超窗即失效
+- `restart_pod` 裸 Pod 守卫（`services/executor/executor.go`）：无控制器的裸 Pod 驱逐后不会重建，拒绝重启（与 `delete_pod` 一致），堵住唯一自动白名单动作的不可逆减副本风险
+- MCP `search_similar_cases` 自然语言检索（`services/mcp/server.go`）：接入 embedder 后 query 转向量走真实相似度检索；未配置 embedding 时诚实报错；工具描述按 embedder 可用性条件声明 query 参数，不再承诺不兑现的能力
+
+### Changed (defaults)
+
+- 抑制器默认 `timeWindowSeconds` 300→14400（4h）、`maxAlertAgeMinutes` 60→360（6h）：窗口/老化按 `LastReceivedAt` 判定，默认值须覆盖 Alertmanager 重发间隔（`repeat_interval` 默认 4h），否则长燃根因在两次重发之间被误判失活。AM 重发间隔不同时应相应调整 `timeWindowSeconds`
+
 - 抑制器：`lastCleanup` 竞态加锁；过期告警驱逐同步清理业务索引（修复永久误抑制）；父节点匹配区分 namespace（Node 除外）
 - Kafka 消费 Added 分支：已删顶点拒绝复活（`isAlreadyDeleted` 守卫，防乱序 Added 覆盖 Deleted）
 - 复盘 Markdown 导出优先读取存档（保留人工修正 Final 字段），不再每次导出触发重生成 UPSERT 覆盖；向量 upsert 仅在成功生成新 embedding 时更新该列

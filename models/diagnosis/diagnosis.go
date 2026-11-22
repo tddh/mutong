@@ -138,6 +138,7 @@ type LogEntry struct {
 // BusinessAppRef 业务应用引用（用于调用链上下文）
 type BusinessAppRef struct {
 	AppName     string `json:"appName"`
+	Namespace   string `json:"namespace,omitempty"`
 	Team        string `json:"team"`
 	Criticality string `json:"criticality"`
 }

@@ -67,9 +67,10 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 
 ### 3. 告警收敛与智能诊断
 
-- **拓扑感知抑制**: 基于资源拓扑关系，同一作用域内自动抑制衍生告警
-- **因果链抑制**: 识别告警间因果关系（如 Kafka 故障自动抑制上游 Consumer 超时），消除告警风暴
-- **声明式抑制规则**: YAML 配置声明式抑制规则（`routing.inhibition.rules`），source/target 条件匹配 + `${source.xxx}` 变量展开，按拓扑作用域（same_node / same_owner / calls_app_upstream / calls_app_downstream）与时间窗精准抑制；规则抑制决策落 `inhibition_records` 审计表
+- **拓扑感知抑制**: 沿归属/依赖链抑制衍生告警（Node 告警抑制其上 Pod、Owner 告警抑制其 Pod）；Node 父告警只认 Node 自身（同节点兄弟 Pod 不互相误抑制），按身份跳自身避免漏压 Owner 层
+- **因果链抑制**: 识别告警间因果关系（如 Kafka 故障自动抑制上游 Consumer 超时），消除告警风暴；下游索引按应用自身 namespace 匹配（跨 ns 调用可正确关联）
+- **声明式抑制规则**: YAML 配置声明式抑制规则（`routing.inhibition.rules`），source/target 条件匹配 + `${source.xxx}` 变量展开，按拓扑作用域（same_node / same_owner / calls_app_upstream / calls_app_downstream）与时间窗精准抑制；same_owner 要求同 namespace、calls_app 按应用实例 (name, namespace) 匹配（跨 ns 同名不误压）；规则抑制决策落 `inhibition_records` 审计表
+- **长故障持续降噪**: 活跃告警老化与抑制源新鲜度按「最近收到 firing 信号」（LastReceivedAt）判定，长燃根因持续重发即持续抑制衍生告警；默认窗口 4h / 老化 6h 覆盖 Alertmanager 重发间隔（可按 `repeat_interval` 调整 `timeWindowSeconds`）
 - **告警分组**: `routing.aggregation` 配置 groupBy 标签 / groupWait 首通知等待 / groupInterval 刷新间隔，分组聚合通知
 - **Owner / Stakeholder 双维度路由**: 中间件告警同时通知负责方（PagerDuty）与所有受影响业务方（Slack/钉钉）；`routing.impactRouting` 配置开关、severity 降级映射、最大跳数、排除本团队、通知去重间隔
 - **混合 AI 诊断引擎**:
@@ -98,7 +99,7 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 ### 5. 自愈执行器
 
 - **支持操作**（13 类，API 参数使用 snake_case，枚举定义见 `models/executor/executor.go`）:
-  - `restart_pod`: Pod 优雅重启（先尝试 Eviction API，失败后 fallback 到 Delete）
+  - `restart_pod`: Pod 优雅重启（先尝试 Eviction API，失败后 fallback 到 Delete；无控制器的裸 Pod 拒绝执行——驱逐后不会重建）
   - `delete_pod`: 删除 Pod（由 Deployment/StatefulSet/DaemonSet 控制器自动重建；无控制器的裸 Pod 拒绝执行）
   - `scale_deployment`: Deployment 副本扩缩容（有 maxReplicas 上限保护）
   - `rollout_restart`: 滚动重启 Deployment（改写 pod template 注解触发，等价 `kubectl rollout restart`）
@@ -113,7 +114,7 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
   - `update_labels`: 修改资源标签（当前仅支持 Deployment）
 - **风险等级**: Low / Medium / High 三级
 - **执行模式**: 手动审批模式（默认）/ 自动模式（基于风险阈值配置）
-- **执行后验证**: 执行成功后后台异步轮询 Deployment rollout 完成度 / 新 Pod Ready 状态（最长 4 分钟，每次轮询独立超时），结果回写审计记录并在前端展示验证徽标（验证通过 / 失败已回滚 / 失败需人工 / 验证中）
+- **执行后验证**: 执行成功后后台异步轮询 Deployment rollout 完成度 / 替代 Pod 就绪状态（最长 4 分钟，每次轮询独立超时）。Pod 级动作按「当前 Pod − 执行前兄弟 UID 集合」识别真替身（不拿健康兄弟冒充新 Pod），要求替身**持续就绪 ≥30s 且重启次数不增长**（防 OOM 间歇 Ready 蒙混）；就绪后宽限 60s **回查触发告警**，仍 firing 则降级为「就绪但告警未恢复（根因未消除）」，不记完全成功。结果回写审计记录并在前端展示验证徽标（验证通过 / 就绪但告警未恢复 / 失败已回滚 / 失败需人工 / 验证中）
 - **失败自动回滚**: 改镜像 / 调资源等可回滚动作验证失败时，自动恢复"最近已知健康版本"（knownGood，无则回退变更前模板快照），防止"自愈"变"自伤"；其余动作验证失败标记待人工介入
 - **审计日志**: 操作人、时间、目标资源、操作类型、执行结果、风险等级完整写入 PostgreSQL
 
@@ -176,7 +177,7 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 | `get_pod_logs_es` | 获取 Pod 日志（Elasticsearch） |
 | `search_logs` | 日志关键词全文搜索（ES） |
 | `get_error_logs` | 获取 Error 级别日志（ES） |
-| `search_similar_cases` | 向量相似度搜索历史故障案例 |
+| `search_similar_cases` | 向量相似度搜索历史故障案例（按指纹；配置 embedding 后也支持自然语言 query） |
 | `search_knowledge_base` | 搜索互联网获取实时技术信息（Tavily，返回 AI 摘要+文章链接） |
 | `search_github_issues` | 搜索 GitHub Issues 查找已知 Bug 和修复方案 |
 | `list_alerts` | 简化版活跃告警列表 |
@@ -425,7 +426,7 @@ alert:
     slackWebhookUrl: ""
     emailConfig: {}
   suppressor:
-    timeWindowSeconds: 300
+    timeWindowSeconds: 14400  # 按 LastReceivedAt 判定，须覆盖 AM 重发间隔（默认 4h）
     maxDepth: 3
   cleanup:
     cleanupInterval: 1
@@ -1049,7 +1050,7 @@ suggestion: "Pod 频繁重启，请检查资源限制与应用日志"
 
 - **风险分级**：13 类自愈操作均带 Low / Medium / High 风险等级与阈值，全量写审计日志。
 - **LLM 不可越权**：模型输出的 `risk` / `confidence` 不作为执行依据，`auto_fixable` 恒为 false；MCP 提案组工具只生成待审批记录，**任何情况下都不自动执行**。
-- **执行后验证与回滚**：可回滚动作验证失败时自动恢复「最近已知健康版本」，其余标记待人工介入。
+- **执行后验证与回滚**：验证识别真替身并要求持续就绪，就绪后回查触发告警——仍 firing 降级为「就绪但告警未恢复」不记成功（反馈诚实，不污染经验记忆）；可回滚动作验证失败时自动恢复「最近已知健康版本」，其余标记待人工介入。
 - **终端隔离**：namespace 准入默认拒绝系统命名空间，`terminal.allowedNamespaces` 白名单已在启动时注入生效（见上文「Web 终端」）+ 会话审计事件（DB 可用时落 `operation_audit_logs`）；会话关闭时回收 K8s exec 流与 goroutine。
 
 ### 暴露面收敛

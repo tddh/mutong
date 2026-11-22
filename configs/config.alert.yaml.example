@@ -35,7 +35,9 @@ alert:
       #     target:
       #       resourceType: "Pod"
       #     topologyScope: "same_node"   # same_node / same_owner / calls_app_upstream / calls_app_downstream
-      #     timeWindow: 300
+      #     # same_owner 要求同 namespace；calls_app 按应用实例 (name, namespace) 匹配，跨 ns 同名不误压
+      #     # timeWindow 按源最近收到 firing 信号（LastReceivedAt）判定，<=0 回落 suppressor.timeWindowSeconds
+      #     timeWindow: 14400
       exceptions:
         severity: ["critical"]
         criticality: ["P0"]
@@ -81,11 +83,14 @@ alert:
   # 抑制器配置
   suppressor:
     ruleChains: []
-    timeWindowSeconds: 300
+    # 窗口/老化按 LastReceivedAt（最近收到 firing 信号）判定，须覆盖 Alertmanager
+    # 重发间隔（repeat_interval 默认 4h），否则长燃根因在两次重发间被误判失活、停止抑制。
+    # AM 重发间隔更大时须相应调大 timeWindowSeconds。
+    timeWindowSeconds: 14400
     maxDepth: 3
     severityExceptions: ["critical"]
     criticalityExceptions: ["P0"]
-    maxAlertAgeMinutes: 120
+    maxAlertAgeMinutes: 360
     cleanupIntervalSec: 60
 
   # 清理配置

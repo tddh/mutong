@@ -34,12 +34,30 @@ type K8sExecutor struct {
 	cfg          *cfg.Config
 	auditStore   AuditLogStore
 	opAuditStore audstore.OperationAuditStore
+	alertReader  AlertStatusReader // 可选：执行后回查触发告警是否仍 firing（就绪≠根因消除）
 	autoMode     atomic.Bool
 	coolDowns    sync.Map // map[string]time.Time — key: "restart:<ns>:<name>"
 	// knownGood 记录每个 Deployment "最近一次观测到健康"的 PodTemplate JSON，
 	// key: "<ns>/<name>"。验证失败自动回滚时优先回滚到它，而非可能是坏状态的变更前快照。
 	knownGood sync.Map
 	stopCh    chan struct{}
+}
+
+// AlertStatusReader 只读告警状态，用于执行后验证回查根因是否消除（可选注入，nil 时跳过回查）。
+type AlertStatusReader interface {
+	IsAlertFiring(ctx context.Context, fingerprint string) bool
+}
+
+// AlertReaderFunc 把普通函数适配成 AlertStatusReader。
+type AlertReaderFunc func(ctx context.Context, fingerprint string) bool
+
+func (f AlertReaderFunc) IsAlertFiring(ctx context.Context, fingerprint string) bool {
+	return f(ctx, fingerprint)
+}
+
+// SetAlertStatusReader 注入告警状态读取器（可选；nil 时验证仅做就绪检查，向后兼容）。
+func (e *K8sExecutor) SetAlertStatusReader(r AlertStatusReader) {
+	e.alertReader = r
 }
 
 // memory-based in-memory store implementation
@@ -471,6 +489,11 @@ func (e *K8sExecutor) restartPod(ctx context.Context, namespace, name string) er
 		return fmt.Errorf("获取 Pod 信息失败: %w", err)
 	}
 
+	// 裸 Pod（无控制器）驱逐后不会重建，重启等于永久减副本，拒绝执行
+	if len(pod.OwnerReferences) == 0 {
+		return fmt.Errorf("refusing to restart bare Pod %s/%s without controller: it will not be recreated", namespace, name)
+	}
+
 	if pod.Status.Phase != corev1.PodRunning && pod.Status.Phase != corev1.PodSucceeded {
 		return fmt.Errorf("pod 状态为 %s，拒绝重启", pod.Status.Phase)
 	}
@@ -688,6 +711,10 @@ type podSnapshot struct {
 	selector   string // 控制器的标签选择器（Pod 删除后仍可据此找替代 Pod）
 	ownerName  string // 控制器描述，如 "Deployment nginx"
 	controller bool   // 是否有控制器管理（裸 Pod 删除后不会重建）
+	// siblingUIDs 执行前控制器下所有 Pod 的 UID 集合。验证时据此识别"真替身"
+	// （当前 Pod − 执行前集合），避免把动作前就健康的兄弟 Pod 误当成新 Pod。
+	siblingUIDs map[types.UID]bool
+	actionTime  time.Time // 执行时刻（辅助判断）
 }
 
 // snapshotPod 抓取 Pod 及其控制器信息（执行前调用；失败返回零值，验证退化为按名字判断）
@@ -699,12 +726,19 @@ func (e *K8sExecutor) snapshotPod(ctx context.Context, namespace, name string) p
 	if err != nil {
 		return podSnapshot{}
 	}
-	snap := podSnapshot{uid: pod.UID}
+	snap := podSnapshot{uid: pod.UID, actionTime: time.Now()}
 	selector, ownerName, err := e.podOwnerSelector(ctx, namespace, pod)
 	if err == nil {
 		snap.selector = selector
 		snap.ownerName = ownerName
 		snap.controller = true
+		// 快照执行前控制器下所有兄弟 Pod 的 UID，供验证识别真替身（与名字排序无关）
+		if pods, listErr := e.k8sClient.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector}); listErr == nil {
+			snap.siblingUIDs = make(map[types.UID]bool, len(pods.Items))
+			for i := range pods.Items {
+				snap.siblingUIDs[pods.Items[i].UID] = true
+			}
+		}
 	}
 	return snap
 }

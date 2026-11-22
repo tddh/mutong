@@ -65,7 +65,8 @@ func evaluateInhibitionRules(target *alert_models.EnrichedAlert, active []*alert
 			if src.Fingerprint == target.Fingerprint || src.Status != "firing" {
 				continue
 			}
-			if src.StartsAt.Before(cutoff) {
+			// 源新鲜度按 LastReceivedAt（最近收到 firing）判定，长燃根因持续重发就持续抑制
+			if livenessTime(src).Before(cutoff) {
 				continue
 			}
 			if !matchInhibitionSource(src, rule.Source) {
@@ -156,6 +157,10 @@ func matchTopologyScope(target, src *alert_models.EnrichedAlert, scope string) b
 		if target.OwnerKind == "" || target.OwnerName == "" {
 			return false
 		}
+		// 控制器是 namespace 级资源，同 owner 必同 ns；跨 ns 同名 owner 不得互相抑制
+		if src.Namespace != target.Namespace {
+			return false
+		}
 		if src.OwnerKind == target.OwnerKind && src.OwnerName == target.OwnerName {
 			return true
 		}
@@ -178,7 +183,12 @@ func businessCallsContain(calls *diagnosis_models.BusinessAppCalls, src *alert_m
 		refs = calls.Upstreams
 	}
 	for _, ref := range refs {
-		if ref.AppName == src.BusinessContext.AppName {
+		if ref.AppName != src.BusinessContext.AppName {
+			continue
+		}
+		// 按应用实例 (name, ns) 匹配源应用，避免跨 ns 同名应用误抑制；
+		// 跨 ns 的真实调用（ref.ns 与源应用 ns 一致）仍可抑制。ref.Namespace 缺失时回退仅按名字。
+		if ref.Namespace == "" || ref.Namespace == src.BusinessContext.Namespace {
 			return true
 		}
 	}

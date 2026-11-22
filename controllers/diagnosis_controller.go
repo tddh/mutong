@@ -62,6 +62,10 @@ func (c *DiagnosisController) wireDiagnosisAgent() {
 	if c.engine == nil || c.chatManager == nil || c.mcpSrv == nil {
 		return
 	}
+	// 接入 embedder 启用 MCP 自然语言检索（任何 LLMProvider 都满足 Embedder 接口）
+	if lp := c.chatManager.GetLLMProvider(); lp != nil {
+		c.mcpSrv.WithEmbedder(lp)
+	}
 	provider, ok := c.chatManager.GetLLMProvider().(*diagnosis_svc.EinoLLMProvider)
 	if !ok || provider == nil {
 		return

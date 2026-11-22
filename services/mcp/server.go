@@ -49,6 +49,18 @@ type Server struct {
 	retroGen        RetroGenerator
 	executor        interfaces.Executor
 	diagReader      DiagnosisResultReader
+	embedder        Embedder // 可选：自然语言检索把 query 转向量；nil 时仅支持 fingerprint 检索
+}
+
+// Embedder 把文本转向量（interfaces.LLMProvider 满足此接口）。
+type Embedder interface {
+	GenerateEmbedding(ctx context.Context, text string) ([]float32, error)
+}
+
+// WithEmbedder 注入向量化器，启用 search_similar_cases 的自然语言检索（可选）。
+func (s *Server) WithEmbedder(e Embedder) *Server {
+	s.embedder = e
+	return s
 }
 
 type ToolHandler func(ctx context.Context, args map[string]string) (string, error)
@@ -290,15 +302,7 @@ func (s *Server) ListTools() []diagnosis.ToolDefinition {
 				{Name: "since_minutes", Required: false, Description: "回溯分钟数（默认30）"},
 			},
 		},
-		{
-			Name:        "search_similar_cases",
-			Description: "使用向量相似度搜索历史故障案例，查找过去的事件和解决方案",
-			Parameters: []diagnosis.ParamDef{
-				{Name: "fingerprint", Required: false, Description: "告警指纹"},
-				{Name: "query", Required: false, Description: "自然语言搜索查询"},
-				{Name: "limit", Required: false, Description: "最大结果数（默认5）"},
-			},
-		},
+		s.searchSimilarCasesDef(),
 		{
 			Name:        "list_alerts",
 			Description: "列出当前活跃告警（简化版），仅返回告警列表不含分页。如需分页和完整信息请用 get_active_alerts。",
@@ -1589,6 +1593,21 @@ func (s *Server) handleGetErrorLogs(ctx context.Context, args map[string]string)
 	return result, nil
 }
 
+// searchSimilarCasesDef 按 embedder 可用性条件声明工具能力：
+// 有 embedder 才 advertise query 参数，避免工具描述承诺实际不兑现的能力（误导 LLM）。
+func (s *Server) searchSimilarCasesDef() diagnosis.ToolDefinition {
+	params := []diagnosis.ParamDef{
+		{Name: "fingerprint", Required: false, Description: "告警指纹（按指纹检索相似案例）"},
+		{Name: "limit", Required: false, Description: "最大结果数（默认5）"},
+	}
+	desc := "使用向量相似度搜索历史故障案例，查找过去的事件和解决方案。支持按告警指纹（fingerprint）检索。"
+	if s.embedder != nil {
+		params = append(params, diagnosis.ParamDef{Name: "query", Required: false, Description: "自然语言搜索查询（如 'Redis 连接池耗尽'）"})
+		desc += " 也支持自然语言查询（query）。"
+	}
+	return diagnosis.ToolDefinition{Name: "search_similar_cases", Description: desc, Parameters: params}
+}
+
 func (s *Server) handleSearchSimilarCases(ctx context.Context, args map[string]string) (string, error) {
 	if s.vectorRetriever == nil {
 		return "", fmt.Errorf("vector retriever not configured (requires PostgreSQL with pgvector)")
@@ -1618,7 +1637,27 @@ func (s *Server) handleSearchSimilarCases(ctx context.Context, args map[string]s
 	}
 
 	if query != "" {
-		return "语义搜索需要 embedding 模型支持，请通过 fingerprint 参数查询相似案例", nil
+		// B：未接 embedder 时诚实报错（不再返回貌似能力说明的占位文案误导 LLM）
+		if s.embedder == nil {
+			return "", fmt.Errorf("自然语言检索未启用（缺少 embedding 模型），请改用 fingerprint 参数按指纹检索")
+		}
+		// A：query 转向量后走真实相似度检索
+		emb, err := s.embedder.GenerateEmbedding(ctx, query)
+		if err != nil {
+			return "", fmt.Errorf("query embedding failed: %w", err)
+		}
+		if len(emb) == 0 {
+			return "", fmt.Errorf("embedding 模型返回空向量，无法检索")
+		}
+		results, err := s.vectorRetriever.SearchSimilarCases(ctx, emb, limit, 0.7)
+		if err != nil {
+			return "", fmt.Errorf("similar case search failed: %w", err)
+		}
+		if len(results) == 0 {
+			return "未找到相似的历史故障案例", nil
+		}
+		data, _ := json.Marshal(results)
+		return string(data), nil
 	}
 
 	return "", fmt.Errorf("fingerprint or query is required")

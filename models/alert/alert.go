@@ -90,6 +90,9 @@ type EnrichedAlert struct {
 	BusinessImpact  BusinessImpact              `json:"businessImpact"`          // 节点告警的业务影响推断
 	BusinessCalls   *diagnosis.BusinessAppCalls `json:"businessCalls,omitempty"` // 业务上下游调用链
 	Stakeholders    []StakeholderInfo           `json:"stakeholders,omitempty"`  // 受影响方列表
+	// LastReceivedAt 最近一次收到该告警 firing 信号的时间（每次重发刷新）。
+	// 活跃集老化与抑制源新鲜度按它判定，而非 StartsAt——长燃根因持续重发就持续有效。
+	LastReceivedAt time.Time `json:"lastReceivedAt,omitempty"`
 }
 
 // StakeholderInfo 受影响方信息

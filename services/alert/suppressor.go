@@ -80,11 +80,13 @@ func NewAlertSuppressor(
 	}
 
 	// Apply defaults for zero values
+	// 窗口/老化按 LastReceivedAt（最近收到 firing 信号）判定，默认值须覆盖 Alertmanager
+	// 重发间隔（repeat_interval 默认 4h），否则长燃根因会在两次重发之间被误判失活、停止抑制。
 	if suppressor.config.TimeWindowSeconds <= 0 {
-		suppressor.config.TimeWindowSeconds = 300
+		suppressor.config.TimeWindowSeconds = 14400
 	}
 	if suppressor.config.MaxAlertAgeMinutes <= 0 {
-		suppressor.config.MaxAlertAgeMinutes = 60
+		suppressor.config.MaxAlertAgeMinutes = 360
 	}
 	if suppressor.config.CleanupIntervalSec <= 0 {
 		suppressor.config.CleanupIntervalSec = 60
@@ -183,12 +185,18 @@ func (s *AlertSuppressor) checkTopologySuppression(a *alert_models.EnrichedAlert
 
 	cutoff := time.Now().Add(-time.Duration(s.config.TimeWindowSeconds) * time.Second)
 	maxDepth := s.config.MaxDepth
-	if maxDepth <= 0 || maxDepth > len(path)-1 {
-		maxDepth = len(path) - 1
+	if maxDepth <= 0 || maxDepth > len(path) {
+		maxDepth = len(path)
 	}
 
 	for i := 0; i < maxDepth; i++ {
 		parent := path[i]
+		// 按身份跳过自身资源（而非按位置砍尾）：路径形如 [Node, Pod(自身), Owner]，
+		// 自身在中间、Owner 在末尾；旧逻辑 maxDepth=len-1 砍尾会漏掉 Owner 父节点，
+		// 导致 Deployment 告警压不了自己的 Pod。按身份跳自身后 Node 与 Owner 都受检。
+		if parent.Type == a.ResourceType && parent.Name == a.ResourceName {
+			continue
+		}
 		parentAlerts := s.getParentAlerts(parent.Type, parent.Name, a.Namespace)
 		for _, parentAlert := range parentAlerts {
 			// 跳过自身：告警不应抑制自己（自身已先登记进活跃表，按节点匹配会命中自己）
@@ -198,7 +206,7 @@ func (s *AlertSuppressor) checkTopologySuppression(a *alert_models.EnrichedAlert
 			if parentAlert.Status != "firing" {
 				continue
 			}
-			if parentAlert.StartsAt.Before(cutoff) {
+			if livenessTime(parentAlert).Before(cutoff) {
 				continue
 			}
 			reason := fmt.Sprintf("被父节点告警抑制: %s:%s (告警: %s)",
@@ -208,6 +216,15 @@ func (s *AlertSuppressor) checkTopologySuppression(a *alert_models.EnrichedAlert
 	}
 
 	return false, ""
+}
+
+// livenessTime 返回告警存活时间基准：优先 LastReceivedAt（最近收到 firing 信号），
+// 缺失时回退 StartsAt（兼容未经 updateActiveAlerts 登记的历史数据）。
+func livenessTime(a *alert_models.EnrichedAlert) time.Time {
+	if !a.LastReceivedAt.IsZero() {
+		return a.LastReceivedAt
+	}
+	return a.StartsAt
 }
 
 // isCriticalityException 检查告警是否属于业务关键级别
@@ -235,7 +252,9 @@ func (s *AlertSuppressor) getParentAlerts(resourceType, resourceName, namespace 
 	var alerts []*alert_models.EnrichedAlert
 	for _, alert := range s.activeAlerts {
 		if resourceType == "Node" {
-			if alert.NodeName == resourceName || (alert.ResourceType == "Node" && alert.ResourceName == resourceName) {
+			// Node 父告警只认 Node 自身的告警，不认运行在该节点上的兄弟 Pod 告警，
+			// 否则同节点兄弟 Pod 会互相误抑制（把真实兄弟故障藏掉）。
+			if alert.ResourceType == "Node" && alert.ResourceName == resourceName {
 				alerts = append(alerts, alert)
 			}
 			continue
@@ -253,6 +272,7 @@ func (s *AlertSuppressor) updateActiveAlerts(a *alert_models.EnrichedAlert) {
 	defer s.activeMu.Unlock()
 	switch a.Status {
 	case "firing":
+		a.LastReceivedAt = time.Now()
 		s.activeAlerts[a.Fingerprint] = a
 		s.indexByBusinessApp(a)
 	case "resolved":
@@ -296,7 +316,13 @@ func (s *AlertSuppressor) checkCausalSuppression(a *alert_models.EnrichedAlert) 
 	s.indexMu.RLock()
 	defer s.indexMu.RUnlock()
 	for _, ds := range a.BusinessCalls.Downstreams {
-		key := ds.AppName + "|" + a.BusinessContext.Namespace
+		// 下游索引按下游应用自己的 ns 建立，key 须用下游 ns 才能匹配跨 ns 调用；
+		// ds.Namespace 缺失时回退调用方 ns（兼容未填充 ns 的历史数据）。
+		dsNS := ds.Namespace
+		if dsNS == "" {
+			dsNS = a.BusinessContext.Namespace
+		}
+		key := ds.AppName + "|" + dsNS
 		if fps, ok := s.bizAppAlertIndex[key]; ok {
 			for fp := range fps {
 				// 跳过自身：自身告警已先登记进索引，下游包含自身应用时不应自我抑制
@@ -328,7 +354,9 @@ func (s *AlertSuppressor) evictStaleAlerts() {
 
 	cutoff := time.Now().Add(-time.Duration(maxAge) * time.Minute)
 	for fp, alert := range s.activeAlerts {
-		if alert.StartsAt.Before(cutoff) {
+		// 按 LastReceivedAt（多久没收到信号）老化，而非 StartsAt（firing 了多久）：
+		// 长燃根因只要持续重发就保持活跃，不会因 firing 久了被踢出而停止抑制衍生告警。
+		if livenessTime(alert).Before(cutoff) {
 			delete(s.activeAlerts, fp)
 			// 同步清理业务索引，否则过期下游告警会永久误抑制上游
 			s.removeFromBizAppIndex(alert)

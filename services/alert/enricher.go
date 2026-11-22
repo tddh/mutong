@@ -631,17 +631,18 @@ func (e *AlertEnricher) enrichBizCalls(enriched *alert_models.EnrichedAlert) {
 	// 上游：谁调用了这个 BusinessApp
 	upQ := fmt.Sprintf(
 		`MATCH (caller:BusinessApp)-[:CallsApp]->(target:BusinessApp{app_name:%s,namespace:%s})
-		 RETURN caller.BusinessApp.app_name AS name, caller.BusinessApp.team AS team, caller.BusinessApp.criticality AS crit LIMIT 20`,
+		 RETURN caller.BusinessApp.app_name AS name, caller.BusinessApp.namespace AS ns, caller.BusinessApp.team AS team, caller.BusinessApp.criticality AS crit LIMIT 20`,
 		sanitizer.QuoteString(appName), sanitizer.QuoteString(ns),
 	)
 	if rs, err := e.graphDB.ExecuteAndCheck(upQ); err == nil && rs != nil {
 		for i := 0; i < rs.GetRowSize(); i++ {
 			if row, err := rs.GetRowValuesByIndex(i); err == nil {
 				name := colStr(row, "name")
+				refNS := colStr(row, "ns")
 				team := colStr(row, "team")
 				crit := colStr(row, "crit")
 				if name != "" {
-					calls.Upstreams = append(calls.Upstreams, diagnosis.BusinessAppRef{AppName: name, Team: team, Criticality: crit})
+					calls.Upstreams = append(calls.Upstreams, diagnosis.BusinessAppRef{AppName: name, Namespace: refNS, Team: team, Criticality: crit})
 				}
 			}
 		}
@@ -650,17 +651,18 @@ func (e *AlertEnricher) enrichBizCalls(enriched *alert_models.EnrichedAlert) {
 	// 下游：这个 BusinessApp 调用了谁
 	downQ := fmt.Sprintf(
 		`MATCH (target:BusinessApp{app_name:%s,namespace:%s})-[:CallsApp]->(callee:BusinessApp)
-		 RETURN callee.BusinessApp.app_name AS name, callee.BusinessApp.team AS team, callee.BusinessApp.criticality AS crit LIMIT 20`,
+		 RETURN callee.BusinessApp.app_name AS name, callee.BusinessApp.namespace AS ns, callee.BusinessApp.team AS team, callee.BusinessApp.criticality AS crit LIMIT 20`,
 		sanitizer.QuoteString(appName), sanitizer.QuoteString(ns),
 	)
 	if rs, err := e.graphDB.ExecuteAndCheck(downQ); err == nil && rs != nil {
 		for i := 0; i < rs.GetRowSize(); i++ {
 			if row, err := rs.GetRowValuesByIndex(i); err == nil {
 				name := colStr(row, "name")
+				refNS := colStr(row, "ns")
 				team := colStr(row, "team")
 				crit := colStr(row, "crit")
 				if name != "" {
-					calls.Downstreams = append(calls.Downstreams, diagnosis.BusinessAppRef{AppName: name, Team: team, Criticality: crit})
+					calls.Downstreams = append(calls.Downstreams, diagnosis.BusinessAppRef{AppName: name, Namespace: refNS, Team: team, Criticality: crit})
 				}
 			}
 		}

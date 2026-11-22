@@ -169,7 +169,7 @@ func (q *TopologyQuerier) QueryBusinessAppCalls(appName, namespace string) *diag
 
 	upstreamQ := fmt.Sprintf(
 		`MATCH (caller:BusinessApp)-[:CallsApp]->(target:BusinessApp{app_name:%s,namespace:%s})
-		 RETURN caller.app_name AS name, caller.team AS team, caller.criticality AS crit
+		 RETURN caller.app_name AS name, caller.namespace AS ns, caller.team AS team, caller.criticality AS crit
 		 LIMIT 20`,
 		sanitizer.QuoteString(appName), sanitizer.QuoteString(namespace),
 	)
@@ -177,9 +177,12 @@ func (q *TopologyQuerier) QueryBusinessAppCalls(appName, namespace string) *diag
 	if rs, err := q.graphDB.ExecuteAndCheck(upstreamQ); err == nil && rs != nil {
 		for i := 0; i < rs.GetRowSize(); i++ {
 			if row, err := rs.GetRowValuesByIndex(i); err == nil {
-				name, team, crit := "", "", ""
+				name, ns, team, crit := "", "", "", ""
 				if v, e := row.GetValueByColName("name"); e == nil {
 					name, _ = v.AsString()
+				}
+				if v, e := row.GetValueByColName("ns"); e == nil {
+					ns, _ = v.AsString()
 				}
 				if v, e := row.GetValueByColName("team"); e == nil {
 					team, _ = v.AsString()
@@ -189,7 +192,7 @@ func (q *TopologyQuerier) QueryBusinessAppCalls(appName, namespace string) *diag
 				}
 				if name != "" {
 					result.Upstreams = append(result.Upstreams, diagnosis.BusinessAppRef{
-						AppName: name, Team: team, Criticality: crit,
+						AppName: name, Namespace: ns, Team: team, Criticality: crit,
 					})
 				}
 			}
@@ -200,7 +203,7 @@ func (q *TopologyQuerier) QueryBusinessAppCalls(appName, namespace string) *diag
 
 	downstreamQ := fmt.Sprintf(
 		`MATCH (target:BusinessApp{app_name:%s,namespace:%s})-[:CallsApp]->(callee:BusinessApp)
-		 RETURN callee.app_name AS name, callee.team AS team, callee.criticality AS crit
+		 RETURN callee.app_name AS name, callee.namespace AS ns, callee.team AS team, callee.criticality AS crit
 		 LIMIT 20`,
 		sanitizer.QuoteString(appName), sanitizer.QuoteString(namespace),
 	)
@@ -208,9 +211,12 @@ func (q *TopologyQuerier) QueryBusinessAppCalls(appName, namespace string) *diag
 	if rs, err := q.graphDB.ExecuteAndCheck(downstreamQ); err == nil && rs != nil {
 		for i := 0; i < rs.GetRowSize(); i++ {
 			if row, err := rs.GetRowValuesByIndex(i); err == nil {
-				name, team, crit := "", "", ""
+				name, ns, team, crit := "", "", "", ""
 				if v, e := row.GetValueByColName("name"); e == nil {
 					name, _ = v.AsString()
+				}
+				if v, e := row.GetValueByColName("ns"); e == nil {
+					ns, _ = v.AsString()
 				}
 				if v, e := row.GetValueByColName("team"); e == nil {
 					team, _ = v.AsString()
@@ -220,7 +226,7 @@ func (q *TopologyQuerier) QueryBusinessAppCalls(appName, namespace string) *diag
 				}
 				if name != "" {
 					result.Downstreams = append(result.Downstreams, diagnosis.BusinessAppRef{
-						AppName: name, Team: team, Criticality: crit,
+						AppName: name, Namespace: ns, Team: team, Criticality: crit,
 					})
 				}
 			}

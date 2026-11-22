@@ -90,6 +90,8 @@ func TestEvictStaleAlerts_CleansBizAppIndex(t *testing.T) {
 	stale := makeRuleAlert("stale-fp", "Pod", "p1", "prod", "", "", "", "downstream-app", "warning")
 	stale.StartsAt = time.Now().Add(-10 * time.Minute)
 	s.updateActiveAlerts(stale)
+	// 老化按 LastReceivedAt 判定：制造"很久没收到信号"的 stale 状态
+	stale.LastReceivedAt = time.Now().Add(-10 * time.Minute)
 
 	s.indexMu.RLock()
 	_, indexed := s.bizAppAlertIndex["downstream-app|prod"]

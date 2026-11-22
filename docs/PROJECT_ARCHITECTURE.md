@@ -113,6 +113,11 @@ AlertService.Process → processSingleAlert（并发处理每条告警）
    → 拓扑路径抑制 → 声明式规则（routing.inhibition.rules：source/target 条件
    + ${source.xxx} 变量 + topologyScope + timeWindow，first match wins）
    → 因果链抑制（BusinessApp 索引）。规则抑制决策落 inhibition_records 审计表。
+   拓扑路径按身份跳自身（Node/Owner 父节点都受检，修 Owner 漏压）；Node 父告警只认
+   Node 自身（兄弟 Pod 不互压）；same_owner 要求同 ns、calls_app 按应用实例 (name,ns)
+   匹配（BusinessAppRef 含 Namespace，enrichBizCalls/QueryBusinessAppCalls 填充）。
+   活跃集老化与抑制源新鲜度按 LastReceivedAt（最近收到 firing）判定，长燃根因持续重发
+   即持续抑制；默认 timeWindowSeconds=14400 / maxAlertAgeMinutes=360 覆盖 AM 重发间隔。
 聚合器按 routing.aggregation（groupBy/groupWait/groupInterval）构造并随服务启动，
 FlushReady 按组龄过滤后分组通知；Stop 时随 AlertService.Stop 一并停止。
 Stakeholder 路由由 routing.impactRouting 配置驱动（开关/severity 降级映射/
@@ -134,7 +139,7 @@ AutoDiagnosisPipeline（executor.enabled 且 AlertService 就绪时装配）
 
 - 13 种动作：`restart_pod`、`delete_pod`、`scale_deployment`、`create_hpa`、`update_hpa`、`update_configmap`、`update_secret`、`update_resource_limits`、`update_deployment_image`、`update_annotations`、`update_labels`、`rollout_restart`、`rollout_undo`（`models/executor/executor.go`）。
 - `plan.ApprovedBy` 非空 = 已人工审批，直接执行；否则必须 `autoMode=true` 且通过 `canAutoExecute`：**动作白名单只有 `restart_pod`** + 配置侧 `executor.actions.<action>.risk=low` 且 `autoThreshold>0` + 置信度达阈值。LLM 自报的 risk/confidence 不构成授权。
-- 执行后 `startVerification` 后台轮询 rollout / 新 Pod Ready，失败时对可回滚动作恢复「最近已知健康版本」或变更前快照（`verify.go`）。
+- 执行后 `startVerification` 后台轮询 rollout / 替代 Pod 就绪（`verify.go`）：Pod 级动作按「当前 Pod − 执行前兄弟 UID 集合」识别真替身（`snapshotPod` 快照兄弟 UID），要求持续就绪 ≥30s 且重启次数不增长；就绪后宽限 60s 经 `AlertStatusReader`（main.go 注入）回查触发告警，仍 firing 降级「就绪但告警未恢复」不记成功/不更新 knownGood。失败时对可回滚动作恢复「最近已知健康版本」或变更前快照。`restart_pod`/`delete_pod` 均拒绝裸 Pod（无控制器不重建）。
 - 护栏：`maxRestartCount`（默认 5）、`coolDownMinutes`（默认 5）、`gracePeriodSec`（默认 30）、`maxReplicas`（默认 100）。
 - HTTP 侧二次门禁：`/api/v1/executor/execute|toggle|diagnose-and-execute|audit/:id/approve` 均要求 `X-Admin-Key`（`MUTONG_ADMIN_KEY`，常量时间比较）；未配置该密钥时要求 `admin` 角色（`controllers/executor_controller.go`）。
 - MCP 执行类工具分两组（`services/mcp/exec_tools.go`）：安全组 `restart_pod_safe`/`rollout_restart`/`scale_deployment` 走 autoMode+审批门禁；提案组 `update_deployment_image`/`adjust_resource_limits`/`delete_pod`/`rollout_undo` **只生成待审批记录，任何情况下不自动执行**，且强制携带告警指纹。

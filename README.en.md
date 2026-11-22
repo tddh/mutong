@@ -69,9 +69,10 @@ Mutong's evolution maps the three stages of Kubernetes operations, each step dri
 
 ### 3. Alert Convergence & Intelligent Diagnosis
 
-- **Topology-Aware Suppression**: Auto-suppresses derived alerts within the same topology scope
-- **Causal Chain Suppression**: Identifies causal relationships between alerts (e.g. a Kafka failure suppresses upstream Consumer timeouts), eliminating alert storms
-- **Declarative Suppression Rules**: YAML-configured rules that suppress precisely by topology scope (`same_node` / `calls_app_upstream` / `same_owner`)
+- **Topology-Aware Suppression**: Suppresses derived alerts along the ownership/dependency chain (a Node alert suppresses its Pods, an Owner alert suppresses its Pods); the Node parent matches only the Node's own alert (sibling Pods on the same node do not mutually suppress), and self is skipped by identity so the Owner layer is not missed
+- **Causal Chain Suppression**: Identifies causal relationships between alerts (e.g. a Kafka failure suppresses upstream Consumer timeouts), eliminating alert storms; the downstream index is keyed by the downstream app's own namespace (cross-namespace calls correlate correctly)
+- **Declarative Suppression Rules**: YAML-configured rules that suppress precisely by topology scope (`same_node` / `calls_app_upstream` / `calls_app_downstream` / `same_owner`); `same_owner` requires the same namespace and `calls_app` matches the source app instance by (name, namespace), so cross-namespace namesakes are not falsely suppressed
+- **Sustained Noise Reduction for Long Incidents**: active-alert aging and suppression-source freshness are judged by "last firing signal received" (`LastReceivedAt`), so a long-burning root cause keeps suppressing derivatives as long as it re-fires; defaults (window 4h / age 6h) cover the Alertmanager re-send interval (tune `timeWindowSeconds` to your `repeat_interval`)
 - **Owner / Stakeholder Dual Routing**: Middleware alerts notify both the responsible party (PagerDuty) and all affected business stakeholders (Slack)
 - **Hybrid AI Diagnosis Engine**:
   - Multi-dimensional auto-confidence scoring: rule diagnosis score + related alerts + business criticality; returns directly when the score is high enough
@@ -101,8 +102,8 @@ Mutong's evolution maps the three stages of Kubernetes operations, each step dri
 ### 5. Self-Healing Executor
 
 - **Supported Actions** (13 types, snake_case API parameters; enum defined in `models/executor/executor.go`):
-  - `restart_pod`: graceful Pod restart (tries the Eviction API first, falls back to Delete)
-  - `delete_pod`: delete a Pod (recreated automatically by the Deployment/StatefulSet/DaemonSet controller)
+  - `restart_pod`: graceful Pod restart (tries the Eviction API first, falls back to Delete; bare Pods without a controller are refused — they would not be recreated)
+  - `delete_pod`: delete a Pod (recreated automatically by the Deployment/StatefulSet/DaemonSet controller; bare Pods without a controller are refused)
   - `scale_deployment`: scale Deployment replicas (protected by a `maxReplicas` ceiling)
   - `rollout_restart`: rolling restart of a Deployment (triggered via a pod template annotation, equivalent to `kubectl rollout restart`)
   - `create_hpa`: create an HPA (Horizontal Pod Autoscaler)
@@ -116,7 +117,7 @@ Mutong's evolution maps the three stages of Kubernetes operations, each step dri
   - `update_labels`: patch resource labels (Deployment only for now)
 - **Risk Levels**: Low / Medium / High
 - **Execution Modes**: manual approval (default) / auto mode (based on configured risk thresholds)
-- **Post-Execution Verification**: after a successful execution, a background poller checks Deployment rollout completion / new Pod readiness (up to 4 minutes, each poll independently timed out), writes the result back to the audit record, and surfaces a verification badge in the UI (verified / failed-and-rolled-back / failed-needs-human / verifying)
+- **Post-Execution Verification**: after a successful execution, a background poller checks Deployment rollout completion / replacement Pod readiness (up to 4 minutes, each poll independently timed out). Pod-level actions identify the true replacement by "current Pods minus the pre-action sibling UID set" (a healthy sibling is never mistaken for the new Pod) and require it to be **continuously ready for ≥30s with a non-increasing restart count** (guards against intermittent OOM readiness); after readiness it waits 60s and **re-checks the triggering alert** — if still firing, the result is downgraded to "ready but alert not recovered (root cause unresolved)" and not counted as full success. The result is written back to the audit record and surfaced as a UI badge (verified / ready-but-alert-active / failed-and-rolled-back / failed-needs-human / verifying)
 - **Automatic Rollback on Failure**: for reversible actions such as image changes and resource adjustments, a failed verification automatically restores the "last known good version" (`knownGood`, falling back to the pre-change template snapshot) so self-healing cannot become self-harm; other actions are flagged for manual intervention
 - **Audit Logging**: operator, timestamp, target resource, action type, result and risk level are all written to PostgreSQL
 
@@ -179,7 +180,7 @@ Implements the Model Context Protocol (MCP) with 22 diagnosis tools + 7 executio
 | `get_pod_logs_es` | Get Pod logs (Elasticsearch) |
 | `search_logs` | Full-text keyword log search (ES) |
 | `get_error_logs` | Get Error-level logs (ES) |
-| `search_similar_cases` | Vector similarity search over historical incident cases |
+| `search_similar_cases` | Vector similarity search over historical incident cases (by fingerprint; natural-language `query` also supported when an embedding model is configured) |
 | `search_knowledge_base` | Search the web for real-time technical information (Tavily, returns an AI summary + article links) |
 | `search_github_issues` | Search GitHub Issues for known bugs and fixes |
 | `list_alerts` | Simplified active alert list |
@@ -431,7 +432,7 @@ alert:
     slackWebhookUrl: ""
     emailConfig: {}
   suppressor:
-    timeWindowSeconds: 300
+    timeWindowSeconds: 14400  # judged by LastReceivedAt; must cover the AM re-send interval (default 4h)
     maxDepth: 3
   cleanup:
     cleanupInterval: 1
@@ -1056,7 +1057,7 @@ The platform is designed around three principles — **deny by default, server-s
 
 - **Risk grading**: all 13 remediation actions carry a Low / Medium / High risk level and threshold, and every action is audited.
 - **The LLM cannot escalate**: model-supplied `risk` / `confidence` never drive execution and `auto_fixable` is always false; MCP proposal-group tools only create pending-approval records and are **never auto-executed**.
-- **Post-execution verification & rollback**: reversible actions that fail verification automatically restore the last known good version; others are flagged for manual intervention.
+- **Post-execution verification & rollback**: verification identifies the true replacement and requires sustained readiness, then re-checks the triggering alert — if still firing it is downgraded to "ready but alert not recovered" and not counted as success (honest feedback, no polluted experience memory); reversible actions that fail verification automatically restore the last known good version, others are flagged for manual intervention.
 - **Terminal isolation**: namespace admission denies system namespaces by default, and the `terminal.allowedNamespaces` allowlist is injected at startup (see "Web Terminal" above), plus session audit events (persisted to `operation_audit_logs` when a database is available); K8s exec streams and goroutines are reclaimed when a session closes.
 
 ### Reduced Exposure

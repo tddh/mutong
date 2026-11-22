@@ -787,6 +787,13 @@ func initializeGin(ctx context.Context, ctrls *controllers.Controllers, userSvc 
 		}
 		if k8sClient != nil {
 			k8sExec = execService.NewK8sExecutor(logger, k8sClient, cfg)
+			// 注入告警状态读取器：执行后验证回查触发告警是否仍 firing（就绪≠根因消除）
+			if alertProcessor != nil {
+				k8sExec.SetAlertStatusReader(execService.AlertReaderFunc(func(ctx context.Context, fp string) bool {
+					a, err := alertProcessor.GetAlertByFingerprint(ctx, fp)
+					return err == nil && a != nil && a.Status == "firing"
+				}))
+			}
 			execCtrl = controllers.NewExecutorController(logger, k8sExec, cfg, nil)
 			execCtrl.RegisterRoutes(engine)
 		}

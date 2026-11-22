@@ -57,11 +57,12 @@ func TestNewAlertSuppressor_Defaults(t *testing.T) {
 	}
 
 	s := suppressor.(*AlertSuppressor)
-	if s.config.TimeWindowSeconds != 300 {
-		t.Errorf("expected default TimeWindowSeconds=300, got %d", s.config.TimeWindowSeconds)
+	// 默认窗口/老化按 LastReceivedAt 判定，须覆盖 Alertmanager 重发间隔（repeat_interval 默认 4h）
+	if s.config.TimeWindowSeconds != 14400 {
+		t.Errorf("expected default TimeWindowSeconds=14400, got %d", s.config.TimeWindowSeconds)
 	}
-	if s.config.MaxAlertAgeMinutes != 60 {
-		t.Errorf("expected default MaxAlertAgeMinutes=60, got %d", s.config.MaxAlertAgeMinutes)
+	if s.config.MaxAlertAgeMinutes != 360 {
+		t.Errorf("expected default MaxAlertAgeMinutes=360, got %d", s.config.MaxAlertAgeMinutes)
 	}
 	if s.config.CleanupIntervalSec != 60 {
 		t.Errorf("expected default CleanupIntervalSec=60, got %d", s.config.CleanupIntervalSec)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	ex "gitee.com/tddh/mutong/models/executor"
 	"go.uber.org/zap"
@@ -226,30 +227,107 @@ func TestCheckDeploymentRollout(t *testing.T) {
 	}
 }
 
-func TestCheckNewPodReady(t *testing.T) {
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "nginx-abc", Namespace: "default", UID: types.UID("new-uid")},
+func readyPod(name, uid string, restarts int32) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", UID: types.UID(uid), Labels: map[string]string{"app": "pay"}},
 		Status: corev1.PodStatus{
-			Phase:      corev1.PodRunning,
-			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+			Phase:             corev1.PodRunning,
+			Conditions:        []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+			ContainerStatuses: []corev1.ContainerStatus{{Name: "app", RestartCount: restarts}},
 		},
 	}
-	e := newFakeExecutor(t, pod)
+}
 
-	// 旧 UID 不同、新 Pod Ready → 验证通过
-	r := e.checkNewPodReady(context.Background(), "default", "nginx-abc", podSnapshot{uid: types.UID("old-uid")})
+func TestCheckNewPodReady(t *testing.T) {
+	pod := readyPod("nginx-abc", "new-uid", 0)
+	pod.Labels = nil
+	e := newFakeExecutor(t, pod)
+	ctx := context.Background()
+
+	// 同名替身（UID 不同）刚 Ready → 持续就绪未满 graceReady，暂不通过
+	tracker := newVerifyTracker()
+	r := e.checkNewPodReady(ctx, "default", "nginx-abc", podSnapshot{uid: types.UID("old-uid")}, tracker)
+	if r.ok {
+		t.Error("freshly ready pod should not pass sustained-ready immediately")
+	}
+	// 预置持续就绪起点早于 graceReady → 通过
+	tracker.get(types.UID("new-uid")).readySince = time.Now().Add(-graceReady - time.Second)
+	r = e.checkNewPodReady(ctx, "default", "nginx-abc", podSnapshot{uid: types.UID("old-uid")}, tracker)
 	if !r.ok {
-		t.Errorf("expected verified, got: %s", r.message)
+		t.Errorf("expected verified after sustained ready, got: %s", r.message)
 	}
 	// 原 Pod（同 UID）还在 → 未通过
-	r = e.checkNewPodReady(context.Background(), "default", "nginx-abc", podSnapshot{uid: types.UID("new-uid")})
+	r = e.checkNewPodReady(ctx, "default", "nginx-abc", podSnapshot{uid: types.UID("new-uid")}, newVerifyTracker())
 	if r.ok {
 		t.Error("expected not verified while original pod still exists")
 	}
 	// Pod 不存在且无控制器快照 → 未通过并给出原因
-	r = e.checkNewPodReady(context.Background(), "default", "gone", podSnapshot{})
+	r = e.checkNewPodReady(ctx, "default", "gone", podSnapshot{}, newVerifyTracker())
 	if r.ok {
 		t.Error("expected not verified for missing pod without snapshot")
+	}
+}
+
+// 方案1A：改名重建（Deployment）须识别真替身，不得拿健康兄弟冒充"新 Pod"。
+func TestVerifyIdentifiesReplacementNotSibling(t *testing.T) {
+	sibling := readyPod("pay-abc", "sibling-uid", 0) // 动作前就健康的兄弟
+	replacement := readyPod("pay-xyz", "new-uid", 0)
+	replacement.Status.Conditions = nil // 替身未就绪
+	replacement.Status.Phase = corev1.PodPending
+	e := newFakeExecutor(t, sibling, replacement)
+	ctx := context.Background()
+
+	snap := podSnapshot{
+		uid: types.UID("old-def"), selector: "app=pay", controller: true, ownerName: "Deployment pay",
+		siblingUIDs: map[types.UID]bool{"sibling-uid": true, "old-def": true},
+	}
+	// 旧 Pod pay-def 已消失，健康兄弟 pay-abc 就绪，但真替身 pay-xyz 未就绪 → 不得通过
+	r := e.checkNewPodReady(ctx, "default", "pay-def", snap, newVerifyTracker())
+	if r.ok {
+		t.Errorf("healthy sibling must not mask unready replacement, got: %s", r.message)
+	}
+
+	// 替身持续就绪后 → 通过（兄弟仍就绪也不影响）
+	replacement.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+	replacement.Status.Phase = corev1.PodRunning
+	e2 := newFakeExecutor(t, sibling, replacement)
+	tracker := newVerifyTracker()
+	tracker.get(types.UID("new-uid")).readySince = time.Now().Add(-graceReady - time.Second)
+	r = e2.checkNewPodReady(ctx, "default", "pay-def", snap, tracker)
+	if !r.ok {
+		t.Errorf("expected verified once replacement sustained-ready, got: %s", r.message)
+	}
+}
+
+// 方案1B：替身就绪但重启次数增长（仍崩溃循环）→ 重置计时，不得判稳定就绪。
+func TestVerifyRestartCountBlocksStability(t *testing.T) {
+	// fake clientset 深拷贝对象，重启次数须在构造前设好（2），tracker 记上次为 1 → 增长触发重置
+	pod := readyPod("pay-xyz", "new-uid", 2)
+	pod.Labels = nil
+	e := newFakeExecutor(t, pod)
+	ctx := context.Background()
+	snap := podSnapshot{uid: types.UID("old-uid")}
+	tracker := newVerifyTracker()
+	tracker.get(types.UID("new-uid")).readySince = time.Now().Add(-graceReady - time.Second)
+	tracker.get(types.UID("new-uid")).restarts = 1
+
+	// 重启次数从 1 涨到 2 → 计时重置 → 不通过
+	r := e.checkNewPodReady(ctx, "default", "pay-xyz", snap, tracker)
+	if r.ok {
+		t.Error("increasing restart count must reset sustained-ready and block verification")
+	}
+}
+
+// 方案11：裸 Pod（无控制器）拒绝重启。
+func TestRestartPodBarePodGuard(t *testing.T) {
+	bare := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "bare", Namespace: "default", UID: types.UID("bare-uid")},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	e := newFakeExecutor(t, bare)
+	err := e.restartPod(context.Background(), "default", "bare")
+	if err == nil {
+		t.Fatal("expected refusal to restart bare Pod without controller")
 	}
 }
 

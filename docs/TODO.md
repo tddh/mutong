@@ -1,8 +1,26 @@
 # 重明 (Mutong) 待办事项
 
-> 最后更新：2026-11-20（全面评估后修复落地：声明式抑制/Stakeholder 路由/聚合接线、自动诊断 Agent 接入、P1 护栏批次；详见 CHANGELOG [Unreleased]）
+> 最后更新：2026-11-23（AI 基座诚实性修复批次：验证真替身/持续就绪/告警回查、抑制语义与跨 ns 守卫、长故障 liveness 降噪、裸 Pod 重启守卫、NL 检索接真；详见 CHANGELOG [Unreleased]）
 >
 > 版本级计划见 [ROADMAP.md](../ROADMAP.md)，安全修复明细见 [remediation-plan.md](remediation-plan.md)。
+
+---
+
+## 2026-11-23 诚实性修复已完成
+
+> 视角：代码是 AI 的上帝视角 + 工具基座，命门是「世界模型诚实 + 反馈诚实」。本批次让系统更诚实更保守，未扩大 LLM 权限。
+
+- [x] **验证诚实**：改名重建按「当前 Pod − 执行前兄弟 UID 集合」识别真替身（不拿健康兄弟冒充）；持续就绪 ≥30s + 重启次数不增长；就绪后回查触发告警，仍 firing 降级「就绪但告警未恢复」不记成功/不更新 knownGood（`AlertStatusReader` 可选注入）
+- [x] **抑制语义**：拓扑路径按身份跳自身（修 Owner 漏压）；Node 父告警只认 Node 自身（修兄弟误压）；`same_owner` 同 ns 守卫、`calls_app` 按应用实例 (name,ns) 匹配（`BusinessAppRef` 增 Namespace，`enrichBizCalls`/`QueryBusinessAppCalls` 填充）；因果下游键用下游 ns
+- [x] **长故障降噪**：活跃集增 `LastReceivedAt`，老化/源新鲜度按最近收到 firing 判定；默认窗口 4h/老化 6h 覆盖 AM 重发间隔
+- [x] **裸 Pod 重启守卫**：`restart_pod` 拒绝无控制器裸 Pod（与 `delete_pod` 一致）
+- [x] **NL 检索接真**：MCP `search_similar_cases` 接 embedder 走真实相似度检索；未配置诚实报错；工具描述按 embedder 可用性条件声明 query
+
+### 本批次遗留（需独立方案确认）
+
+- [ ] 抑制状态外置（PG/Redis）——多副本 HA 前置（活跃集仍进程内存，单副本约束未变）
+- [ ] 验证回查的告警恢复宽限（60s）与部署级动作告警解析滞后的平衡（当前偏保守，可能把延迟恢复标为「告警未恢复」）
+- [ ] 复盘展示型 `BusinessAppRef`（retrospective 独立类型）未带 Namespace（仅显示用，不参与抑制匹配）
 
 ---
 

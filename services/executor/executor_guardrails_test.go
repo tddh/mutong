@@ -14,6 +14,7 @@ import (
 
 func TestDeletePod_BarePodRejected(t *testing.T) {
 	pod := runningPod("default", "bare-pod")
+	pod.OwnerReferences = nil // 显式构造裸 Pod（无控制器）
 	e := newSecurityTestExecutor(t, executorConf(false, nil), pod)
 	err := e.deletePod(context.Background(), "default", "bare-pod")
 	if err == nil || !strings.Contains(err.Error(), "bare Pod") {

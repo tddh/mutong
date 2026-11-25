@@ -5,13 +5,27 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
 
 	"gitee.com/tddh/mutong/interfaces"
 )
+
+// pluginDir 是 command 插件的白名单目录：只有该目录内的可执行文件允许运行。
+// 启动时由 config.InitInspectionService 经 SetPluginDir 注入 inspection.pluginDir。
+var pluginDir = "/etc/mutong/plugins"
+
+// SetPluginDir 注入插件白名单目录；空值保留默认 /etc/mutong/plugins。
+func SetPluginDir(dir string) {
+	if dir != "" {
+		pluginDir = dir
+	}
+}
 
 // Rule 巡检规则定义
 type Rule struct {
@@ -221,6 +235,10 @@ func checkFieldContains(rule Rule, rows []map[string]interface{}) []Finding {
 }
 
 func checkCommand(rule Rule, rows []map[string]interface{}) ([]Finding, error) {
+	binPath, args, err := resolvePlugin(rule.Check.Command)
+	if err != nil {
+		return nil, fmt.Errorf("plugin for rule %s rejected: %w", rule.Name, err)
+	}
 	input := PluginInput{Rule: rule, Rows: rows, Params: rule.Check.Params}
 	stdin, _ := json.Marshal(input)
 	timeout := 30 * time.Second
@@ -231,7 +249,9 @@ func checkCommand(rule Rule, rows []map[string]interface{}) ([]Finding, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", rule.Check.Command) //nolint:gosec
+	// 直接 exec 白名单目录内的可执行文件，不经 shell：命令串按空白切分为
+	// 字面参数，不做展开/管道/重定向解释。
+	cmd := exec.CommandContext(ctx, binPath, args...) //nolint:gosec // 路径已经插件白名单目录校验
 	cmd.Stdin = bytes.NewReader(stdin)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -243,6 +263,36 @@ func checkCommand(rule Rule, rows []map[string]interface{}) ([]Finding, error) {
 		return nil, fmt.Errorf("plugin %s output parse failed: %w", rule.Name, err)
 	}
 	return output.Findings, nil
+}
+
+// resolvePlugin 校验命令指向插件白名单目录内的可执行文件，返回解析后的绝对路径
+// 与字面参数。相对路径按白名单目录解析；符号链接解析后仍须落在目录内（防逃逸）。
+func resolvePlugin(command string) (string, []string, error) {
+	fields := strings.Fields(command)
+	if len(fields) == 0 {
+		return "", nil, fmt.Errorf("empty plugin command")
+	}
+	bin := fields[0]
+	if !filepath.IsAbs(bin) {
+		bin = filepath.Join(pluginDir, bin)
+	}
+	dirResolved, err := filepath.EvalSymlinks(pluginDir)
+	if err != nil {
+		return "", nil, fmt.Errorf("plugin directory %s unavailable: %w", pluginDir, err)
+	}
+	binResolved, err := filepath.EvalSymlinks(bin)
+	if err != nil {
+		return "", nil, fmt.Errorf("plugin %s unavailable: %w", fields[0], err)
+	}
+	rel, err := filepath.Rel(dirResolved, binResolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", nil, fmt.Errorf("plugin %s is outside the allowed directory %s", fields[0], pluginDir)
+	}
+	info, err := os.Stat(binResolved)
+	if err != nil || info.IsDir() || info.Mode()&0111 == 0 {
+		return "", nil, fmt.Errorf("plugin %s is not an executable file", fields[0])
+	}
+	return binResolved, fields[1:], nil
 }
 
 func contains(s, substr string) bool {

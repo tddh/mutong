@@ -180,6 +180,8 @@ AutoDiagnosisPipeline（executor.enabled 且 AlertService 就绪时装配）
 **OAuth2 授权码 / 设备流**（fosite，`services/auth/oauth2_provider.go`）：
 
 - 授权码 + PKCE（强制 S256，禁用 plain）、refresh token、client credentials；access token 1h、refresh token 168h、授权码 10min；issuer 取 `MUTONG_ISSUER_URL`（默认 `http://localhost:8888`）；签名密钥取 `MUTONG_AUTH_SECRET`（base64）或配置。
+- **authorize 端点鉴权与 scope 授予**（`controllers/oauth2/authorize.go`）：GET/POST 均要求已验证身份——GET 无身份 302 跳登录（保留原始 URL），匿名 POST 401，杜绝空 subject 授权码；请求 scope 经客户端预注册白名单校验后由 handler 显式 `GrantScope`（fosite 不自动授予；交互式 consent 为后续功能）。
+- **轮换与撤销按请求家族**（`services/auth/oauth2_storage.go`）：`oauth2_authorization_codes` 以 `request_id`（fosite 授权请求 ID）+ `token_kind`（authorize_code/access_token/refresh_token）定位会话；`RotateRefreshToken` 与 fosite 参考实现一致撤销整个家族（新 token 随后写入），`/oauth2/revoke` 经 `RevokeRefreshToken`/`RevokeAccessToken(requestID)` 真实生效；`Get*TokenSession` 对 nil session 回退 `DefaultSession`（fosite 撤销探测传 nil）。
 - **设备流（RFC 8628）当前行为**：
   1. `POST /oauth2/device/auth`（别名 `POST /oauth/v2/device_authorization`）带 `client_id`+`scope` → 校验客户端存在 → 持久化 `DeviceCode`（pending，TTL 10min），返回 `device_code`、8 位 `user_code`、`verification_uri`、`verification_uri_complete`、`expires_in=600`、`interval=5`。verification URI **取自 `MUTONG_ISSUER_URL`，不取请求 Origin 头**。
   2. 用户在 `GET/POST /device` 页面输入 user_code 批准/拒绝；未登录先跳登录页。批准把授权绑定到**已验证的批准用户**（`user_id` 来自中间件，不来自请求体），状态机 `pending → authorized/denied`，条件更新保证只能决定一次。
@@ -220,6 +222,8 @@ client-go SharedInformerFactory（dynamic informer，全命名空间，resync �
 ### 4.5 巡检
 
 `inspection.enabled` + `cronSpec`（随包 YAML 为 `0 */6 * * *`；代码无内置默认值，留空则不调度）→ `InspectionService.Start()` 定时执行 `InspectionEngine.ExecuteAll`（`SkipIfStillRunning`，单次 30min 超时），报告写 PostgreSQL（`InspectionReporter`）。规则来源优先级（同名先到先得）：**YAML 文件 > Go 内置 6 类 > DB 自定义规则**。YAML 规则由 `YAMLEngine` 执行，检查类型 3 种：`min_rows`、`field_contains`、`command`；内置 6 类为单点故障、CMDB 数据孤岛、资源配额、监控盲区、证书过期、镜像审计（`configs/rules/inspection/*.yml` 与 `services/inspection/rules/`）。API 支持手动执行、报告历史/详情/对比/趋势，以及规则 CRUD + toggle。
+
+**command 插件安全门禁**：经 API 创建/更新 command 类型规则（以 `CheckConfig` JSON 内的 type 为权威，`CheckType` 列一并守卫）须通过 `requireAdminKey`（`X-Admin-Key` 或 admin 角色，与执行器危险操作同一门禁函数）；`checkCommand` 只允许直接 exec `inspection.pluginDir` 白名单目录（默认 `/etc/mutong/plugins`，启动时经 `SetPluginDir` 注入）内的可执行文件——命令串按空白切分为字面参数，不经 shell，符号链接解析后仍须落在目录内（`services/inspection/yaml_engine.go` `resolvePlugin`）。
 
 ### 4.6 AI 诊断对话（SSE）
 
@@ -282,6 +286,7 @@ client-go SharedInformerFactory（dynamic informer，全命名空间，resync �
 | `nebulaCleanup` | retentionDays 7 / interval 24h / batch 1000 | `main.go` 兜底 |
 | 诊断会话 Redis TTL / 结果缓存 TTL | 30min / 15min | `main.go` |
 | 终端会话并发上限 / 清理 | 100 / 每 5min 清理超 30min 会话 | `terminal_controller.go`、`main.go` |
+| 巡检 command 插件白名单目录 | `/etc/mutong/plugins`（`inspection.pluginDir` 可覆盖） | `services/inspection/yaml_engine.go` |
 
 ---
 

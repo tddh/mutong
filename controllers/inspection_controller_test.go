@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -262,5 +263,111 @@ func TestInspectionRuleCRUD(t *testing.T) {
 	db.Model(&insp_model.InspectionRuleModel{}).Count(&count)
 	if count != 0 {
 		t.Fatalf("rule must be deleted, %d remain", count)
+	}
+}
+
+func newInspectionRuleRouter(t *testing.T, db *gorm.DB, role string) *gin.Engine {
+	t.Helper()
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("role", role)
+		c.Set("user_uuid", "test-user")
+	})
+	ctrl := NewInspectionController(zap.NewNop(), &fakeInspectionProcessor{})
+	ctrl.SetRuleStore(insp_svc.NewRuleStore(db))
+	ctrl.RegisterRoutes(r)
+	return r
+}
+
+func TestInspectionCommandRuleAdminGate(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Setenv("MUTONG_ADMIN_KEY", "")
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&insp_model.InspectionRuleModel{}); err != nil {
+		t.Fatal(err)
+	}
+
+	commandRule := `{"name":"cmd-rule","query":"MATCH (v) RETURN v","checkType":"command","checkConfig":"{\"type\":\"command\",\"command\":\"echo hi\"}","severity":"warning"}`
+
+	// operator / viewer 创建 command 规则一律 403。
+	for _, role := range []string{"operator", "viewer", ""} {
+		w := doJSON(newInspectionRuleRouter(t, db, role), http.MethodPost, "/api/v1/inspection/rules", commandRule)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("role %q create command rule: got %d, want 403: %s", role, w.Code, w.Body.String())
+		}
+	}
+
+	// admin 创建放行。
+	w := doJSON(newInspectionRuleRouter(t, db, "admin"), http.MethodPost, "/api/v1/inspection/rules", commandRule)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("admin create command rule: got %d: %s", w.Code, w.Body.String())
+	}
+	var created insp_model.InspectionRuleModel
+	_ = json.Unmarshal(w.Body.Bytes(), &created)
+
+	// operator 更新既有 command 规则（即使只改 severity）同样 403；admin 放行。
+	updateBody := `{"severity":"critical"}`
+	if w := doJSON(newInspectionRuleRouter(t, db, "operator"), http.MethodPut, fmt.Sprintf("/api/v1/inspection/rules/%d", created.ID), updateBody); w.Code != http.StatusForbidden {
+		t.Fatalf("operator update command rule: got %d, want 403", w.Code)
+	}
+	if w := doJSON(newInspectionRuleRouter(t, db, "admin"), http.MethodPut, fmt.Sprintf("/api/v1/inspection/rules/%d", created.ID), updateBody); w.Code != http.StatusOK {
+		t.Fatalf("admin update command rule: got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 非 command 规则不受门禁影响，operator 可创建。
+	plainRule := `{"name":"plain-rule","query":"MATCH (v) RETURN v","checkType":"min_rows","checkConfig":"{\"type\":\"min_rows\",\"threshold\":1}","severity":"warning"}`
+	if w := doJSON(newInspectionRuleRouter(t, db, "operator"), http.MethodPost, "/api/v1/inspection/rules", plainRule); w.Code != http.StatusCreated {
+		t.Fatalf("operator create plain rule: got %d: %s", w.Code, w.Body.String())
+	}
+
+	// CheckType 列伪装成 min_rows、CheckConfig 内实际是 command：以引擎执行的
+	// CheckConfig 为权威，仍然 403。
+	spoofed := `{"name":"spoof-rule","query":"MATCH (v) RETURN v","checkType":"min_rows","checkConfig":"{\"type\":\"command\",\"command\":\"echo hi\"}","severity":"warning"}`
+	if w := doJSON(newInspectionRuleRouter(t, db, "operator"), http.MethodPost, "/api/v1/inspection/rules", spoofed); w.Code != http.StatusForbidden {
+		t.Fatalf("spoofed checkType: got %d, want 403", w.Code)
+	}
+
+	// 非法 checkConfig JSON 在边界拒绝。
+	badConfig := `{"name":"bad-config","query":"MATCH (v) RETURN v","checkType":"min_rows","checkConfig":"{bad","severity":"warning"}`
+	if w := doJSON(newInspectionRuleRouter(t, db, "admin"), http.MethodPost, "/api/v1/inspection/rules", badConfig); w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid checkConfig: got %d, want 400", w.Code)
+	}
+}
+
+func TestInspectionCommandRuleAdminKey(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Setenv("MUTONG_ADMIN_KEY", "test-admin-key")
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&insp_model.InspectionRuleModel{}); err != nil {
+		t.Fatal(err)
+	}
+	r := newInspectionRuleRouter(t, db, "operator")
+
+	doWithKey := func(name, key string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"name":%q,"query":"MATCH (v) RETURN v","checkType":"command","checkConfig":"{\"type\":\"command\",\"command\":\"echo hi\"}","severity":"warning"}`, name)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/inspection/rules", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if key != "" {
+			req.Header.Set("X-Admin-Key", key)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	if w := doWithKey("key-ok", "test-admin-key"); w.Code != http.StatusCreated {
+		t.Fatalf("correct admin key: got %d: %s", w.Code, w.Body.String())
+	}
+	if w := doWithKey("key-bad", "wrong-key"); w.Code != http.StatusForbidden {
+		t.Fatalf("wrong admin key: got %d, want 403", w.Code)
+	}
+	if w := doWithKey("key-missing", ""); w.Code != http.StatusForbidden {
+		t.Fatalf("missing admin key: got %d, want 403", w.Code)
 	}
 }

@@ -93,7 +93,7 @@ Mutong's evolution maps the three stages of Kubernetes operations, each step dri
   |------|-------------|
   | `min_rows` | Checks whether the query result row count meets a threshold (e.g. ensure replicas ≥ 2) |
   | `field_contains` | Checks whether a field value contains a given substring (e.g. certificate CN contains the expected domain) |
-  | `command` | External plugin with a stdin / stdout JSON interface; write custom checks in any language |
+  | `command` | External plugin with a stdin / stdout JSON interface; write custom checks in any language. Only executables inside the `inspection.pluginDir` allowlist directory (default `/etc/mutong/plugins`) are run, directly exec'd without shell interpretation; creating/updating command-type rules via the API requires the admin gate |
 
 - **6 Built-in Rules**: certificate expiry, single point of failure, data silo detection, resource quota monitoring, monitoring blind spot scanning, image auditing
 - **Scheduled Execution**: Cron expression scheduling + manual trigger
@@ -975,7 +975,7 @@ severity: "warning"
 suggestion: "Pods are restarting frequently; check resource limits and application logs"
 ```
 
-If the built-in check types are not enough, write a `command` plugin script (JSON parameters on stdin, JSON result on stdout) and place it in `/etc/mutong/plugins/`.
+If the built-in check types are not enough, write a `command` plugin (JSON parameters on stdin, JSON result on stdout), place it in the `inspection.pluginDir` allowlist directory (default `/etc/mutong/plugins/`) and make it executable. Plugins are **exec'd directly, never through a shell**: the rule's command string is split on whitespace into "plugin path + literal arguments"; pipes, redirects and variable expansion are not supported, and the resolved path (after symlink resolution) must stay inside the allowlist directory. Creating/updating command-type rules via the API requires the admin gate (`X-Admin-Key` or the admin role); operators cannot.
 
 ### Code Style
 
@@ -1035,6 +1035,7 @@ The platform is designed around three principles — **deny by default, server-s
 
 - **Deny-by-default authentication**: `RequireAuthMiddleware` no longer infers protection from an `/api/` prefix. Except for an exact allowlist (login, captcha, OIDC callback, alert intake, OAuth2 protocol endpoints, `/view/` static assets, `/healthz`), every route requires a verified identity (`controllers/auth_middleware.go`).
 - **Four identity sources**: PAT/SAT (`mtp_`/`mts_` prefixes, SHA-256 hash lookup), OIDC access tokens, local OAuth2 access tokens (fosite introspection), and session cookies. Cookies are only accepted after HMAC verification — **there is no "cookie value is a UUID" fallback**.
+- **OAuth2 endpoint hardening**: `/oauth2/authorize` requires a verified identity (GET redirects to login preserving the original URL, anonymous POST gets 401), and scopes are explicitly granted after client-allowlist validation; refresh rotation and `/oauth2/revoke` genuinely revoke by authorization-request family, so replaying an old refresh token fails immediately (`services/auth/oauth2_storage.go`).
 - **Passwords & sessions**: Argon2id password hashing; OAuth2 / OIDC authorization code flow with PKCE; session cookies explicitly `SameSite=Lax` + `HttpOnly`, with `Secure` derived from TLS / `X-Forwarded-Proto` / `MUTONG_COOKIE_SECURE`; the login endpoint has IP rate limiting and captcha.
 - **Casbin RBAC**: three roles (`admin` / `operator` / `viewer`), policies bound to user UUIDs, roles synced at login. The terminal WebSocket, executor and MCP tool calls are treated as the `execute` action even when they use GET (`controllers/casbin_middleware.go`). Supports `enforce` / `shadow` / `off` modes.
 - **Second gate for dangerous operations**: executor writes and approvals additionally check `X-Admin-Key`; when `MUTONG_ADMIN_KEY` is unset the check falls back to requiring the `admin` role, and key comparison is constant-time.
@@ -1057,6 +1058,7 @@ The platform is designed around three principles — **deny by default, server-s
 
 - **Risk grading**: all 13 remediation actions carry a Low / Medium / High risk level and threshold, and every action is audited.
 - **The LLM cannot escalate**: model-supplied `risk` / `confidence` never drive execution and `auto_fixable` is always false; MCP proposal-group tools only create pending-approval records and are **never auto-executed**.
+- **Inspection command-plugin gate**: creating/updating command-type rules via the API requires the admin gate (`X-Admin-Key` or the admin role, same level as dangerous executor operations); plugins are restricted to executables inside the `inspection.pluginDir` allowlist directory, exec'd directly without shell interpretation, and must remain inside the directory after symlink resolution (`controllers/inspection_controller.go`, `services/inspection/yaml_engine.go`).
 - **Post-execution verification & rollback**: verification identifies the true replacement and requires sustained readiness, then re-checks the triggering alert — if still firing it is downgraded to "ready but alert not recovered" and not counted as success (honest feedback, no polluted experience memory); reversible actions that fail verification automatically restore the last known good version, others are flagged for manual intervention.
 - **Terminal isolation**: namespace admission denies system namespaces by default, and the `terminal.allowedNamespaces` allowlist is injected at startup (see "Web Terminal" above), plus session audit events (persisted to `operation_audit_logs` when a database is available); K8s exec streams and goroutines are reclaimed when a session closes.
 

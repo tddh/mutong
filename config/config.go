@@ -1406,6 +1406,8 @@ func (c *Config) InitInspectionService(logger interfaces.Logger, graphDB interfa
 		return nil, nil
 	}
 
+	insp_service.SetPluginDir(c.Inspection.PluginDir)
+
 	engine := insp_service.NewInspectionEngine(logger, graphDB)
 
 	// ① 从 YAML 文件加载声明式规则（先注册，优先级最高）

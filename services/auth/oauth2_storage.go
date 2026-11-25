@@ -20,6 +20,13 @@ type GormStore struct {
 	db *gorm.DB
 }
 
+// 会话类型判别：单表存储 code/access/refresh 会话，轮换/撤销须按类型过滤。
+const (
+	sessionKindAuthorizeCode = "authorize_code"
+	sessionKindAccessToken   = "access_token"
+	sessionKindRefreshToken  = "refresh_token"
+)
+
 // Compile-time interface checks.
 var (
 	_ fosite.Storage       = (*GormStore)(nil)
@@ -64,7 +71,7 @@ func (s *GormStore) InvalidateAuthorizeCodeSession(ctx context.Context, code str
 // === Access Token ===
 
 func (s *GormStore) CreateAccessTokenSession(ctx context.Context, sig string, req fosite.Requester) error {
-	return s.createTokenSession(ctx, sig, req, defaultAccessTokenLifespan)
+	return s.createTokenSession(ctx, sig, req, defaultAccessTokenLifespan, sessionKindAccessToken)
 }
 
 func (s *GormStore) GetAccessTokenSession(ctx context.Context, sig string, session fosite.Session) (fosite.Requester, error) {
@@ -76,13 +83,15 @@ func (s *GormStore) DeleteAccessTokenSession(ctx context.Context, sig string) er
 }
 
 func (s *GormStore) RevokeAccessToken(ctx context.Context, id string) error {
-	return s.db.WithContext(ctx).Where("code = ?", id).Delete(&oauth2.AuthorizationCode{}).Error
+	return s.db.WithContext(ctx).
+		Where("request_id = ? AND token_kind = ?", id, sessionKindAccessToken).
+		Delete(&oauth2.AuthorizationCode{}).Error
 }
 
 // === Refresh Token (支持轮换) ===
 
 func (s *GormStore) CreateRefreshTokenSession(ctx context.Context, sig string, accessSig string, req fosite.Requester) error {
-	return s.createTokenSession(ctx, sig, req, defaultRefreshTokenLifespan)
+	return s.createTokenSession(ctx, sig, req, defaultRefreshTokenLifespan, sessionKindRefreshToken)
 }
 
 func (s *GormStore) GetRefreshTokenSession(ctx context.Context, sig string, session fosite.Session) (fosite.Requester, error) {
@@ -94,7 +103,9 @@ func (s *GormStore) DeleteRefreshTokenSession(ctx context.Context, sig string) e
 }
 
 func (s *GormStore) RevokeRefreshToken(ctx context.Context, id string) error {
-	return s.db.WithContext(ctx).Where("code = ?", id).Delete(&oauth2.AuthorizationCode{}).Error
+	return s.db.WithContext(ctx).
+		Where("request_id = ? AND token_kind = ?", id, sessionKindRefreshToken).
+		Delete(&oauth2.AuthorizationCode{}).Error
 }
 
 func (s *GormStore) RevokeRefreshTokenMaybeGracePeriod(ctx context.Context, id string, sig string) error {
@@ -102,12 +113,14 @@ func (s *GormStore) RevokeRefreshTokenMaybeGracePeriod(ctx context.Context, id s
 }
 
 // RotateRefreshToken implements oauth2.RefreshTokenStorage for token rotation.
-// Revokes all old refresh tokens associated with the same authorization request,
-// preventing replay attacks when a refresh token is reused.
-func (s *GormStore) RotateRefreshToken(ctx context.Context, requestID string, refreshTokenSignature string) error {
-	return s.db.WithContext(ctx).
-		Where("code = ? AND code != ?", requestID, refreshTokenSignature).
-		Delete(&oauth2.AuthorizationCode{}).Error
+// fosite 传入原始授权请求 ID 与旧 token 签名；与官方参考实现（MemoryStore）一致，
+// 撤销该请求家族的全部 refresh/access 会话（新 token 随后写入），使旧 refresh
+// token 重放立即失效。签名参数仅供宽限轮换（graceful rotation）实现使用。
+func (s *GormStore) RotateRefreshToken(ctx context.Context, requestID string, _ string) error {
+	if err := s.RevokeRefreshToken(ctx, requestID); err != nil {
+		return err
+	}
+	return s.RevokeAccessToken(ctx, requestID)
 }
 
 // === PKCE ===
@@ -164,12 +177,14 @@ func (s *GormStore) createAuthSession(ctx context.Context, code string, req fosi
 		RedirectURI: redirectURI,
 		Request:     reqJSON,
 		Session:     sessionJSON,
+		RequestID:   req.GetID(),
+		TokenKind:   sessionKindAuthorizeCode,
 		ExpiresAt:   time.Now().Add(defaultAuthCodeLifespan),
 	}
 
 	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "code"}},
-		DoUpdates: clause.AssignmentColumns([]string{"client_id", "scope", "redirect_uri", "request", "session", "expires_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"client_id", "scope", "redirect_uri", "request", "session", "request_id", "token_kind", "expires_at"}),
 	}).Create(model).Error
 }
 
@@ -190,7 +205,7 @@ func (s *GormStore) getAuthSession(ctx context.Context, code string, session fos
 	return s.unmarshalSession(model.Request, model.Session, model.ClientID, session)
 }
 
-func (s *GormStore) createTokenSession(ctx context.Context, sig string, req fosite.Requester, lifespan time.Duration) error {
+func (s *GormStore) createTokenSession(ctx context.Context, sig string, req fosite.Requester, lifespan time.Duration, kind string) error {
 	reqJSON, sessionJSON, err := marshalRequester(req)
 	if err != nil {
 		return err
@@ -204,12 +219,14 @@ func (s *GormStore) createTokenSession(ctx context.Context, sig string, req fosi
 		Scope:     scopes,
 		Request:   reqJSON,
 		Session:   sessionJSON,
+		RequestID: req.GetID(),
+		TokenKind: kind,
 		ExpiresAt: time.Now().Add(lifespan),
 	}
 
 	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "code"}},
-		DoUpdates: clause.AssignmentColumns([]string{"client_id", "scope", "request", "session", "expires_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"client_id", "scope", "request", "session", "request_id", "token_kind", "expires_at"}),
 	}).Create(model).Error
 }
 
@@ -261,6 +278,11 @@ func extractRequesterMeta(req fosite.Requester) (clientID string, scopes string,
 }
 
 func (s *GormStore) unmarshalSession(reqJSON, sessionJSON, clientID string, session fosite.Session) (fosite.Requester, error) {
+	// fosite 撤销探测（RevokeToken）以 nil session 调用 Get*TokenSession；
+	// 不回退默认会话则 json.Unmarshal(nil) 必错，撤销静默失效（RFC 7009 仍回 200）。
+	if session == nil {
+		session = new(fosite.DefaultSession)
+	}
 	if err := json.Unmarshal([]byte(sessionJSON), session); err != nil {
 		return nil, fmt.Errorf("unmarshal session: %w", err)
 	}

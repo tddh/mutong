@@ -49,11 +49,11 @@ func (c *ExecutorController) RegisterRoutes(app *gin.Engine) {
 	api.POST("/audit/:id/approve", c.approveAudit)
 }
 
-// requireAdminKey checks for admin-level authorization for dangerous operations.
-// Admin key is the same as MUTONG_API_KEY or a separate MUTONG_ADMIN_KEY if set.
-// This provides defense-in-depth: even with a valid API key, the admin key
-// must be present for destructive operations.
-func (c *ExecutorController) requireAdminKey(ctx *gin.Context) bool {
+// requireAdminKey checks for admin-level authorization for dangerous operations
+// (executor writes/approvals, inspection command-type rules). When MUTONG_ADMIN_KEY
+// is set, the X-Admin-Key header must match it (constant-time); otherwise the
+// caller must hold the admin role. Defense-in-depth on top of Casbin.
+func requireAdminKey(ctx *gin.Context) bool {
 	adminKey := os.Getenv("MUTONG_ADMIN_KEY")
 	if adminKey == "" {
 		// No shared key configured: fall back to role-based authorization.
@@ -77,7 +77,7 @@ func (c *ExecutorController) requireAdminKey(ctx *gin.Context) bool {
 
 // execute submits an ExecutionPlan for the executor
 func (c *ExecutorController) execute(ctx *gin.Context) {
-	if !c.requireAdminKey(ctx) {
+	if !requireAdminKey(ctx) {
 		return
 	}
 	var plan exModel.ExecutionPlan
@@ -98,7 +98,7 @@ func (c *ExecutorController) execute(ctx *gin.Context) {
 // approveAudit 批准某条待审批的执行计划并立即执行
 // POST /api/v1/executor/audit/:id/approve
 func (c *ExecutorController) approveAudit(ctx *gin.Context) {
-	if !c.requireAdminKey(ctx) {
+	if !requireAdminKey(ctx) {
 		return
 	}
 	id := ctx.Param("id")
@@ -218,7 +218,7 @@ func (c *ExecutorController) auditLogs(ctx *gin.Context) {
 
 // toggleAutoMode toggles the executor's auto mode
 func (c *ExecutorController) toggleAutoMode(ctx *gin.Context) {
-	if !c.requireAdminKey(ctx) {
+	if !requireAdminKey(ctx) {
 		return
 	}
 	var payload struct {
@@ -236,7 +236,7 @@ func (c *ExecutorController) toggleAutoMode(ctx *gin.Context) {
 // diagnoseAndExecute runs a diagnosis request, creates an execution plan and
 // optionally executes it via the embedded executor.
 func (c *ExecutorController) diagnoseAndExecute(ctx *gin.Context) {
-	if !c.requireAdminKey(ctx) {
+	if !requireAdminKey(ctx) {
 		return
 	}
 	if !c.cfg.GetExecutorConf().Enabled {

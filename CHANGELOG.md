@@ -36,6 +36,9 @@
 ### Security
 
 - LLM 返回的 `auto_fixable` 在引擎侧代码强制为 false（此前仅 prompt 约束），兑现「LLM 不可越权」；自动执行授权只来自规则/知识库侧标记 + 执行器配置门禁
+- 巡检 command 规则 RCE 面收敛：经 API 创建/更新 command 类型规则强制 admin 门禁（`requireAdminKey` 提取为包级函数与执行器共用，`X-Admin-Key` 或 admin 角色；以引擎实际执行的 CheckConfig.type 为权威，CheckType 列伪装同样拦截）；`checkCommand` 由 `sh -c` 任意命令改为仅直接 exec `inspection.pluginDir` 白名单目录（默认 `/etc/mutong/plugins`，新增配置项）内的可执行文件，命令串按空白切分为字面参数、不经 shell 解释，符号链接解析后仍须在目录内（防穿越/逃逸），目录缺失 fail-closed；非法 checkConfig JSON 在 API 边界 400 拒绝
+- OAuth2 authorize 端点鉴权加固：匿名 POST 不再签发空 subject 授权码（401；GET 保持跳登录并保留原始 URL）；请求 scope 经客户端预注册白名单校验后显式授予（fosite 不自动授予，此前授权码流程 token 恒为空 scope、offline_access 缺失导致永不签发 refresh token）
+- refresh token 轮换与撤销真实生效：`oauth2_authorization_codes` 增 `request_id`/`token_kind` 列（AutoMigrate 自动加列，旧行随 token 过期自然淘汰），`RotateRefreshToken`/`RevokeRefreshToken`/`RevokeAccessToken` 按授权请求家族撤销（此前拿请求 UUID 匹配签名恒 0 行，轮换不撤旧 token、`/oauth2/revoke` 为静默空操作）；修复 fosite 撤销探测以 nil session 调 `Get*TokenSession` 导致的静默失败；端到端测试覆盖授权码流程、旧 refresh token 重放拒绝、显式撤销后失效
 
 ## [0.1.0] - 2026-11-12
 

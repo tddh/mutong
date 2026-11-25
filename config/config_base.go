@@ -337,6 +337,7 @@ type Inspection struct {
 	Enabled   bool     `yaml:"enabled"`
 	CronSpec  string   `yaml:"cronSpec"`
 	RuleFiles []string `yaml:"ruleFiles"` // 巡检规则文件路径，为空则使用 configs/rules/inspection/
+	PluginDir string   `yaml:"pluginDir"` // command 插件白名单目录，为空则使用 /etc/mutong/plugins
 }
 
 type Diagnosis struct {

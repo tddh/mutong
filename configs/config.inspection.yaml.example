@@ -14,3 +14,7 @@ inspection:
   enabled: true
   cronSpec: "0 */6 * * *"
   # ruleFiles: []
+  # command 插件白名单目录：command 检查只允许直接执行该目录内的可执行文件
+  # （不经 shell，命令串按空白切分为字面参数）。目录不存在时 command 检查失败。
+  # 通过 API 创建/更新 command 类型规则需 admin 门禁（X-Admin-Key 或 admin 角色）。
+  # pluginDir: /etc/mutong/plugins

@@ -91,7 +91,7 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
   |------|------|
   | `min_rows` | 检查查询结果行数是否达到阈值（如确保副本数 ≥ 2） |
   | `field_contains` | 检查字段值是否包含指定子串（如证书 CN 是否包含预期域名） |
-  | `command` | 外部插件，stdin / stdout JSON 接口，任意语言编写自定义检查 |
+  | `command` | 外部插件，stdin / stdout JSON 接口，任意语言编写自定义检查；仅允许直接执行 `inspection.pluginDir` 白名单目录（默认 `/etc/mutong/plugins`）内的可执行文件，不经 shell 解释；经 API 创建/更新 command 类型规则需 admin 门禁 |
 - **6 类内置规则**: 证书过期检查、单点故障检测、数据孤岛识别、资源配额监控、监控盲点扫描、镜像审计
 - **定时执行**: Cron 表达式调度 + 手动触发
 - **报告对比与趋势**: 历史报告对比、趋势分析、Pass / Fail / Warn 统计
@@ -968,7 +968,7 @@ severity: "warning"
 suggestion: "Pod 频繁重启，请检查资源限制与应用日志"
 ```
 
-若内置 check type 无法满足，编写 command 插件脚本（stdin 接收 JSON 参数，stdout 输出 JSON 结果），放置到 `/etc/mutong/plugins/` 目录。
+若内置 check type 无法满足，编写 command 插件（stdin 接收 JSON 参数，stdout 输出 JSON 结果），放置到 `inspection.pluginDir` 白名单目录（默认 `/etc/mutong/plugins/`）并赋予可执行权限。插件被**直接 exec，不经 shell**：规则中的 command 串按空白切分为「插件路径 + 字面参数」，不支持管道/重定向/变量展开等 shell 语法；路径（含符号链接解析后）必须落在白名单目录内。通过 API 创建/更新 command 类型规则需 admin 门禁（`X-Admin-Key` 或 admin 角色），operator 不可。
 
 ### 代码风格
 
@@ -1028,6 +1028,7 @@ suggestion: "Pod 频繁重启，请检查资源限制与应用日志"
 
 - **默认拒绝鉴权**：`RequireAuthMiddleware` 不再按 `/api/` 前缀推断，除精确白名单（登录、验证码、OIDC 回调、告警入口、OAuth2 协议端点、`/view/` 静态资源、`/healthz`）外一律要求已验证身份（`controllers/auth_middleware.go`）。
 - **四种身份来源**：PAT/SAT（`mtp_`/`mts_` 前缀，SHA-256 哈希查库）、OIDC access token、本地 OAuth2 access token（fosite 内省）、会话 Cookie。Cookie 只接受 HMAC 验签通过的 token，**不存在「cookie 值即 UUID」的回退分支**。
+- **OAuth2 端点加固**：`/oauth2/authorize` 要求已验证身份（GET 跳登录保留原始 URL，匿名 POST 401），scope 经客户端白名单校验后显式授予；refresh 轮换与 `/oauth2/revoke` 按授权请求家族真实撤销，旧 refresh token 重放立即失效（`services/auth/oauth2_storage.go`）。
 - **密码与会话**：Argon2id 密码哈希；OAuth2 / OIDC 授权码流程带 PKCE；会话 Cookie 显式 `SameSite=Lax` + `HttpOnly`，`Secure` 依据 TLS / `X-Forwarded-Proto` / `MUTONG_COOKIE_SECURE`；登录接口带 IP 限流与验证码。
 - **Casbin RBAC**：`admin` / `operator` / `viewer` 三角色，策略按用户 UUID 绑定，登录时同步角色。终端 WebSocket、执行器、MCP 工具调用即使使用 GET 也按 `execute` 动作鉴权（`controllers/casbin_middleware.go`）。支持 `enforce` / `shadow` / `off` 三种模式。
 - **危险操作二次门禁**：执行器写操作与审批额外校验 `X-Admin-Key`；未配置 `MUTONG_ADMIN_KEY` 时回退为要求 `admin` 角色，密钥比较使用常量时间算法。
@@ -1050,6 +1051,7 @@ suggestion: "Pod 频繁重启，请检查资源限制与应用日志"
 
 - **风险分级**：13 类自愈操作均带 Low / Medium / High 风险等级与阈值，全量写审计日志。
 - **LLM 不可越权**：模型输出的 `risk` / `confidence` 不作为执行依据，`auto_fixable` 恒为 false；MCP 提案组工具只生成待审批记录，**任何情况下都不自动执行**。
+- **巡检 command 插件门禁**：command 类型规则经 API 创建/更新需 admin 门禁（`X-Admin-Key` 或 admin 角色，与执行器危险操作同级）；插件限定 `inspection.pluginDir` 白名单目录内的可执行文件，直接 exec 不经 shell 解释，符号链接解析后仍须在目录内（`controllers/inspection_controller.go`、`services/inspection/yaml_engine.go`）。
 - **执行后验证与回滚**：验证识别真替身并要求持续就绪，就绪后回查触发告警——仍 firing 降级为「就绪但告警未恢复」不记成功（反馈诚实，不污染经验记忆）；可回滚动作验证失败时自动恢复「最近已知健康版本」，其余标记待人工介入。
 - **终端隔离**：namespace 准入默认拒绝系统命名空间，`terminal.allowedNamespaces` 白名单已在启动时注入生效（见上文「Web 终端」）+ 会话审计事件（DB 可用时落 `operation_audit_logs`）；会话关闭时回收 K8s exec 流与 goroutine。
 

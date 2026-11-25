@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"time"
@@ -176,6 +177,21 @@ func (c *InspectionController) listRules(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, rules)
 }
 
+// gateCommandRule 对 command 类型规则强制 admin 门禁（与执行器危险操作同级）：
+// command 检查会执行外部插件，operator 的 write 权限不足以创建/修改此类规则。
+// 以 CheckConfig JSON 内的 type 为权威（引擎实际执行它），CheckType 列一并守卫。
+func gateCommandRule(ctx *gin.Context, rule *insp_model.InspectionRuleModel) bool {
+	var cc insp_svc.CheckConfig
+	if err := json.Unmarshal([]byte(rule.CheckConfig), &cc); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid checkConfig JSON"})
+		return false
+	}
+	if cc.Type == "command" || rule.CheckType == "command" {
+		return requireAdminKey(ctx)
+	}
+	return true
+}
+
 func (c *InspectionController) createRule(ctx *gin.Context) {
 	if c.ruleStore == nil {
 		ctx.JSON(http.StatusServiceUnavailable, gin.H{"error": "rule store not available"})
@@ -184,6 +200,9 @@ func (c *InspectionController) createRule(ctx *gin.Context) {
 	var rule insp_model.InspectionRuleModel
 	if err := ctx.ShouldBindJSON(&rule); err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if !gateCommandRule(ctx, &rule) {
 		return
 	}
 	if err := c.ruleStore.Create(&rule); err != nil {
@@ -210,6 +229,9 @@ func (c *InspectionController) updateRule(ctx *gin.Context) {
 	}
 	if err := ctx.ShouldBindJSON(existing); err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if !gateCommandRule(ctx, existing) {
 		return
 	}
 	if err := c.ruleStore.Update(existing); err != nil {

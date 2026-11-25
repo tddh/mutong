@@ -9,7 +9,7 @@ description: 通过 mutongctl CLI 操作重明（Mutong）AIOps 平台，覆盖 
 
 **使用方式**：直接在终端执行 `mutongctl <command>`。Agent 调用时自动使用 `-o json` 获取结构化数据，链式组合多个命令完成复杂排查。
 
-**配置**：`mutongctl auth login` 启动浏览器 OAuth2 授权码流程（PKCE），在浏览器中登录后自动回调获取 token，保存到 `~/.mutong/tokens.json`。也可通过 `--token` 或 `MUTONG_TOKEN` 环境变量手动提供 PAT。
+**配置**：`mutongctl auth login` 启动浏览器 OAuth2 设备授权流程（RFC 8628）：显示 8 位设备码并打开批准页，登录后批准即自动获取 PAT 保存到 `~/.mutong/tokens.json`（有效期 1 天，过期重新登录）。也可通过 `--token` 或 `MUTONG_TOKEN` 环境变量手动提供 PAT。
 
 ## 命令速查
 
@@ -17,7 +17,7 @@ description: 通过 mutongctl CLI 操作重明（Mutong）AIOps 平台，覆盖 
 ```bash
 mutongctl auth login [-s <server-url>]
 ```
-启动浏览器 OAuth2 授权码流程，登录后自动回调保存 token。
+启动浏览器 OAuth2 设备授权流程，批准后自动保存 PAT（1 天有效期）。
 
 ### 资源查询
 ```bash

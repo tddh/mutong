@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 
+	oauth2model "gitee.com/tddh/mutong/models/oauth2"
 	authsvc "gitee.com/tddh/mutong/services/auth"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -133,7 +134,7 @@ func (h *DeviceHandler) HandleDevicePage(c *gin.Context) {
 		action := c.PostForm("action")
 
 		if userCode == "" {
-			c.Data(http.StatusOK, "text/html; charset=utf-8", devicePageHTML("请输入设备代码", code, true))
+			c.Data(http.StatusOK, "text/html; charset=utf-8", devicePageHTML("请输入设备代码", code, true, ""))
 			return
 		}
 
@@ -151,22 +152,46 @@ func (h *DeviceHandler) HandleDevicePage(c *gin.Context) {
 			case errors.Is(err, authsvc.ErrDeviceUsed):
 				msg = "该设备代码已被处理"
 			}
-			c.Data(http.StatusOK, "text/html; charset=utf-8", devicePageHTML(msg, code, true))
+			c.Data(http.StatusOK, "text/html; charset=utf-8", devicePageHTML(msg, code, true, ""))
 			return
 		}
 
 		if action == "approve" {
-			c.Data(http.StatusOK, "text/html; charset=utf-8", devicePageHTML("授权成功！您可以关闭此页面。", "", false))
+			c.Data(http.StatusOK, "text/html; charset=utf-8", devicePageHTML("授权成功！您可以关闭此页面。", "", false, ""))
 		} else {
-			c.Data(http.StatusOK, "text/html; charset=utf-8", devicePageHTML("授权已拒绝。", "", false))
+			c.Data(http.StatusOK, "text/html; charset=utf-8", devicePageHTML("授权已拒绝。", "", false, ""))
 		}
 		return
 	}
 
-	c.Data(http.StatusOK, "text/html; charset=utf-8", devicePageHTML("", code, false))
+	c.Data(http.StatusOK, "text/html; charset=utf-8", devicePageHTML("", code, false, h.deviceRequestInfo(code)))
 }
 
-func devicePageHTML(message string, code string, isError bool) []byte {
+// deviceRequestInfo 展示待批准请求的客户端与 scope，避免用户盲批。
+// 仅 pending 状态展示；内容全部经 HTML 转义。
+func (h *DeviceHandler) deviceRequestInfo(code string) string {
+	userCode := strings.ToUpper(strings.TrimSpace(code))
+	if userCode == "" || h.DB == nil {
+		return ""
+	}
+	var authz oauth2model.DeviceCode
+	if err := h.DB.Where("user_code = ? AND status = ?", userCode, "pending").First(&authz).Error; err != nil {
+		return ""
+	}
+	name := authz.ClientID
+	var client oauth2model.OAuth2Client
+	if err := h.DB.Where("client_id = ?", authz.ClientID).First(&client).Error; err == nil && client.Name != "" {
+		name = client.Name + " (" + authz.ClientID + ")"
+	}
+	scope := authz.Scope
+	if scope == "" {
+		scope = "（无）"
+	}
+	return `<div style="padding:12px;margin-bottom:16px;border-radius:4px;background:#e6f7ff;color:#0050b3;border:1px solid #91d5ff;font-size:13px;line-height:1.6;">` +
+		`客户端 <b>` + html.EscapeString(name) + `</b> 请求以下权限：<br><b>` + html.EscapeString(scope) + `</b><br>请确认是您本人发起的登录。</div>`
+}
+
+func devicePageHTML(message string, code string, isError bool, infoHTML string) []byte {
 	var msgHTML string
 	if message != "" {
 		msgHTML = `<div style="padding:12px;margin-bottom:16px;border-radius:4px;` +
@@ -199,7 +224,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
 <body><div class="card">
 <h2>&#x1F3D4;&#xFE0F; 重明设备授权</h2>
 <p>请输入您在终端中看到的设备代码</p>
-` + msgHTML + `
+` + msgHTML + infoHTML + `
 <form method="post">
 <input type="text" name="code" placeholder="输入8位代码" value="` + codeValue + `" maxlength="8" autofocus>
 <button type="submit" name="action" value="approve" class="btn">授  权</button>

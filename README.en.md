@@ -231,7 +231,7 @@ Implements the Model Context Protocol (MCP) with 22 diagnosis tools + 7 executio
 - **Business Topology**: `biz` for business applications and call relationships
 - **External Search**: `search github` / `search tavily` for GitHub Issues and web knowledge
 - **Configuration**: `config` for multi-environment (context) switching, with a flag > env > config-file authentication chain
-- **Authentication**: `auth login` runs the browser OAuth2 authorization code flow (PKCE) and saves the token automatically
+- **Authentication**: `auth login` runs the browser OAuth2 device authorization flow (RFC 8628) and saves the PAT after approval
 - **Smart Output**: four output formats (table / json / yaml / markdown), TTY-adaptive and pipe-friendly
 - **Shell Completion**: `completion` supports bash / zsh / fish dynamic completion
 - **Agent Integration**: exposed as an OpenCode Skill so AI agents can drive resource queries, alert diagnosis, inspection and retrospectives across the platform
@@ -240,7 +240,7 @@ See the [mutongctl usage manual](docs/mutongctl-usage.md) for details.
 
 ```bash
 # Quick examples
-mutongctl auth login                              # Browser authorization code login
+mutongctl auth login                              # Browser device authorization login
 mutongctl alert list --severity critical          # List Critical alerts
 mutongctl diagnose run --fingerprint <fp>         # One-shot AI diagnosis
 mutongctl logs pod nginx -n production --tail 50  # Read Pod logs

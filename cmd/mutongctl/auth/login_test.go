@@ -5,48 +5,60 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
-func TestGenerateCodeVerifier(t *testing.T) {
-	v, err := generateCodeVerifier()
+func TestRequestDeviceCode(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/oauth2/device/auth" {
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		if err := r.ParseForm(); err != nil {
+			t.Fatal(err)
+		}
+		if r.Form.Get("client_id") != "mutongctl" {
+			t.Fatalf("client_id = %q, want mutongctl", r.Form.Get("client_id"))
+		}
+		if r.Form.Get("scope") != "read write" {
+			t.Fatalf("scope = %q, want read write", r.Form.Get("scope"))
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"device_code":               "dc-1",
+			"user_code":                 "ABCD1234",
+			"verification_uri":          "https://mutong.example.com/device",
+			"verification_uri_complete": "https://mutong.example.com/device?code=ABCD1234",
+			"expires_in":                600,
+			"interval":                  5,
+		})
+	}))
+	defer server.Close()
+
+	opts := &loginOptions{ServerURL: server.URL, HTTPClient: server.Client()}
+	authz, err := requestDeviceCode(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(v) < 43 || len(v) > 128 {
-		t.Fatalf("verifier length %d, want 43-128", len(v))
-	}
-	for _, c := range v {
-		valid := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
-		if !valid {
-			t.Fatalf("verifier contains invalid char: %c", c)
-		}
+	if authz.DeviceCode != "dc-1" || authz.UserCode != "ABCD1234" || authz.Interval != 5 {
+		t.Fatalf("unexpected device auth response: %+v", authz)
 	}
 }
 
-func TestComputeCodeChallenge(t *testing.T) {
-	verifier := "test-verifier-string-for-sha256-hashing"
-	challenge := computeCodeChallenge(verifier)
-	if challenge == "" || challenge == verifier {
-		t.Fatal("challenge should be SHA256 hash of verifier")
-	}
-	if computeCodeChallenge(verifier) != challenge {
-		t.Fatal("computeCodeChallenge should be deterministic")
+func TestRequestDeviceCodeServerError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid client_id"})
+	}))
+	defer server.Close()
+
+	opts := &loginOptions{ServerURL: server.URL, HTTPClient: server.Client()}
+	if _, err := requestDeviceCode(opts); err == nil || !strings.Contains(err.Error(), "invalid client_id") {
+		t.Fatalf("expected invalid client_id error, got %v", err)
 	}
 }
 
-func TestGenerateRandomToken(t *testing.T) {
-	t1 := generateRandomToken()
-	t2 := generateRandomToken()
-	if t1 == t2 {
-		t.Fatal("generateRandomToken should produce different values")
-	}
-	if len(t1) != 32 {
-		t.Fatalf("token length %d, want 32", len(t1))
-	}
-}
-
-func TestExchangeCodeForToken(t *testing.T) {
+func TestPollDeviceTokenPendingThenSuccess(t *testing.T) {
+	var polls int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/oauth2/token" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
@@ -54,62 +66,63 @@ func TestExchangeCodeForToken(t *testing.T) {
 		if err := r.ParseForm(); err != nil {
 			t.Fatal(err)
 		}
-		if r.Form.Get("grant_type") != "authorization_code" {
-			t.Fatalf("grant_type = %q, want authorization_code", r.Form.Get("grant_type"))
+		if r.Form.Get("grant_type") != deviceGrantType {
+			t.Fatalf("grant_type = %q", r.Form.Get("grant_type"))
 		}
-		if r.Form.Get("client_id") != "mutongctl" {
-			t.Fatalf("client_id = %q, want mutongctl", r.Form.Get("client_id"))
+		if r.Form.Get("device_code") != "dc-1" || r.Form.Get("client_id") != "mutongctl" {
+			t.Fatalf("unexpected form: %v", r.Form)
 		}
-		if r.Form.Get("code") != "test-code" {
-			t.Fatalf("code = %q, want test-code", r.Form.Get("code"))
-		}
-		if r.Form.Get("redirect_uri") != "http://127.0.0.1:12345/callback" {
-			t.Fatalf("redirect_uri mismatch")
-		}
-		if r.Form.Get("code_verifier") == "" {
-			t.Fatal("code_verifier is required")
+		if atomic.AddInt32(&polls, 1) == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "authorization_pending"})
+			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"access_token":  "at",
-			"refresh_token": "rt",
-			"token_type":    "Bearer",
-			"expires_in":    900,
+			"access_token": "mtp_test_token",
+			"token_type":   "Bearer",
+			"expires_in":   86400,
 		})
 	}))
 	defer server.Close()
 
-	opts := &loginOptions{
-		ServerURL:  server.URL,
-		HTTPClient: server.Client(),
-	}
-	token, err := exchangeCodeForToken(opts, "test-code", "http://127.0.0.1:12345/callback", "test-verifier")
+	opts := &loginOptions{ServerURL: server.URL, HTTPClient: server.Client()}
+	authz := &deviceAuthResponse{DeviceCode: "dc-1", Interval: 1, ExpiresIn: 60}
+	token, err := pollDeviceToken(opts, authz)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if token.AccessToken != "at" || token.RefreshToken != "rt" {
-		t.Fatalf("unexpected token values: %+v", token)
+	if token.AccessToken != "mtp_test_token" || token.RefreshToken != "" {
+		t.Fatalf("unexpected token: %+v", token)
+	}
+	if atomic.LoadInt32(&polls) != 2 {
+		t.Fatalf("expected 2 polls, got %d", polls)
 	}
 }
 
-func TestExchangeCodeForTokenServerError(t *testing.T) {
+func TestPollDeviceTokenDenied(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"error":             "invalid_grant",
-			"error_description": "code expired",
-		})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "access_denied"})
 	}))
 	defer server.Close()
 
-	opts := &loginOptions{
-		ServerURL:  server.URL,
-		HTTPClient: server.Client(),
+	opts := &loginOptions{ServerURL: server.URL, HTTPClient: server.Client()}
+	authz := &deviceAuthResponse{DeviceCode: "dc-1", Interval: 1, ExpiresIn: 60}
+	if _, err := pollDeviceToken(opts, authz); err == nil || !strings.Contains(err.Error(), "授权被拒绝") {
+		t.Fatalf("expected denial error, got %v", err)
 	}
-	_, err := exchangeCodeForToken(opts, "bad-code", "http://127.0.0.1:12345/callback", "v")
-	if err == nil {
-		t.Fatal("expected error for invalid code")
-	}
-	if !strings.Contains(err.Error(), "invalid_grant") {
-		t.Fatalf("unexpected error: %v", err)
+}
+
+func TestPollDeviceTokenExpired(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "expired_device_code"})
+	}))
+	defer server.Close()
+
+	opts := &loginOptions{ServerURL: server.URL, HTTPClient: server.Client()}
+	authz := &deviceAuthResponse{DeviceCode: "dc-1", Interval: 1, ExpiresIn: 60}
+	if _, err := pollDeviceToken(opts, authz); err == nil || !strings.Contains(err.Error(), "过期") {
+		t.Fatalf("expected expiry error, got %v", err)
 	}
 }

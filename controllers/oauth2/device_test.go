@@ -624,3 +624,39 @@ func TestDeviceTokenNonDeviceGrantPassesThrough(t *testing.T) {
 		t.Fatalf("non-device grant must reach the next handler, got %d: %s", w.Code, w.Body.String())
 	}
 }
+
+// 批准页必须展示请求客户端与 scope，避免用户盲批。
+func TestDevicePageShowsClientAndScope(t *testing.T) {
+	db := newDeviceTestDB(t)
+	r, _ := newDeviceRouter(t, db, uint(1))
+
+	resp := startDeviceFlow(t, r, "mutongctl", "read write")
+	userCode := resp["user_code"].(string)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/device?code="+userCode, nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("device page: got %d", w.Code)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "Mutong CLI") || !strings.Contains(body, "read write") {
+		t.Fatalf("page must show client name and scope: %s", body)
+	}
+
+	// 无 code 时不展示请求信息。
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/device", nil))
+	if strings.Contains(w.Body.String(), "请求以下权限") {
+		t.Fatal("page without code must not show request info")
+	}
+
+	// 已处理的 code 不再展示请求信息。
+	if err := db.Model(&oauth2model.DeviceCode{}).Where("user_code = ?", userCode).Update("status", "completed").Error; err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/device?code="+userCode, nil))
+	if strings.Contains(w.Body.String(), "请求以下权限") {
+		t.Fatal("processed code must not show request info")
+	}
+}

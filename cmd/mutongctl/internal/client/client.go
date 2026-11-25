@@ -111,7 +111,7 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body any, h
 		return data, nil
 	case http.StatusUnauthorized:
 		return nil, fmt.Errorf(
-			"[ERROR] 认证失败 (exit_code=3)\n[CONTEXT] server=%s, auth_source=%s\n[HINT] run 'mutongctl config set token <your-token>' or check MUTONG_TOKEN env var",
+			"[ERROR] 认证失败 (exit_code=3)\n[CONTEXT] server=%s, auth_source=%s\n[HINT] run 'mutongctl auth login', or set MUTONG_TOKEN env var / --token flag",
 			c.baseURL, c.authSource,
 		)
 	case http.StatusNotFound:
@@ -172,7 +172,7 @@ func getOAuthToken(server string) (string, error) {
 		}
 		return newToken, nil
 	}
-	return "", fmt.Errorf("token expired and no refresh token available")
+	return "", fmt.Errorf("token expired, run 'mutongctl auth login' to re-authenticate")
 }
 
 func refreshOAuthToken(server, refreshToken string) (string, int, error) {

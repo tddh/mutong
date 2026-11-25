@@ -1,20 +1,14 @@
 package auth
 
 import (
-	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -26,6 +20,7 @@ import (
 const (
 	defaultClientID = "mutongctl"
 	tokenFileMode   = 0o600
+	deviceGrantType = "urn:ietf:params:oauth:grant-type:device_code"
 )
 
 // tokenEntry mirrors the JSON structure of ~/.mutong/tokens.json entries.
@@ -51,16 +46,13 @@ func newCmdLogin(f *Factory) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "login [-s server-url]",
-		Short: "Login to Mutong server via OAuth 2.0 Authorization Code Grant",
-		Long: `Authenticate with the Mutong server using a browser-based login flow.
+		Short: "Login to Mutong server via OAuth 2.0 Device Authorization Grant",
+		Long: `Authenticate with the Mutong server using the device authorization flow (RFC 8628).
 
-A local HTTP server is started to receive the OAuth2 callback from your browser.
-1. Local server starts on a random port
-2. Default browser opens the login/authorization page
-3. After logging in, the browser redirects back to the local callback
-4. The CLI exchanges the authorization code for a JWT access token
-5. Token is saved to ~/.mutong/tokens.json
-`,
+1. CLI requests a device code and displays a short user code
+2. Default browser opens the approval page (login required)
+3. After you approve, the CLI obtains a personal access token (PAT)
+4. Token is saved to ~/.mutong/tokens.json (valid for 1 day; re-login after expiry)`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if opts.ServerURL == "" {
 				opts.ServerURL = "http://localhost:8888"
@@ -74,91 +66,44 @@ A local HTTP server is started to receive the OAuth2 callback from your browser.
 	return cmd
 }
 
+type deviceAuthResponse struct {
+	DeviceCode              string `json:"device_code"`
+	UserCode                string `json:"user_code"`
+	VerificationURI         string `json:"verification_uri"`
+	VerificationURIComplete string `json:"verification_uri_complete"`
+	ExpiresIn               int    `json:"expires_in"`
+	Interval                int    `json:"interval"`
+}
+
 func runLogin(opt *loginOptions) error {
-	// Step 1: Start local callback server on random port
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	authz, err := requestDeviceCode(opt)
 	if err != nil {
-		return fmt.Errorf("[ERROR] failed to start local callback server (exit_code=1)\n[CONTEXT] %v\n[HINT] check port availability", err)
+		return err
 	}
-	localPort := listener.Addr().(*net.TCPAddr).Port
-	redirectURI := fmt.Sprintf("http://127.0.0.1:%d/callback", localPort)
-
-	// Step 2: Generate state and PKCE code verifier
-	state := generateRandomToken()
-	codeVerifier, err := generateCodeVerifier()
-	if err != nil {
-		return fmt.Errorf("[ERROR] failed to generate PKCE verifier (exit_code=1)\n[CONTEXT] %v", err)
-	}
-	codeChallenge := computeCodeChallenge(codeVerifier)
-
-	// Step 3: Build authorization URL
-	authURL := fmt.Sprintf("%s/oauth2/authorize?client_id=%s&redirect_uri=%s&response_type=code&state=%s&code_challenge=%s&code_challenge_method=S256",
-		opt.ServerURL, defaultClientID, url.QueryEscape(redirectURI), state, codeChallenge)
 
 	_, _ = fmt.Fprintf(opt.IO.Out, "Authenticate with Mutong server\n\n")
+	_, _ = fmt.Fprintf(opt.IO.Out, "  Visit: %s\n", authz.VerificationURI)
+	_, _ = fmt.Fprintf(opt.IO.Out, "  Code:  %s\n\n", authz.UserCode)
 
-	// Step 4: Open browser or print URL
+	approveURL := authz.VerificationURIComplete
+	if approveURL == "" {
+		approveURL = authz.VerificationURI
+	}
 	if opt.NoBrowserFlag {
-		_, _ = fmt.Fprintf(opt.IO.Out, "➡ Visit this URL to login:\n   %s\n\n", authURL)
-	} else if err := openBrowser(authURL); err != nil {
+		_, _ = fmt.Fprintf(opt.IO.Out, "➡ Open this URL to approve:\n   %s\n\n", approveURL)
+	} else if err := openBrowser(approveURL); err != nil {
 		_, _ = fmt.Fprintf(opt.IO.ErrOut, "Could not open browser: %v\n", err)
-		_, _ = fmt.Fprintf(opt.IO.Out, "➡ Visit this URL to login:\n   %s\n\n", authURL)
+		_, _ = fmt.Fprintf(opt.IO.Out, "➡ Open this URL to approve:\n   %s\n\n", approveURL)
 	} else {
-		_, _ = fmt.Fprintf(opt.IO.Out, "➡ A browser window should open. If not, visit:\n   %s\n\n", authURL)
+		_, _ = fmt.Fprintf(opt.IO.Out, "➡ A browser window should open. If not, visit:\n   %s\n\n", approveURL)
 	}
+	_, _ = fmt.Fprintf(opt.IO.Out, "Waiting for approval... (press Ctrl+C to cancel)\n")
 
-	// Step 5: Wait for callback
-	_, _ = fmt.Fprintf(opt.IO.Out, "Waiting for authorization... (press Ctrl+C to cancel)\n")
-
-	var authCode string
-	var returnedState string
-	var callbackErr error
-	var once sync.Once
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/callback", func(w http.ResponseWriter, r *http.Request) {
-		once.Do(func() {
-			authCode = r.URL.Query().Get("code")
-			returnedState = r.URL.Query().Get("state")
-			if errParam := r.URL.Query().Get("error"); errParam != "" {
-				callbackErr = fmt.Errorf("authorization failed: %s (%s)", errParam, r.URL.Query().Get("error_description"))
-				http.Error(w, "Authorization failed. You can close this page.", http.StatusBadRequest)
-				return
-			}
-			if authCode == "" {
-				callbackErr = fmt.Errorf("no authorization code received")
-				http.Error(w, "No authorization code. You can close this page.", http.StatusBadRequest)
-				return
-			}
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.WriteHeader(http.StatusOK)
-			_, _ = fmt.Fprint(w, "<html><body style=\"display:flex;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;background:#f0f5ff;color:#1890ff\"><h1>✅ Login successful! You can close this page.</h1></body></html>")
-		})
-	})
-
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = srv.Serve(listener) }()
-
-	for authCode == "" && callbackErr == nil {
-		time.Sleep(100 * time.Millisecond)
-	}
-	_ = srv.Shutdown(context.Background())
-
-	if callbackErr != nil {
-		return fmt.Errorf("[ERROR] 授权失败 (exit_code=3)\n[CONTEXT] %v\n[HINT] try again or check server logs", callbackErr)
-	}
-
-	if returnedState != state {
-		return fmt.Errorf("[ERROR] state mismatch (possible CSRF) (exit_code=3)\n[HINT] try again")
-	}
-
-	// Step 6: Exchange code for token
-	token, err := exchangeCodeForToken(opt, authCode, redirectURI, codeVerifier)
+	token, err := pollDeviceToken(opt, authz)
 	if err != nil {
-		return fmt.Errorf("[ERROR] 获取 token 失败 (exit_code=3)\n[CONTEXT] %v\n[HINT] check server logs at /oauth2/token", err)
+		return err
 	}
 
-	// Step 7: Save token
 	if err := saveToken(opt.ServerURL, token); err != nil {
 		return fmt.Errorf("[ERROR] 保存 token 失败 (exit_code=2)\n[CONTEXT] %v", err)
 	}
@@ -172,65 +117,101 @@ func runLogin(opt *loginOptions) error {
 	return nil
 }
 
-func generateRandomToken() string {
-	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	return fmt.Sprintf("%x", b)
-}
-
-func generateCodeVerifier() (string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
-}
-
-func computeCodeChallenge(verifier string) string {
-	h := sha256.Sum256([]byte(verifier))
-	return base64.RawURLEncoding.EncodeToString(h[:])
-}
-
-// exchangeCodeForToken exchanges the authorization code for an access token.
-func exchangeCodeForToken(opts *loginOptions, code, redirectURI, codeVerifier string) (*tokenEntry, error) {
+func requestDeviceCode(opt *loginOptions) (*deviceAuthResponse, error) {
 	form := url.Values{}
-	form.Set("grant_type", "authorization_code")
 	form.Set("client_id", defaultClientID)
-	form.Set("code", code)
-	form.Set("redirect_uri", redirectURI)
-	form.Set("code_verifier", codeVerifier)
+	form.Set("scope", "read write")
 
-	resp, err := opts.HTTPClient.PostForm(opts.ServerURL+"/oauth2/token", form)
+	resp, err := opt.HTTPClient.PostForm(opt.ServerURL+"/oauth2/device/auth", form)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("[ERROR] 设备授权请求失败 (exit_code=4)\n[CONTEXT] server=%s\n[HINT] verify server is reachable", opt.ServerURL)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		var errResp struct {
+			Error string `json:"error"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&errResp)
+		return nil, fmt.Errorf("[ERROR] 设备授权被拒绝 (exit_code=3)\n[CONTEXT] server returned %d: %s\n[HINT] check server logs", resp.StatusCode, errResp.Error)
+	}
+
+	var authz deviceAuthResponse
+	if err := json.NewDecoder(resp.Body).Decode(&authz); err != nil {
+		return nil, fmt.Errorf("[ERROR] 设备授权响应解析失败 (exit_code=1)\n[CONTEXT] %v", err)
+	}
+	if authz.DeviceCode == "" || authz.UserCode == "" {
+		return nil, fmt.Errorf("[ERROR] 设备授权响应缺少 device_code/user_code (exit_code=1)\n[HINT] check server version")
+	}
+	return &authz, nil
+}
+
+func pollDeviceToken(opt *loginOptions, authz *deviceAuthResponse) (*tokenEntry, error) {
+	interval := authz.Interval
+	if interval <= 0 {
+		interval = 5
+	}
+	expiresIn := authz.ExpiresIn
+	if expiresIn <= 0 {
+		expiresIn = 600
+	}
+	deadline := time.Now().Add(time.Duration(expiresIn) * time.Second)
+
+	for {
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("[ERROR] 设备代码已过期 (exit_code=3)\n[HINT] run 'mutongctl auth login' again")
+		}
+		time.Sleep(time.Duration(interval) * time.Second)
+
+		form := url.Values{}
+		form.Set("grant_type", deviceGrantType)
+		form.Set("device_code", authz.DeviceCode)
+		form.Set("client_id", defaultClientID)
+
+		resp, err := opt.HTTPClient.PostForm(opt.ServerURL+"/oauth2/token", form)
+		if err != nil {
+			return nil, fmt.Errorf("[ERROR] token 轮询失败 (exit_code=4)\n[CONTEXT] %v\n[HINT] check network connectivity", err)
+		}
+
+		if resp.StatusCode == http.StatusOK {
+			var result struct {
+				AccessToken string `json:"access_token"`
+				TokenType   string `json:"token_type"`
+				ExpiresIn   int    `json:"expires_in"`
+			}
+			err := json.NewDecoder(resp.Body).Decode(&result)
+			_ = resp.Body.Close()
+			if err != nil || result.AccessToken == "" {
+				return nil, fmt.Errorf("[ERROR] token 响应无效 (exit_code=1)\n[HINT] check server logs at /oauth2/token")
+			}
+			return &tokenEntry{
+				AccessToken: result.AccessToken,
+				TokenType:   result.TokenType,
+				Expiry:      time.Now().Add(time.Duration(result.ExpiresIn) * time.Second),
+			}, nil
+		}
+
+		var errResp struct {
 			Error       string `json:"error"`
 			Description string `json:"error_description"`
 		}
 		_ = json.NewDecoder(resp.Body).Decode(&errResp)
-		return nil, fmt.Errorf("server returned %d: %s (%s)", resp.StatusCode, errResp.Error, errResp.Description)
-	}
+		_ = resp.Body.Close()
 
-	var result struct {
-		AccessToken  string `json:"access_token"`
-		RefreshToken string `json:"refresh_token"`
-		TokenType    string `json:"token_type"`
-		ExpiresIn    int    `json:"expires_in"`
+		switch errResp.Error {
+		case "authorization_pending":
+			continue
+		case "slow_down":
+			interval += 5
+			continue
+		case "access_denied":
+			return nil, fmt.Errorf("[ERROR] 授权被拒绝 (exit_code=3)\n[HINT] run 'mutongctl auth login' again if this was a mistake")
+		case "expired_device_code":
+			return nil, fmt.Errorf("[ERROR] 设备代码已过期 (exit_code=3)\n[HINT] run 'mutongctl auth login' again")
+		default:
+			return nil, fmt.Errorf("[ERROR] 获取 token 失败 (exit_code=3)\n[CONTEXT] %s (%s)\n[HINT] check server logs at /oauth2/token", errResp.Error, errResp.Description)
+		}
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, err
-	}
-
-	return &tokenEntry{
-		AccessToken:  result.AccessToken,
-		RefreshToken: result.RefreshToken,
-		TokenType:    result.TokenType,
-		Expiry:       time.Now().Add(time.Duration(result.ExpiresIn) * time.Second),
-	}, nil
 }
 
 func saveToken(server string, token *tokenEntry) error {
@@ -273,7 +254,7 @@ func openBrowser(url string) error {
 	case "windows":
 		cmd = exec.Command("cmd", "/c", "start", url)
 	default:
-		return fmt.Errorf("unsupported platform %s", runtime.GOOS)
+		return fmt.Errorf("unsupported platform: %s", runtime.GOOS)
 	}
 	cmd.Stdout = nil
 	cmd.Stderr = nil

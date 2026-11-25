@@ -32,6 +32,8 @@
 - 独立审查修复（第二批）：审批执行后回写原审计记录审批态（MarkApproved，三存储实现），重复审批命中 409 冲突而非再次执行；执行器构造器 typed-nil 防御（nil *Clientset 不再绕过判空守卫）；maxStakeholderHops 语义生效（0=仅 direct）；聚合增加 enabled 开关并尊重 ChannelEnabled，PD 按组稳定 dedup_key + 组内最高 severity；groupWait 组龄改用组创建墙钟时间（事件 StartsAt 陈旧不再绕过等待期）；InhibitionRecord 迁移补入 DB 初始化路径（memory 存储 + DB 场景不再写表失败）；抑制规则空变量展开不再 ""=="" 误命中、全空规则配置层跳过；ProcessExternal 抑制审计与 Process 对齐；ForceSync 任一 GVR List 失败时跳过标删（防误标活资源）；stakeholder 去重改原子占位、未投递不占窗口
 - 独立审查修复（第三批）：maxStakeholderHops 改 *int，缺省归一 1 跳（enricher 只产 indirect，缺省 0 会静默关闭全部 stakeholder 通知）；审批执行前 ReserveApproval 原子占位（PG 条件更新 WHERE approved_by=''，跨副本防双执行）；ForceSync 集群级跳过（RootRestConfig  nil / dynamic client 构造失败）同样置 listFailed；PD severity 取组内实际最高级（不再下限 error）、dedup_key 超 255 字符截断+哈希；规则显式空标签值按字面比较（仅变量展开为空才拒绝）
 - 测试修复：session 篡改测试替换字符保证与原字符不同（消除 ~1/64 概率 flaky）
+- CLI 登录链路接通：`mutongctl auth login` 由授权码流程（服务端种子客户端不支持，全新部署必然失败）改为设备授权流程（RFC 8628，与服务端 `mutongctl` 客户端预置配置对齐）：请求设备码 → 显示 8 位码并打开批准页 → 轮询换 PAT（1 天有效期，无 refresh token）；过期提示重新登录；`auth logout --revoke` 按 token 类型走真实撤销路径（PAT 经 `/api/auth/tokens` 列表按前缀定位 + DELETE，旧 refresh token 经 `/oauth2/revoke`——此前打到不存在的 `/oauth/v2/revoke`）；401 提示修正为 `auth login`（此前推荐不存在的 `config set token`）
+- 设备批准页展示请求客户端名与 scope（仅 pending 状态，HTML 转义），修复盲批风险
 
 ### Security
 

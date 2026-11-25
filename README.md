@@ -228,7 +228,7 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 - **业务拓扑**: `biz` 查询业务应用与调用关系
 - **外部搜索**: `search github` / `search tavily` 搜索 GitHub Issues 和互联网知识库
 - **配置管理**: `config` 多环境（context）切换，支持 flag > env > 配置文件认证链
-- **认证登录**: `auth login` 浏览器 OAuth2 授权码流程（PKCE），自动保存 token
+- **认证登录**: `auth login` 浏览器 OAuth2 设备授权流程（RFC 8628），批准后自动保存 PAT
 - **智能输出**: 四种输出格式（table / json / yaml / markdown），TTY 自适应，管道友好
 - **Shell 补全**: `completion` 支持 bash / zsh / fish 动态补全
 - **Agent 集成**: 通过 OpenCode Skill 供 AI Agent 自动调用，覆盖资源查询、告警诊断、巡检复盘等全平台操作
@@ -237,7 +237,7 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 
 ```bash
 # 快速示例
-mutongctl auth login                              # 浏览器授权码登录
+mutongctl auth login                              # 浏览器设备授权登录
 mutongctl alert list --severity critical          # 查看 Critical 告警
 mutongctl diagnose run --fingerprint <fp>         # 一键 AI 诊断
 mutongctl logs pod nginx -n production --tail 50  # 查看 Pod 日志

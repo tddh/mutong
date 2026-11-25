@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -65,7 +66,7 @@ func runLogout(opts *logoutOptions) error {
 	if opts.Revoke && targetTokens != nil {
 		var failed []string
 		for server, token := range targetTokens {
-			if err := revokeToken(server, token.RefreshToken); err != nil {
+			if err := revokeToken(server, token); err != nil {
 				failed = append(failed, fmt.Sprintf("%s: %v", server, err))
 			}
 		}
@@ -91,17 +92,76 @@ func runLogout(opts *logoutOptions) error {
 	return nil
 }
 
-func revokeToken(server, refreshToken string) error {
-	if refreshToken == "" {
-		return nil
+// revokeToken 按 token 类型走对应撤销路径：设备流签发的 PAT 走
+// /api/auth/tokens（列表按前缀定位 + DELETE）；旧授权码流的 refresh token
+// 走 /oauth2/revoke。
+func revokeToken(server string, token tokenEntry) error {
+	if strings.HasPrefix(token.AccessToken, "mtp_") {
+		return revokePAT(server, token.AccessToken)
+	}
+	if token.RefreshToken != "" {
+		return revokeRefreshToken(server, token.RefreshToken)
+	}
+	return nil
+}
+
+func revokePAT(server, accessToken string) error {
+	client := httpclient.New(10 * time.Second)
+
+	req, err := http.NewRequest(http.MethodGet, server+"/api/auth/tokens", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("list tokens failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil // token 已失效，无需撤销
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("list tokens returned HTTP %d", resp.StatusCode)
+	}
+	var tokens []struct {
+		ID     uint   `json:"id"`
+		Prefix string `json:"prefix"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&tokens); err != nil {
+		return fmt.Errorf("parse token list failed: %w", err)
 	}
 
+	for _, t := range tokens {
+		if t.Prefix == "" || !strings.HasPrefix(accessToken, t.Prefix) {
+			continue
+		}
+		delReq, err := http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/api/auth/tokens/%d", server, t.ID), nil)
+		if err != nil {
+			return err
+		}
+		delReq.Header.Set("Authorization", "Bearer "+accessToken)
+		delResp, err := client.Do(delReq)
+		if err != nil {
+			return fmt.Errorf("revoke token failed: %w", err)
+		}
+		defer func() { _ = delResp.Body.Close() }()
+		if delResp.StatusCode != http.StatusOK && delResp.StatusCode != http.StatusNoContent {
+			return fmt.Errorf("revoke returned HTTP %d", delResp.StatusCode)
+		}
+		return nil
+	}
+	return nil // 服务端已无此 token（可能已撤销）
+}
+
+func revokeRefreshToken(server, refreshToken string) error {
 	form := url.Values{}
 	form.Set("token", refreshToken)
 	form.Set("token_type_hint", "refresh_token")
+	form.Set("client_id", defaultClientID)
 
 	client := httpclient.New(10 * time.Second)
-	resp, err := client.PostForm(server+"/oauth/v2/revoke", form)
+	resp, err := client.PostForm(server+"/oauth2/revoke", form)
 	if err != nil {
 		return fmt.Errorf("revoke request failed: %w", err)
 	}

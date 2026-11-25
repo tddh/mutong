@@ -49,15 +49,15 @@ contexts:
 ### 认证登录
 
 ```bash
-# 浏览器授权码登录（推荐）
+# 浏览器设备授权登录（推荐）
 mutongctl auth login [-s <server-url>]
 
 # 手动 PAT
 mutongctl --token mtp_xxx alert list
 ```
-启动浏览器 OAuth2 授权码流程（PKCE），在浏览器中登录后自动回调保存 token 到 `~/.mutong/tokens.json`。
+启动 OAuth2 设备授权流程（RFC 8628）：CLI 显示 8 位设备码并打开浏览器批准页，登录后确认客户端与权限并批准，CLI 自动轮询获取 PAT 保存到 `~/.mutong/tokens.json`（有效期 1 天，过期后重新 `auth login`）。`--no-browser` 只打印 URL 不开浏览器。
 
-也可通过 `--token` flag 或 `MUTONG_TOKEN` 环境变量手动提供 PAT（Personal Access Token，在 Web UI 创建）。
+也可通过 `--token` flag 或 `MUTONG_TOKEN` 环境变量手动提供 PAT（Personal Access Token，可经 `/api/auth/tokens` API 创建）。`auth logout --revoke` 会按 token 类型走服务端撤销（PAT 走 `/api/auth/tokens`，旧 refresh token 走 `/oauth2/revoke`）。
 
 ### 全局标志
 

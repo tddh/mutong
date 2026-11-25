@@ -184,7 +184,7 @@ AutoDiagnosisPipeline（executor.enabled 且 AlertService 就绪时装配）
 - **轮换与撤销按请求家族**（`services/auth/oauth2_storage.go`）：`oauth2_authorization_codes` 以 `request_id`（fosite 授权请求 ID）+ `token_kind`（authorize_code/access_token/refresh_token）定位会话；`RotateRefreshToken` 与 fosite 参考实现一致撤销整个家族（新 token 随后写入），`/oauth2/revoke` 经 `RevokeRefreshToken`/`RevokeAccessToken(requestID)` 真实生效；`Get*TokenSession` 对 nil session 回退 `DefaultSession`（fosite 撤销探测传 nil）。
 - **设备流（RFC 8628）当前行为**：
   1. `POST /oauth2/device/auth`（别名 `POST /oauth/v2/device_authorization`）带 `client_id`+`scope` → 校验客户端存在 → 持久化 `DeviceCode`（pending，TTL 10min），返回 `device_code`、8 位 `user_code`、`verification_uri`、`verification_uri_complete`、`expires_in=600`、`interval=5`。verification URI **取自 `MUTONG_ISSUER_URL`，不取请求 Origin 头**。
-  2. 用户在 `GET/POST /device` 页面输入 user_code 批准/拒绝；未登录先跳登录页。批准把授权绑定到**已验证的批准用户**（`user_id` 来自中间件，不来自请求体），状态机 `pending → authorized/denied`，条件更新保证只能决定一次。
+  2. 用户在 `GET/POST /device` 页面输入 user_code 批准/拒绝；未登录先跳登录页。GET 带 code 时展示待批准请求的**客户端名与 scope**（仅 pending，防盲批）。批准把授权绑定到**已验证的批准用户**（`user_id` 来自中间件，不来自请求体），状态机 `pending → authorized/denied`，条件更新保证只能决定一次。`mutongctl auth login` 即走此设备流（请求设备码 → 浏览器批准 → 轮询换 PAT）。
   3. 客户端轮询 `POST /oauth2/token`，`grant_type=urn:ietf:params:oauth:grant-type:device_code`。`Exchange` 校验有效期与 `client_id` 绑定，`authorized → completed` 原子单次消费。
   4. **token 端点签发真实持久化 PAT**：`authsvc.CreateToken(db, authz.UserID, nil, "device authorization", "pat", scopes, 1)`，响应 `access_token`（`mtp_` 前缀）、`token_type=Bearer`、`expires_in=86400`（1 天）、`scope`。**不返回 `refresh_token`**；该 PAT 与其他 token 走完全相同的校验/撤销路径。
   5. 错误码遵循 RFC 8628：`authorization_pending`、`expired_device_code`、`access_denied`、`invalid_client`、`invalid_grant`（已消费）。

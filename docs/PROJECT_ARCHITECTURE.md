@@ -69,7 +69,7 @@
 | `pkg/` | 可复用基础库 | `ngql/sanitizer.go`、`safe/safe.go` |
 | `view/` | 前端（Vue 3 ESM + Vite 多页，无 SFC） | `src/components/nav.config.js`（导航单一真源）、`vite.config.js`（17 个 HTML 入口） |
 | `scripts/` | 运维脚本 | `schema.ngql`（Nebula DDL）、`init_postgres.sh`、`init_es_template.sh`、`update_nebula.sh`、`smoke_test.sh` |
-| `deploy/` | 部署配套 | Beyla / OTel Collector Helm values、`entrypoint.sh`、`Dockerfile` |
+| `deploy/` | 部署配套 | Beyla / OTel Collector Helm values、`entrypoint.sh`、`Dockerfile`、`grafana/mutong-dashboard.json`（Mutong 自身监控看板，uid `mutong-self`） |
 | `docs/` | 设计与规划文档 | 本文、`ngql.md`、`mutongctl-usage.md`、`TODO.md`、`remediation-plan.md`、`business-topology-plan.md`、`external-search-plan.md`、`evolution.md` |
 
 ---

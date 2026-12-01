@@ -367,7 +367,6 @@ func (e *Engine) DiagnoseWithTopology(ctx context.Context, req diagnosis.Diagnos
 			llmResult, llmErr = e.llmProvider.Diagnose(ctx, diagnosisPrompt)
 		}
 
-		e.llmCallCount.Add(1)
 		if llmErr != nil || llmResult == nil {
 			e.logger.Error("LLM diagnosis failed, falling back to rule-only path", zap.Error(llmErr))
 			if e.metrics != nil {

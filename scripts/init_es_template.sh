@@ -6,6 +6,11 @@ curl -s -X PUT "$ES_URL/_index_template/mutong-logs" -H 'Content-Type: applicati
   "index_patterns": ["k8s-logs-*", "kafka-logs-*", "redis-logs-*"],
   "priority": 200,
   "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "refresh_interval": "5s"
+    },
     "mappings": {
       "properties": {
         "@timestamp": { "type": "date" },

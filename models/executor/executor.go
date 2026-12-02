@@ -50,6 +50,9 @@ type ExecutionPlan struct {
 	Target          string            `json:"target"` // e.g., namespace/name or resource identifier
 	Namespace       string            `json:"namespace"`
 	ResourceName    string            `json:"resourceName"`
+	// Kind 目标工作负载类型（Deployment/StatefulSet/DaemonSet）。
+	// 空值按 Deployment 处理（兼容历史审计记录）。仅 workload 级动作使用。
+	Kind string `json:"kind,omitempty"`
 	Reason          string            `json:"reason"` // AI diagnosis conclusion
 	Confidence      float64           `json:"confidence"`
 	Risk            RiskLevel         `json:"risk"`
@@ -67,6 +70,9 @@ type ExecutionPlan struct {
 	Image           string            `json:"image,omitempty"`
 	ContainerName   string            `json:"containerName,omitempty"`
 	Revision        int64             `json:"revision,omitempty"`        // target revision for rollout_undo, 0 = previous
+	// ExpectedResourceVersion 提案时目标对象的 resourceVersion（来自图快照）。
+	// 执行前与 API 实时值比对，不一致说明对象已变更，拒绝执行防止基于陈旧拓扑误改。
+	ExpectedResourceVersion string `json:"expectedResourceVersion,omitempty"`
 	OldTemplateJSON string            `json:"oldTemplateJson,omitempty"` // internal: pre-change pod template snapshot for auto-rollback
 }
 

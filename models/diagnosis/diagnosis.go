@@ -60,6 +60,15 @@ type TopologySnapshot struct {
 	Nodes []TopologyNode `json:"nodes"`
 	Edges []TopologyEdge `json:"edges"`
 	Error string         `json:"error,omitempty"`
+	// OwnershipSummary 服务端从已取回的边算出的归属摘要（最终 workload + 可修复性 + 建议工具），
+	// 渲染进提示词，模型无需自行拼 uid 对边。
+	OwnershipSummary string `json:"ownership_summary,omitempty"`
+	// ResourceDetail 告警资源的快照细节（waiting reason / 镜像 / resourceVersion），条件采集。
+	ResourceDetail string `json:"resource_detail,omitempty"`
+	// RevisionHistory 镜像类故障时条件采集的历史版本（revision → 镜像）。
+	RevisionHistory string `json:"revision_history,omitempty"`
+	// EventHistory 图内历史 Events（API 侧 TTL 1h 已过期，图保留全量）。
+	EventHistory string `json:"event_history,omitempty"`
 }
 
 // TopologyNode 拓扑节点
@@ -77,6 +86,46 @@ type TopologyEdge struct {
 	To   string `json:"to"`
 	Type string `json:"type"`
 	Rank int64  `json:"rank,omitempty"`
+}
+
+// OwnershipLink 归属链上的一跳
+type OwnershipLink struct {
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Namespace string `json:"namespace"`
+	UID       string `json:"uid"`
+}
+
+// OwnershipChain Pod 的归属链与可修复性判定
+type OwnershipChain struct {
+	Links []OwnershipLink `json:"links"`
+	// FinalOwner 链尾控制器（Deployment/StatefulSet/DaemonSet/CRD/Job…）；无 owner 时为零值
+	FinalOwner OwnershipLink `json:"final_owner"`
+	// Repairable 是否支持通用执行工具在线修复（仅 Deployment/StatefulSet/DaemonSet）
+	Repairable bool `json:"repairable"`
+	// SuggestedTool 建议工具名；不可修复时为空
+	SuggestedTool string `json:"suggested_tool,omitempty"`
+	// Reason 可修复性判定说明（不可修复时给出该改什么）
+	Reason string `json:"reason"`
+	// ResourceVersion 链尾控制器快照的 resourceVersion（执行前复核用）
+	ResourceVersion string `json:"resource_version,omitempty"`
+}
+
+// WorkloadRevision 工作负载的一个历史版本
+type WorkloadRevision struct {
+	Revision int64    `json:"revision"`
+	Name     string   `json:"name"`   // RS / ControllerRevision 对象名
+	Images   []string `json:"images"` // 该版本模板中的容器镜像
+	Active   bool     `json:"active"` // 是否当前生效版本（replicas>0）
+}
+
+// ResourceEvent 图内留存的事件（含 API 侧已过期的历史）
+type ResourceEvent struct {
+	Reason    string `json:"reason"`
+	Type      string `json:"type"`
+	Note      string `json:"note"`
+	EventTime string `json:"event_time"`
+	Deleted   bool   `json:"deleted"` // true = API 侧已过期删除，仅图留存
 }
 
 type RemediationSuggestion struct {

@@ -32,6 +32,8 @@ func (s *Server) WithSelfHealing(exec interfaces.Executor, reader DiagnosisResul
 		s.tools["adjust_resource_limits"] = s.handleAdjustResourceLimits
 		s.tools["delete_pod"] = s.handleDeletePod
 		s.tools["rollout_undo"] = s.handleRolloutUndo
+		s.tools["update_workload_image"] = s.handleUpdateWorkloadImage
+		s.tools["rollout_restart_workload"] = s.handleRolloutRestartWorkload
 	}
 	return s
 }
@@ -119,6 +121,30 @@ func execToolDefs() []diagnosis.ToolDefinition {
 				{Name: "reason", Required: false, Description: "提议理由"},
 			},
 		},
+		{
+			Name:        "update_workload_image",
+			Description: "【提案动作·危险】提议修改工作负载（Deployment/StatefulSet/DaemonSet）容器的镜像。镜像拉取失败（ImagePullBackOff/ErrImagePull）的根治手段：先用 get_ownership_chain 确认 Pod 的最终 owner，再用 list_workload_revisions 找上一版镜像，然后本工具提议改回。此动作只生成待审批提议，绝不自动执行。kind 仅接受 Deployment/StatefulSet/DaemonSet；Job/CronJob/CRD/静态Pod/裸Pod 会被拒绝并给出人工处置指引。StatefulSet 不会触碰 volumeClaimTemplates。",
+			Parameters: []diagnosis.ParamDef{
+				{Name: "kind", Required: true, Description: "工作负载类型：Deployment/StatefulSet/DaemonSet（来自 get_ownership_chain 的最终 owner）"},
+				{Name: "namespace", Required: true, Description: "命名空间"},
+				{Name: "name", Required: true, Description: "工作负载名称（不是 Pod 名）"},
+				{Name: "image", Required: true, Description: "目标镜像完整引用（如 harbor.example.com/app/name:tag）"},
+				{Name: "container", Required: false, Description: "容器名（多容器时必填，默认第一个容器）"},
+				{Name: "fingerprint", Required: true, Description: "关联告警指纹（必填，提供诊断置信度依据）"},
+				{Name: "reason", Required: false, Description: "提议理由"},
+			},
+		},
+		{
+			Name:        "rollout_restart_workload",
+			Description: "【执行动作】提议滚动重启工作负载（Deployment/StatefulSet/DaemonSet）。Deployment/DaemonSet 等价 kubectl rollout restart；StatefulSet 按逆序逐 Pod 重建并等待就绪。调用不等于立即执行：由系统自动模式与审批机制决定。仅在已确认根因且需重建全部 Pod 时使用（OOM、内存泄漏、配置需生效）。镜像拉取失败不要用本工具（重启无效），用 update_workload_image。",
+			Parameters: []diagnosis.ParamDef{
+				{Name: "kind", Required: true, Description: "工作负载类型：Deployment/StatefulSet/DaemonSet"},
+				{Name: "namespace", Required: true, Description: "命名空间"},
+				{Name: "name", Required: true, Description: "工作负载名称（不是 Pod 名）"},
+				{Name: "fingerprint", Required: true, Description: "关联告警指纹（必填，提供诊断置信度依据）"},
+				{Name: "reason", Required: false, Description: "执行理由"},
+			},
+		},
 	}
 }
 
@@ -141,6 +167,8 @@ var execToolNames = map[string]bool{
 	"adjust_resource_limits":  true,
 	"delete_pod":              true,
 	"rollout_undo":            true,
+	"update_workload_image":     true,
+	"rollout_restart_workload":  true,
 }
 
 // IsExecTool reports whether name can modify cluster state.

@@ -53,9 +53,13 @@ var diagnosisExamples = []DiagnosisExample{
 		UserQuery: "新部署的 api-gateway Pod 状态 ImagePullBackOff，镜像拉不下来",
 		Steps: []string{
 			`1. inspect_resource("Pod", "api-gateway-xxx", "ns")
-   → 查看 containerStatus.waiting.reason 和 message（如 "image not found" 或 "unauthorized"）`,
-			`2. 检查镜像名是否正确、imagePullSecrets 是否配置
-   → 常见原因：tag 写错、私有仓库未配置 secret、registry 不可达`,
+   → 查看 containerStatus.waiting.reason 和 message（如 "image not found" 或 "unauthorized"），输出已含归属链与历史事件`,
+			`2. get_ownership_chain("Pod", "api-gateway-xxx", "ns")
+   → 定位最终 owner 与可修复性：Deployment/StatefulSet/DaemonSet 可在线改模板；Job/CronJob/CRD/静态Pod/裸Pod 需人工处置`,
+			`3. list_workload_revisions(kind="Deployment", name="api-gateway", namespace="ns")
+   → 找上一版好镜像（revision 历史，标记当前生效版本）`,
+			`4. update_workload_image(kind="Deployment", name="api-gateway", namespace="ns", image="上一版镜像", fingerprint="告警指纹")
+   → 提议改回好镜像（待审批，绝不自动执行）。✗ 禁止 restart_pod_safe/delete_pod：重启只会重走同样的拉取`,
 		},
 	},
 	{

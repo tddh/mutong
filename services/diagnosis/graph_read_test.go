@@ -1,0 +1,171 @@
+package diagnosis
+
+import (
+	"strings"
+	"testing"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"gitee.com/tddh/mutong/models/diagnosis"
+)
+
+// 归属摘要：Pod→RS→Deployment 两跳，边方向已归一（child→owner）
+func TestBuildOwnershipSummary_DeploymentChain(t *testing.T) {
+	q := &TopologyQuerier{logger: &mockDiagLogger{}, graphDB: &mockDiagGraphDB{}}
+	root := diagnosis.TopologyNode{UID: "pod-uid", Kind: "Pod", Name: "nginx-abc", Namespace: "default"}
+	snapshot := &diagnosis.TopologySnapshot{
+		Nodes: []diagnosis.TopologyNode{
+			root,
+			{UID: "rs-uid", Kind: "ReplicaSet", Name: "nginx-579d", Namespace: "default"},
+			{UID: "dep-uid", Kind: "Deployment", Name: "nginx", Namespace: "default"},
+		},
+		Edges: []diagnosis.TopologyEdge{
+			{From: "pod-uid", To: "rs-uid", Type: "OwnedBy"},
+			{From: "rs-uid", To: "dep-uid", Type: "OwnedBy"},
+		},
+	}
+	summary := q.buildOwnershipSummary(root, snapshot)
+	if summary == "" {
+		t.Fatal("expected ownership summary")
+	}
+	for _, want := range []string{"Deployment/nginx", "支持", "update_workload_image"} {
+		if !contains(summary, want) {
+			t.Errorf("summary missing %q: %s", want, summary)
+		}
+	}
+}
+
+// CRD owner → 不可修复，不产生执行计划指引
+func TestBuildOwnershipSummary_CRDNotRepairable(t *testing.T) {
+	q := &TopologyQuerier{logger: &mockDiagLogger{}, graphDB: &mockDiagGraphDB{}}
+	root := diagnosis.TopologyNode{UID: "pod-uid", Kind: "Pod", Name: "pg-1", Namespace: "dg-one"}
+	snapshot := &diagnosis.TopologySnapshot{
+		Nodes: []diagnosis.TopologyNode{
+			root,
+			{UID: "cr-uid", Kind: "Cluster", Name: "pg", Namespace: "dg-one"},
+		},
+		Edges: []diagnosis.TopologyEdge{
+			{From: "pod-uid", To: "cr-uid", Type: "OwnedBy"},
+		},
+	}
+	summary := q.buildOwnershipSummary(root, snapshot)
+	if !contains(summary, "CRD") || !contains(summary, "不生成执行计划") {
+		t.Errorf("CRD owner must be marked non-repairable: %s", summary)
+	}
+}
+
+// 裸 Pod（无 OwnedBy 边）→ 回退完整查询（mock 返回空）→ 空摘要不 panic
+func TestBuildOwnershipSummary_BarePod(t *testing.T) {
+	q := &TopologyQuerier{logger: &mockDiagLogger{}, graphDB: &mockDiagGraphDB{}}
+	root := diagnosis.TopologyNode{UID: "pod-uid", Kind: "Pod", Name: "bare", Namespace: "default"}
+	snapshot := &diagnosis.TopologySnapshot{Nodes: []diagnosis.TopologyNode{root}}
+	_ = q.buildOwnershipSummary(root, snapshot) // 不 panic 即可（mock 图无数据）
+}
+
+// PodSnapshotDetail：镜像类 waiting reason 识别
+func TestPodSnapshotDetail_ImagePullReason(t *testing.T) {
+	obj := podUnstructured("bad-pod", "default", "ImagePullBackOff", "Back-off pulling image")
+	detail, reason := PodSnapshotDetail(obj)
+	if reason != "ImagePullBackOff" {
+		t.Errorf("expected ImagePullBackOff, got %q", reason)
+	}
+	if !contains(detail, "image=bad:tag") || !contains(detail, "resourceVersion=42") {
+		t.Errorf("detail missing image/rv: %s", detail)
+	}
+}
+
+// 非镜像类 waiting（CrashLoop）不触发镜像增强
+func TestPodSnapshotDetail_CrashLoopNotImagePull(t *testing.T) {
+	obj := podUnstructured("crash-pod", "default", "CrashLoopBackOff", "back-off")
+	_, reason := PodSnapshotDetail(obj)
+	if reason != "" {
+		t.Errorf("CrashLoopBackOff must not be image-pull reason, got %q", reason)
+	}
+}
+
+func TestIsImagePullReason(t *testing.T) {
+	for _, r := range []string{"ImagePullBackOff", "ErrImagePull", "InvalidImageName", "CreateContainerConfigError"} {
+		if !IsImagePullReason(r) {
+			t.Errorf("%s should be image-pull reason", r)
+		}
+	}
+	for _, r := range []string{"CrashLoopBackOff", "ContainerCreating", ""} {
+		if IsImagePullReason(r) {
+			t.Errorf("%s must not be image-pull reason", r)
+		}
+	}
+}
+
+// revisionOf：Deployment RS 用注解；ControllerRevision 用顶层字段
+func TestRevisionOf(t *testing.T) {
+	rs := rsUnstructured("nginx-1", "3")
+	if got := revisionOf(rs, "Deployment"); got != 3 {
+		t.Errorf("RS revision = %d, want 3", got)
+	}
+	cr := crUnstructured("db-2", 2)
+	if got := revisionOf(cr, "StatefulSet"); got != 2 {
+		t.Errorf("CR revision = %d, want 2", got)
+	}
+}
+
+// templateImages：RS 从 spec.template；CR 从 data.spec
+func TestTemplateImages(t *testing.T) {
+	rs := rsUnstructured("nginx-1", "3")
+	imgs := templateImages(rs, "Deployment")
+	if len(imgs) != 1 || imgs[0] != "nginx:1.0" {
+		t.Errorf("RS images = %v", imgs)
+	}
+	cr := crUnstructured("db-2", 2)
+	imgs = templateImages(cr, "StatefulSet")
+	if len(imgs) != 1 || imgs[0] != "db:2.0" {
+		t.Errorf("CR images = %v", imgs)
+	}
+}
+
+func contains(s, sub string) bool { return strings.Contains(s, sub) }
+
+// podUnstructured 构造带容器状态的 Pod 快照
+func podUnstructured(name, ns, waitingReason, waitingMsg string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "v1", "kind": "Pod",
+		"metadata": map[string]interface{}{"name": name, "namespace": ns, "resourceVersion": "42"},
+		"spec": map[string]interface{}{
+			"containers": []interface{}{map[string]interface{}{"name": "app", "image": "bad:tag"}},
+		},
+		"status": map[string]interface{}{
+			"phase": "Pending",
+			"containerStatuses": []interface{}{map[string]interface{}{
+				"name": "app", "image": "bad:tag", "restartCount": int64(0),
+				"state": map[string]interface{}{"waiting": map[string]interface{}{"reason": waitingReason, "message": waitingMsg}},
+			}},
+		},
+	}}
+}
+
+// rsUnstructured 构造带 revision 注解与模板镜像的 ReplicaSet 快照
+func rsUnstructured(name, revision string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "apps/v1", "kind": "ReplicaSet",
+		"metadata": map[string]interface{}{
+			"name": name, "annotations": map[string]interface{}{"deployment.kubernetes.io/revision": revision},
+		},
+		"spec": map[string]interface{}{
+			"replicas": int64(1),
+			"template": map[string]interface{}{"spec": map[string]interface{}{
+				"containers": []interface{}{map[string]interface{}{"name": "app", "image": "nginx:1.0"}},
+			}},
+		},
+	}}
+}
+
+// crUnstructured 构造 ControllerRevision 快照（模板在 data.spec）
+func crUnstructured(name string, revision int64) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "apps/v1", "kind": "ControllerRevision",
+		"metadata": map[string]interface{}{"name": name},
+		"revision": revision,
+		"data": map[string]interface{}{"spec": map[string]interface{}{
+			"containers": []interface{}{map[string]interface{}{"name": "app", "image": "db:2.0"}},
+		}},
+	}}
+}

@@ -100,7 +100,7 @@ func (e *K8sExecutor) startVerification(ctx context.Context, plan ex.ExecutionPl
 	err := wait.PollUntilContextTimeout(verifyCtx, verifyInterval, verifyTimeout, true, func(c context.Context) (bool, error) {
 		iterCtx, cancel := context.WithTimeout(c, verifyIterTimeout)
 		defer cancel()
-		r := e.checkExecutionOutcome(iterCtx, plan.Action, ns, plan.ResourceName, oldPod, tracker)
+		r := e.checkExecutionOutcome(iterCtx, plan, ns, plan.ResourceName, oldPod, tracker)
 		if r.ok {
 			lastDef, sawDef = r, true
 			return true, nil
@@ -142,13 +142,13 @@ func (e *K8sExecutor) startVerification(ctx context.Context, plan ex.ExecutionPl
 		finalMsg = execMsg + " | 执行验证通过: " + vr.message
 		finalSuccess = true
 		// 验证通过即确认当前模板健康，记录为"最近已知健康版本"，供将来回滚优先使用
-		if isDeploymentLevelAction(plan.Action) {
-			e.snapshotDeploymentTemplate(ctx, ns, plan.ResourceName)
+		if isWorkloadLevelAction(plan.Action) {
+			e.snapshotWorkloadTemplate(ctx, planKind(plan), ns, plan.ResourceName)
 		}
 	case canAutoRollback(plan.Action):
 		// 可回滚动作（改镜像/调资源）验证失败：优先回滚到"最近已知健康版本"，
 		// 没有才退回变更前快照（快照本身可能就是坏状态，已知健康版本更可靠）
-		rollbackTarget, source := e.pickRollbackTarget(ns, plan.ResourceName, oldTemplateJSON)
+		rollbackTarget, source := e.pickRollbackTarget(planKind(plan), ns, plan.ResourceName, oldTemplateJSON)
 		if rollbackTarget == "" {
 			e.logger.Error("Verification failed but no rollback template available",
 				zap.String("action", string(plan.Action)),
@@ -159,7 +159,7 @@ func (e *K8sExecutor) startVerification(ctx context.Context, plan ex.ExecutionPl
 		}
 		rbCtx, rbCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer rbCancel()
-		if rbErr := e.restorePodTemplate(rbCtx, ns, plan.ResourceName, rollbackTarget); rbErr != nil {
+		if rbErr := e.restoreWorkloadTemplate(rbCtx, planKind(plan), ns, plan.ResourceName, rollbackTarget); rbErr != nil {
 			e.logger.Error("Auto rollback after failed verification failed",
 				zap.String("action", string(plan.Action)),
 				zap.String("deployment", ns+"/"+plan.ResourceName),
@@ -192,8 +192,8 @@ func (e *K8sExecutor) startVerification(ctx context.Context, plan ex.ExecutionPl
 		zap.Bool("rollbackable", !vr.ok && canAutoRollback(plan.Action)))
 }
 
-// isDeploymentLevelAction 判断动作是否作用于 Deployment（其目标模板可作为已知健康版本记录）
-func isDeploymentLevelAction(a ex.ActionType) bool {
+// isWorkloadLevelAction 判断动作是否作用于工作负载模板（其目标模板可作为已知健康版本记录）
+func isWorkloadLevelAction(a ex.ActionType) bool {
 	switch a {
 	case ex.ActionRolloutRestart, ex.ActionUpdateDeploymentImage,
 		ex.ActionUpdateResourceLimits, ex.ActionScaleDeployment,
@@ -203,9 +203,10 @@ func isDeploymentLevelAction(a ex.ActionType) bool {
 	return false
 }
 
-// pickRollbackTarget 选择回滚目标模板：优先"最近已知健康版本"，否则退回变更前快照
-func (e *K8sExecutor) pickRollbackTarget(ns, name, snapshot string) (target, source string) {
-	if kg, ok := e.knownGood.Load(ns + "/" + name); ok {
+// pickRollbackTarget 选择回滚目标模板：优先"最近已知健康版本"，否则退回变更前快照。
+// key 含 kind，避免同名不同类工作负载串用快照。
+func (e *K8sExecutor) pickRollbackTarget(kind, ns, name, snapshot string) (target, source string) {
+	if kg, ok := e.knownGood.Load(kind + "/" + ns + "/" + name); ok {
 		if s, _ := kg.(string); s != "" {
 			return s, "最近已知健康版本"
 		}
@@ -233,11 +234,31 @@ func canAutoRollback(a ex.ActionType) bool {
 	return a == ex.ActionUpdateDeploymentImage || a == ex.ActionUpdateResourceLimits
 }
 
-// checkExecutionOutcome 检查动作目标是否达到就绪状态
-func (e *K8sExecutor) checkExecutionOutcome(ctx context.Context, action ex.ActionType, ns, name string, oldPod podSnapshot, tracker *verifyTracker) verifyResult {
-	switch action {
+// checkExecutionOutcome 检查动作目标是否达到就绪状态（workload 级按 kind 分派）
+func (e *K8sExecutor) checkExecutionOutcome(ctx context.Context, plan ex.ExecutionPlan, ns, name string, oldPod podSnapshot, tracker *verifyTracker) verifyResult {
+	switch plan.Action {
 	case ex.ActionRestartPod, ex.ActionDeletePod:
 		return e.checkNewPodReady(ctx, ns, name, oldPod, tracker)
+	default:
+		return e.checkWorkloadRollout(ctx, planKind(plan), ns, name)
+	}
+}
+
+// checkWorkloadRollout 按 kind 检查 rollout 是否完成
+func (e *K8sExecutor) checkWorkloadRollout(ctx context.Context, kind, ns, name string) verifyResult {
+	switch kind {
+	case "StatefulSet":
+		sts, err := e.k8sClient.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return verifyResult{ok: false, transient: true, message: fmt.Sprintf("获取 StatefulSet 失败: %v", err)}
+		}
+		return statefulSetRolloutStatus(sts)
+	case "DaemonSet":
+		ds, err := e.k8sClient.AppsV1().DaemonSets(ns).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return verifyResult{ok: false, transient: true, message: fmt.Sprintf("获取 DaemonSet 失败: %v", err)}
+		}
+		return daemonSetRolloutStatus(ds)
 	default:
 		return e.checkDeploymentRollout(ctx, ns, name)
 	}

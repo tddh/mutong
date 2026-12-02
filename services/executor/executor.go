@@ -2,7 +2,6 @@ package executor
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -243,6 +242,22 @@ func (e *K8sExecutor) Execute(ctx context.Context, plan ex.ExecutionPlan) (*ex.E
 		}
 	}
 
+	// workload 级动作：kind 白名单校验 + 执行前 resourceVersion 一致性复核（防陈旧快照误改）
+	switch action {
+	case ex.ActionUpdateDeploymentImage, ex.ActionRolloutRestart, ex.ActionRolloutUndo:
+		kind := planKind(plan)
+		if kErr := validateWorkloadKind(kind); kErr != nil {
+			return &ex.ExecutionResult{Success: false, Message: kErr.Error(), Timestamp: time.Now()}, kErr
+		}
+		if action == ex.ActionRolloutUndo && kind != "Deployment" {
+			m := fmt.Sprintf("rollout_undo 当前仅支持 Deployment（%s 的回滚涉存储模板风险，二期实现）", kind)
+			return &ex.ExecutionResult{Success: false, Message: m, Timestamp: time.Now()}, fmt.Errorf("%s", m)
+		}
+		if rvErr := e.checkExpectedResourceVersion(ctx, plan); rvErr != nil {
+			return &ex.ExecutionResult{Success: false, Message: rvErr.Error(), Timestamp: time.Now()}, rvErr
+		}
+	}
+
 	var res *ex.ExecutionResult
 	var err error
 	var success bool
@@ -333,7 +348,7 @@ func (e *K8sExecutor) Execute(ctx context.Context, plan ex.ExecutionPlan) (*ex.E
 			msg = fmt.Sprintf("updated Secret %s/%s", plan.Namespace, plan.ResourceName)
 		}
 	case ex.ActionUpdateResourceLimits:
-		oldTemplateJSON = e.snapshotDeploymentTemplate(ctx, plan.Namespace, plan.ResourceName)
+		oldTemplateJSON = e.snapshotWorkloadTemplate(ctx, "Deployment", plan.Namespace, plan.ResourceName)
 		err = e.executeUpdateResourceLimits(ctx, plan)
 		if err != nil {
 			msg = err.Error()
@@ -342,13 +357,13 @@ func (e *K8sExecutor) Execute(ctx context.Context, plan ex.ExecutionPlan) (*ex.E
 			msg = fmt.Sprintf("updated resource limits for %s/%s", plan.Namespace, plan.ResourceName)
 		}
 	case ex.ActionUpdateDeploymentImage:
-		oldTemplateJSON = e.snapshotDeploymentTemplate(ctx, plan.Namespace, plan.ResourceName)
-		err = e.executeUpdateDeploymentImage(ctx, plan)
+		oldTemplateJSON = e.snapshotWorkloadTemplate(ctx, planKind(plan), plan.Namespace, plan.ResourceName)
+		err = e.executeUpdateWorkloadImage(ctx, plan)
 		if err != nil {
 			msg = err.Error()
 		} else {
 			success = true
-			msg = fmt.Sprintf("updated image for %s/%s to %s", plan.Namespace, plan.ResourceName, plan.Image)
+			msg = fmt.Sprintf("updated image for %s %s/%s to %s", planKind(plan), plan.Namespace, plan.ResourceName, plan.Image)
 		}
 	case ex.ActionUpdateAnnotations:
 		err = e.executeUpdateAnnotations(ctx, plan)
@@ -367,12 +382,12 @@ func (e *K8sExecutor) Execute(ctx context.Context, plan ex.ExecutionPlan) (*ex.E
 			msg = "labels updated"
 		}
 	case ex.ActionRolloutRestart:
-		err = e.rolloutRestartDeployment(ctx, plan.Namespace, plan.ResourceName)
+		err = e.rolloutRestartWorkload(ctx, planKind(plan), plan.Namespace, plan.ResourceName)
 		if err != nil {
 			msg = err.Error()
 		} else {
 			success = true
-			msg = fmt.Sprintf("rollout restart triggered for deployment %s/%s", plan.Namespace, plan.ResourceName)
+			msg = fmt.Sprintf("rollout restart triggered for %s %s/%s", planKind(plan), plan.Namespace, plan.ResourceName)
 		}
 	case ex.ActionRolloutUndo:
 		var rev int64
@@ -587,49 +602,6 @@ func (e *K8sExecutor) rolloutRestartDeployment(ctx context.Context, namespace, n
 		deploy.Spec.Template.Annotations = make(map[string]string)
 	}
 	deploy.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"] = time.Now().Format(time.RFC3339)
-	_, err = e.k8sClient.AppsV1().Deployments(namespace).Update(ctx, deploy, metav1.UpdateOptions{})
-	return err
-}
-
-// snapshotDeploymentTemplate 变更前抓取 Deployment 的 PodTemplate JSON 快照，
-// 供执行后验证失败时自动回滚使用；失败返回空串（不影响主流程）。
-// 若此刻 rollout 已健康，顺带把它记为"最近已知健康版本"，作为回滚的首选目标。
-func (e *K8sExecutor) snapshotDeploymentTemplate(ctx context.Context, namespace, name string) string {
-	if namespace == "" {
-		namespace = e.cfg.GetExecutorConf().DefaultNamespace
-	}
-	deploy, err := e.k8sClient.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		e.logger.Warn("Snapshot deployment template failed", zap.String("deployment", namespace+"/"+name), zap.Error(err))
-		return ""
-	}
-	b, err := json.Marshal(deploy.Spec.Template)
-	if err != nil {
-		e.logger.Warn("Marshal deployment template failed", zap.String("deployment", namespace+"/"+name), zap.Error(err))
-		return ""
-	}
-	if deploymentRolloutStatus(deploy).ok {
-		e.knownGood.Store(namespace+"/"+name, string(b))
-	}
-	return string(b)
-}
-
-// restorePodTemplate 将快照模板回写 Deployment（内部回滚，不经过 Execute 避免递归验证）
-func (e *K8sExecutor) restorePodTemplate(ctx context.Context, namespace, name, templateJSON string) error {
-	if namespace == "" {
-		namespace = e.cfg.GetExecutorConf().DefaultNamespace
-	}
-	var tmpl corev1.PodTemplateSpec
-	if err := json.Unmarshal([]byte(templateJSON), &tmpl); err != nil {
-		return fmt.Errorf("unmarshal template snapshot: %w", err)
-	}
-	deploy, err := e.k8sClient.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("get Deployment: %w", err)
-	}
-	// pod-template-hash 由控制器管理，回写时必须剔除
-	delete(tmpl.Labels, "pod-template-hash")
-	deploy.Spec.Template = tmpl
 	_, err = e.k8sClient.AppsV1().Deployments(namespace).Update(ctx, deploy, metav1.UpdateOptions{})
 	return err
 }

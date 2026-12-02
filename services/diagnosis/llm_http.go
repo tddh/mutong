@@ -324,14 +324,7 @@ func (p *HTTPLLMProvider) buildPromptText(prompt interfaces.DiagnosisPrompt) str
 	fmt.Fprintf(&buf, "ALERT: %+v\n\n", prompt.Alert)
 
 	if prompt.TopologySnapshot != nil {
-		fmt.Fprintf(&buf, "TOPOLOGY (%d nodes, %d edges):\n", len(prompt.TopologySnapshot.Nodes), len(prompt.TopologySnapshot.Edges))
-		for _, n := range prompt.TopologySnapshot.Nodes {
-			fmt.Fprintf(&buf, "  Node: %s/%s (uid: %s, deleted: %t)\n", n.Kind, n.Name, n.UID, n.IsDeleted)
-		}
-		for _, e := range prompt.TopologySnapshot.Edges {
-			fmt.Fprintf(&buf, "  Edge: %s -[%s]-> %s\n", e.From, e.Type, e.To)
-		}
-		fmt.Fprintln(&buf)
+		renderTopologySnapshot(&buf, prompt.TopologySnapshot)
 	}
 
 	if prompt.ImpactAssessment != nil {

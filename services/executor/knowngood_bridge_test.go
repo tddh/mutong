@@ -12,16 +12,16 @@ func TestPickRollbackTarget(t *testing.T) {
 	e := newFakeExecutor(t)
 
 	// 既无已知健康版本也无快照 → 空
-	if tgt, src := e.pickRollbackTarget("default", "nginx", ""); tgt != "" || src != "" {
+	if tgt, src := e.pickRollbackTarget("Deployment", "default", "nginx", ""); tgt != "" || src != "" {
 		t.Errorf("expected empty target, got %q/%q", tgt, src)
 	}
 	// 只有快照 → 用快照
-	if tgt, src := e.pickRollbackTarget("default", "nginx", "SNAP"); tgt != "SNAP" || src != "变更前快照" {
+	if tgt, src := e.pickRollbackTarget("Deployment", "default", "nginx", "SNAP"); tgt != "SNAP" || src != "变更前快照" {
 		t.Errorf("expected snapshot fallback, got %q/%q", tgt, src)
 	}
 	// 有已知健康版本 → 优先它（即便快照存在）
-	e.knownGood.Store("default/nginx", "GOOD")
-	if tgt, src := e.pickRollbackTarget("default", "nginx", "SNAP"); tgt != "GOOD" || src != "最近已知健康版本" {
+	e.knownGood.Store("Deployment/default/nginx", "GOOD")
+	if tgt, src := e.pickRollbackTarget("Deployment", "default", "nginx", "SNAP"); tgt != "GOOD" || src != "最近已知健康版本" {
 		t.Errorf("expected knownGood preferred over snapshot, got %q/%q", tgt, src)
 	}
 }
@@ -31,10 +31,10 @@ func TestSnapshotRecordsKnownGoodOnlyWhenHealthy(t *testing.T) {
 	dep, _ := deploymentWithHistory("default", "nginx", "nginx:1.0", nil)
 	dep.Status = appsv1.DeploymentStatus{ObservedGeneration: 3, UpdatedReplicas: 1, AvailableReplicas: 1, Replicas: 1}
 	e := newFakeExecutor(t, dep)
-	if snap := e.snapshotDeploymentTemplate(context.Background(), "default", "nginx"); snap == "" {
+	if snap := e.snapshotWorkloadTemplate(context.Background(), "Deployment", "default", "nginx"); snap == "" {
 		t.Fatal("snapshot should not be empty")
 	}
-	if _, ok := e.knownGood.Load("default/nginx"); !ok {
+	if _, ok := e.knownGood.Load("Deployment/default/nginx"); !ok {
 		t.Error("healthy deployment should be recorded as known-good")
 	}
 
@@ -42,8 +42,8 @@ func TestSnapshotRecordsKnownGoodOnlyWhenHealthy(t *testing.T) {
 	dep2, _ := deploymentWithHistory("default", "busy", "busy:bad", nil)
 	dep2.Status = appsv1.DeploymentStatus{ObservedGeneration: 1, UpdatedReplicas: 0, AvailableReplicas: 0, Replicas: 1}
 	e2 := newFakeExecutor(t, dep2)
-	e2.snapshotDeploymentTemplate(context.Background(), "default", "busy")
-	if _, ok := e2.knownGood.Load("default/busy"); ok {
+	e2.snapshotWorkloadTemplate(context.Background(), "Deployment", "default", "busy")
+	if _, ok := e2.knownGood.Load("Deployment/default/busy"); ok {
 		t.Error("unhealthy deployment must NOT be recorded as known-good")
 	}
 }

@@ -92,6 +92,8 @@ func NewServer(logger interfaces.Logger, engine *diagnosis_svc.Engine, metricsQu
 
 func (s *Server) registerTools() {
 	s.tools["query_topology"] = s.handleQueryTopology
+	s.tools["get_ownership_chain"] = s.handleGetOwnershipChain
+	s.tools["list_workload_revisions"] = s.handleListWorkloadRevisions
 	s.tools["get_active_alerts"] = s.handleGetActiveAlerts
 	s.tools["get_alert_detail"] = s.handleGetAlertDetail
 	s.tools["run_diagnosis"] = s.handleRunDiagnosis
@@ -160,6 +162,24 @@ func (s *Server) ListTools() []diagnosis.ToolDefinition {
 				{Name: "resource_type", Required: true, Description: "资源类型（Kind）：Pod, Node, Service, Deployment，或任意 CRD Kind"},
 				{Name: "resource_name", Required: true, Description: "资源名称"},
 				{Name: "namespace", Required: false, Description: "Kubernetes 命名空间"},
+			},
+		},
+		{
+			Name:        "get_ownership_chain",
+			Description: "从图数据库查询资源的归属链（Pod→ReplicaSet→Deployment / Pod→StatefulSet / Pod→DaemonSet / Pod→CRD），并给出可修复性判定与建议工具。镜像拉取失败等需要定位父资源的场景首选此工具：返回最终 owner 是否支持在线改模板（仅 Deployment/StatefulSet/DaemonSet），Job/CronJob/CRD/静态Pod/裸Pod 会说明该改什么。图查不到时自动回退 K8s API。",
+			Parameters: []diagnosis.ParamDef{
+				{Name: "resource_type", Required: true, Description: "资源类型（Kind），通常为 Pod"},
+				{Name: "resource_name", Required: true, Description: "资源名称"},
+				{Name: "namespace", Required: false, Description: "命名空间"},
+			},
+		},
+		{
+			Name:        "list_workload_revisions",
+			Description: "从图数据库查询工作负载的历史版本（Deployment→ReplicaSet；StatefulSet/DaemonSet→ControllerRevision），返回各 revision 的镜像与是否当前生效。修复镜像拉取失败时用它找上一版好镜像，再交给 update_workload_image 提议改回。",
+			Parameters: []diagnosis.ParamDef{
+				{Name: "kind", Required: true, Description: "工作负载类型：Deployment/StatefulSet/DaemonSet"},
+				{Name: "name", Required: true, Description: "工作负载名称"},
+				{Name: "namespace", Required: true, Description: "命名空间"},
 			},
 		},
 		{
@@ -408,11 +428,14 @@ func (s *Server) handleQueryTopology(ctx context.Context, args map[string]string
 		return fmt.Sprintf("未找到 %s/%s 的拓扑关系", resourceType, resourceName), nil
 	}
 
-	// Step 2: 从种子 VID 多跳遍历（正向 + 反向），收集邻居 UID 与关系类型。
+	// Step 2: 从种子 VID 多跳遍历（正向 + 反向），收集邻居与**带方向的边三元组**。
+	// GO 的 id($$) 是边的终点：正向 src→dst，REVERSELY dst→src；OwnedBy 用 owner_uid 归一。
 	seen := map[string]bool{seedVID: true}
 	currentLevel := []string{seedVID}
 	var relatedUIDs []string
-	edgeTypes := map[string]bool{}
+	type edgeTriple struct{ from, etype, to, ownerUID string }
+	var edges []edgeTriple
+	edgeSeen := map[string]bool{}
 	const maxHops = 2
 	for h := 0; h < maxHops; h++ {
 		if len(currentLevel) == 0 {
@@ -420,8 +443,12 @@ func (s *Server) handleQueryTopology(ctx context.Context, args map[string]string
 		}
 		var nextLevel []string
 		for _, srcUID := range currentLevel {
-			for _, suffix := range []string{"", " REVERSELY"} {
-				goQuery := fmt.Sprintf("GO FROM %s OVER *%s YIELD id($$) AS target, type(edge) AS etype | LIMIT 50",
+			for _, reverse := range []bool{false, true} {
+				suffix := ""
+				if reverse {
+					suffix = " REVERSELY"
+				}
+				goQuery := fmt.Sprintf("GO FROM %s OVER *%s YIELD id($$) AS target, type(edge) AS etype, properties(edge).owner_uid AS ownerUID | LIMIT 50",
 					sanitizer.QuoteString(srcUID), suffix)
 				rs, gerr := s.diagnosisEngine.GetGraphDB().ExecuteAndCheck(goQuery)
 				if gerr != nil || rs == nil {
@@ -433,10 +460,27 @@ func (s *Server) handleQueryTopology(ctx context.Context, args map[string]string
 					}
 					dst := string(row.Values[0].GetSVal())
 					et := string(row.Values[1].GetSVal())
-					if et != "" {
-						edgeTypes[et] = true
+					ownerUID := ""
+					if len(row.Values) > 2 && row.Values[2].IsSetSVal() {
+						ownerUID = string(row.Values[2].GetSVal())
 					}
-					if dst == "" || seen[dst] {
+					if dst == "" {
+						continue
+					}
+					from, to := srcUID, dst
+					if reverse {
+						from, to = dst, srcUID
+					}
+					// OwnedBy 方向归一：owner_uid 指向 owner，From 必须是 child
+					if et == "OwnedBy" && ownerUID != "" && ownerUID != to {
+						from, to = to, from
+					}
+					ek := from + "->" + et + "->" + to
+					if !edgeSeen[ek] {
+						edgeSeen[ek] = true
+						edges = append(edges, edgeTriple{from: from, etype: et, to: to, ownerUID: ownerUID})
+					}
+					if seen[dst] {
 						continue
 					}
 					seen[dst] = true
@@ -452,51 +496,58 @@ func (s *Server) handleQueryTopology(ctx context.Context, args map[string]string
 		return fmt.Sprintf("%s/%s 在图中没有关联资源", resourceType, resourceName), nil
 	}
 
-	// Step 3: 批量取邻居节点属性（kind/name/namespace/apiVersion），CRD 也在内。
-	quoted := make([]string, 0, len(relatedUIDs))
-	for _, u := range relatedUIDs {
+	// Step 3: 批量取节点属性（含种子），渲染为带方向的边三元组。
+	allUIDs := append([]string{seedVID}, relatedUIDs...)
+	quoted := make([]string, 0, len(allUIDs))
+	for _, u := range allUIDs {
 		quoted = append(quoted, sanitizer.QuoteString(u))
 	}
 	propQuery := fmt.Sprintf(
-		`MATCH (v:K8sResource) WHERE id(v) IN [%s] AND v.K8sResource.is_deleted == false RETURN v.K8sResource.kind AS kind, v.K8sResource.name AS name, v.K8sResource.name_space AS ns, v.K8sResource.api_version AS apiVer LIMIT 60`,
+		`MATCH (v:K8sResource) WHERE id(v) IN [%s] AND v.K8sResource.is_deleted == false RETURN id(v) AS vid, v.K8sResource.kind AS kind, v.K8sResource.name AS name, v.K8sResource.name_space AS ns LIMIT 80`,
 		strings.Join(quoted, ","),
 	)
 	propRes, perr := s.diagnosisEngine.GetGraphDB().ExecuteAndCheck(propQuery)
 	if perr != nil {
 		return "", fmt.Errorf("topology neighbor props failed: %w", perr)
 	}
-	var relations []string
+	label := map[string]string{}
 	if propRes != nil {
-		for i := 0; i < propRes.GetRowSize() && i < 60; i++ {
+		for i := 0; i < propRes.GetRowSize() && i < 80; i++ {
 			row, rerr := propRes.GetRowValuesByIndex(i)
 			if rerr != nil {
 				continue
 			}
+			vidV, _ := row.GetValueByColName("vid")
+			vid, _ := vidV.AsString()
 			kindV, _ := row.GetValueByColName("kind")
 			kind, _ := kindV.AsString()
 			nameV, _ := row.GetValueByColName("name")
 			name, _ := nameV.AsString()
 			nsV, _ := row.GetValueByColName("ns")
 			ns, _ := nsV.AsString()
-			avV, _ := row.GetValueByColName("apiVer")
-			apiVer, _ := avV.AsString()
 			loc := name
 			if ns != "" {
 				loc = ns + "/" + name
 			}
-			line := fmt.Sprintf("%s %s", kind, loc)
-			if apiVer != "" {
-				line += fmt.Sprintf(" (%s)", apiVer)
-			}
-			relations = append(relations, line)
+			label[vid] = kind + " " + loc
 		}
 	}
-	var etList []string
-	for et := range edgeTypes {
-		etList = append(etList, et)
+	lbl := func(uid string) string {
+		if l, ok := label[uid]; ok {
+			return l
+		}
+		return uid
 	}
-	resultStr := fmt.Sprintf("%s/%s 拓扑关联（%d 个邻居，关系类型: %s）:\n%s",
-		resourceType, resourceName, len(relations), strings.Join(etList, ","), strings.Join(relations, "\n"))
+	var lines []string
+	for _, e := range edges {
+		line := fmt.Sprintf("%s -[%s]-> %s", lbl(e.from), e.etype, lbl(e.to))
+		if e.etype == "OwnedBy" && e.ownerUID != "" {
+			line += "（owner=" + lbl(e.ownerUID) + "）"
+		}
+		lines = append(lines, line)
+	}
+	resultStr := fmt.Sprintf("%s/%s 拓扑关联（%d 条边，方向已归一）:\n%s",
+		resourceType, resourceName, len(lines), strings.Join(lines, "\n"))
 
 	if s.cache != nil {
 		go func() {
@@ -734,6 +785,28 @@ func (s *Server) handleInspectResource(ctx context.Context, args map[string]stri
 				}
 				result.WriteString("\n")
 			}
+		}
+		// 归属链与可修复性（图优先，回退 API）——镜像类故障定位父资源的关键
+		if s.diagnosisEngine != nil {
+			if chain := s.diagnosisEngine.GetTopologyQuerier().QueryOwnershipChain("Pod", resourceName, namespace); chain != nil && len(chain.Links) > 0 {
+				result.WriteString("\n归属链（图）:\n")
+				result.WriteString(diagnosis_svc.RenderOwnershipChain(chain))
+			}
+			// 历史 Events：图留存 API 侧 TTL 过期后的历史，取证价值高
+			uid := s.diagnosisEngine.GetTopologyQuerier().ResolveUID("Pod", resourceName, namespace)
+			if uid != "" {
+				if events := s.diagnosisEngine.GetTopologyQuerier().QueryResourceEvents(uid, 15); len(events) > 0 {
+					result.WriteString("\n事件（图，含历史）:\n")
+					result.WriteString(diagnosis_svc.RenderEvents(events))
+				}
+			}
+		}
+		if len(pod.Spec.ImagePullSecrets) > 0 {
+			var names []string
+			for _, sec := range pod.Spec.ImagePullSecrets {
+				names = append(names, sec.Name)
+			}
+			result.WriteString("\nimagePullSecrets: " + strings.Join(names, ",") + "\n")
 		}
 
 	case "Deployment":

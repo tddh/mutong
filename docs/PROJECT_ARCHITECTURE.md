@@ -70,7 +70,7 @@
 | `view/` | 前端（Vue 3 ESM + Vite 多页，无 SFC） | `src/components/nav.config.js`（导航单一真源）、`vite.config.js`（17 个 HTML 入口） |
 | `scripts/` | 运维脚本 | `schema.ngql`（Nebula DDL）、`init_postgres.sh`、`init_es_template.sh`、`update_nebula.sh`、`smoke_test.sh` |
 | `deploy/` | 部署配套 | Beyla / OTel Collector Helm values、`entrypoint.sh`、`Dockerfile`、`grafana/mutong-dashboard.json`（Mutong 自身监控看板，uid `mutong-self`） |
-| `docs/` | 设计与规划文档 | 本文、`ngql.md`、`mutongctl-usage.md`、`TODO.md`、`remediation-plan.md`、`business-topology-plan.md`、`external-search-plan.md`、`evolution.md` |
+| `docs/` | 设计与规划文档 | 本文、`ngql.md`、`mutongctl-usage.md`、`TODO.md`、`remediation-plan.md`、`business-topology-plan.md`、`external-search-plan.md`、`graph-first-remediation-plan.md`（读图写 API 修复工具链）、`evolution.md` |
 
 ---
 
@@ -142,7 +142,10 @@ AutoDiagnosisPipeline（executor.enabled 且 AlertService 就绪时装配）
 - 执行后 `startVerification` 后台轮询 rollout / 替代 Pod 就绪（`verify.go`）：Pod 级动作按「当前 Pod − 执行前兄弟 UID 集合」识别真替身（`snapshotPod` 快照兄弟 UID），要求持续就绪 ≥30s 且重启次数不增长；就绪后宽限 60s 经 `AlertStatusReader`（main.go 注入）回查触发告警，仍 firing 降级「就绪但告警未恢复」不记成功/不更新 knownGood。失败时对可回滚动作恢复「最近已知健康版本」或变更前快照。`restart_pod`/`delete_pod` 均拒绝裸 Pod（无控制器不重建）。
 - 护栏：`maxRestartCount`（默认 5）、`coolDownMinutes`（默认 5）、`gracePeriodSec`（默认 30）、`maxReplicas`（默认 100）。
 - HTTP 侧二次门禁：`/api/v1/executor/execute|toggle|diagnose-and-execute|audit/:id/approve` 均要求 `X-Admin-Key`（`MUTONG_ADMIN_KEY`，常量时间比较）；未配置该密钥时要求 `admin` 角色（`controllers/executor_controller.go`）。
-- MCP 执行类工具分两组（`services/mcp/exec_tools.go`）：安全组 `restart_pod_safe`/`rollout_restart`/`scale_deployment` 走 autoMode+审批门禁；提案组 `update_deployment_image`/`adjust_resource_limits`/`delete_pod`/`rollout_undo` **只生成待审批记录，任何情况下不自动执行**，且强制携带告警指纹。
+- MCP 执行类工具分两组（`services/mcp/exec_tools.go`、`workload_tools.go`）：安全组 `restart_pod_safe`/`rollout_restart`/`rollout_restart_workload`/`scale_deployment` 走 autoMode+审批门禁；提案组 `update_deployment_image`/`update_workload_image`/`adjust_resource_limits`/`delete_pod`/`rollout_undo` **只生成待审批记录，任何情况下不自动执行**，且强制携带告警指纹。
+	- 泛化写工具 `update_workload_image`/`rollout_restart_workload` 接受 `kind` ∈ {Deployment, StatefulSet, DaemonSet}；其余 kind（Job/CronJob/CRD/Node/裸 Pod）在工具契约层拒绝并给出人工处置指引，不产生必然失败的计划。StatefulSet 改镜像只动 `spec.template`，**绝不触碰 `volumeClaimTemplates`**；滚动重启对 StatefulSet 按逆序逐 Pod 重建并等待就绪。
+	- `ExecutionPlan` 新增 `Kind`（目标工作负载类型，空值兼容历史按 Deployment）与 `ExpectedResourceVersion`（**提案时刻 API 实时 rv**，非图快照——图异步滞后且提案→审批间隔控制器 reconcile 会 bump rv，用图 rv 会误杀合法审批）；执行前与 API 实时 rv 复核，不一致拒绝执行（防陈旧误改），rv 为空时跳过复核。`rollout_undo` 仍仅支持 Deployment（STS/DS 回滚涉存储模板风险，二期）。
+	- 执行后验证按 kind 分派（`verify.go`/`workload.go`）：Deployment 看 rollout、StatefulSet 看 observedGeneration+readyReplicas、DaemonSet 看 desired==numberReady；验证失败自动回滚优先"最近已知健康版本"（knownGood key 含 kind）。
 - 审计落库：`NewK8sExecutor` 构造时只要 DB 可用就自动接线操作审计表（`executor.auditLog.operationTable`，默认 `operation_audit_logs`）；执行记录本身仅在 `executor.auditLog.type=postgres` 时落 `auditLog.table`，否则存内存。（终端审计存储已在 `main.go` 经 `SetAuditStore` 注入，DB 可用时落 `operation_audit_logs`。）
 
 ### 4.2 认证与授权链路
@@ -227,7 +230,7 @@ client-go SharedInformerFactory（dynamic informer，全命名空间，resync �
 
 ### 4.6 AI 诊断对话（SSE）
 
-`POST /api/v1/diagnosis/chat/ask` → Eino provider 时走 `askChatWithEino`：`mcpSrv.GetEinoToolDefsAndHandlers()` **全量注册工具**（不按场景过滤）→ `NewDiagnosisAgent` ReAct 循环 → SSE 增量输出（5s 心跳保活，外层 180s 超时，`server.sseWriteTimeoutSec` 默认 300s）；首个问题即创建会话（侧栏立即可见），会话与消息落 Redis + PostgreSQL。旧 HTTP provider 路径仍用 `SelectTools` 做场景过滤。MCP 工具共 **29 个 = 22 诊断 + 7 执行类**（`services/mcp/server.go` 的 `ListTools` + `exec_tools.go` 的 `execToolDefs`，后者仅在注入执行器后出现；`search_knowledge_base`/`search_github_issues` 仅在 `external_search.enabled` 且对应客户端就绪时注册）。
+`POST /api/v1/diagnosis/chat/ask` → Eino provider 时走 `askChatWithEino`：`mcpSrv.GetEinoToolDefsAndHandlers()` **全量注册工具**（不按场景过滤）→ `NewDiagnosisAgent` ReAct 循环 → SSE 增量输出（5s 心跳保活，外层 180s 超时，`server.sseWriteTimeoutSec` 默认 300s）；首个问题即创建会话（侧栏立即可见），会话与消息落 Redis + PostgreSQL。旧 HTTP provider 路径仍用 `SelectTools` 做场景过滤。MCP 工具共 **33 个 = 24 诊断 + 9 执行类**（`services/mcp/server.go` 的 `ListTools` + `exec_tools.go` 的 `execToolDefs`，后者仅在注入执行器后出现；`search_knowledge_base`/`search_github_issues` 仅在 `external_search.enabled` 且对应客户端就绪时注册）。新增诊断读工具 `get_ownership_chain`（Pod 归属链 + 可修复性判定，图优先、回退 API）与 `list_workload_revisions`（图内 RS/ControllerRevision 历史版本与镜像）。
 
 ---
 
@@ -357,3 +360,4 @@ AutoMigrate 表清单见 `config.migrateDiagnosisTables` / `migrateAuthTables`�
 - [docs/mutongctl-usage.md](mutongctl-usage.md) — CLI 使用
 - [docs/business-topology-plan.md](business-topology-plan.md) / [docs/external-search-plan.md](external-search-plan.md) — 专项设计与落地状态
 - [docs/remediation-plan.md](remediation-plan.md) / [docs/TODO.md](TODO.md) / [ROADMAP.md](../ROADMAP.md) — 修复规划与待办
+- [docs/graph-first-remediation-plan.md](graph-first-remediation-plan.md) — 修复动作工具链：读走图、写走 API、决策交给模型（含 Pod owner 全类型矩阵）

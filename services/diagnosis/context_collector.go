@@ -139,6 +139,11 @@ func (c *ContextCollector) Collect(ctx context.Context, alert *alert_models.Proc
 		mu.Lock()
 		result.Topology = topo
 		mu.Unlock()
+		// 条件增强：Pod 快照细节（waiting reason/镜像/rv）；镜像类故障再带出历史版本与 Events。
+		// 全部走图（resource_define 含 spec+status；Events 图留存 API 已过期的历史）。
+		if topo != nil && alert.ResourceType == "Pod" {
+			c.enrichPodSnapshot(topo, uid)
+		}
 		if topo == nil || len(topo.Nodes) == 0 {
 			c.logger.Warn(
 				"Topology snapshot empty",
@@ -369,6 +374,35 @@ func (c *ContextCollector) Collect(ctx context.Context, alert *alert_models.Proc
 		zap.Duration("total_duration", time.Since(startTime)),
 	)
 	return result
+}
+
+// enrichPodSnapshot 条件增强：从图快照取 Pod 故障细节；waiting reason 命中镜像类时
+// 再取归属 workload 的历史版本与图内历史 Events。全部走图，不调 K8s API。
+func (c *ContextCollector) enrichPodSnapshot(topo *diagnosis.TopologySnapshot, uid string) {
+	obj := c.querier.FetchResourceDefine(uid)
+	if obj == nil {
+		return
+	}
+	detail, imagePullReason := PodSnapshotDetail(obj)
+	topo.ResourceDetail = detail
+
+	// 历史 Events：镜像类故障必带；其它 Pod 故障也带（图留存 API 已过期的历史，取证价值高）
+	if events := c.querier.QueryResourceEvents(uid, 20); len(events) > 0 {
+		topo.EventHistory = RenderEvents(events)
+	}
+
+	if imagePullReason == "" {
+		return
+	}
+	// 镜像类故障：沿归属链找可修复 workload，带出历史版本供模型选"上一版镜像"
+	chain := c.querier.QueryOwnershipChain("Pod", obj.GetName(), obj.GetNamespace())
+	if chain == nil || !chain.Repairable {
+		return
+	}
+	owner := chain.FinalOwner
+	if revisions := c.querier.QueryWorkloadRevisions(owner.Kind, owner.Name, owner.Namespace); len(revisions) > 0 {
+		topo.RevisionHistory = RenderRevisions(revisions)
+	}
 }
 
 func (c *ContextCollector) collectMetrics(ctx context.Context, alert *alert_models.ProcessedAlert) (interface{}, error) {

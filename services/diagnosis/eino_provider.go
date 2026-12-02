@@ -12,6 +12,8 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"gitee.com/tddh/mutong/interfaces"
+	alert_models "gitee.com/tddh/mutong/models/alert"
+	"gitee.com/tddh/mutong/models/diagnosis"
 	"gitee.com/tddh/mutong/services/prompt"
 )
 
@@ -78,7 +80,7 @@ func buildDiagnosisSystemPrompt(prompt interfaces.DiagnosisPrompt, promptMgr *pr
 	var buf bytes.Buffer
 
 	if promptMgr != nil {
-		buf.WriteString(promptMgr.Render("default"))
+		buf.WriteString(promptMgr.Render(alertResourceKind(prompt.Alert)))
 		buf.WriteString("\n\n")
 	}
 
@@ -93,7 +95,7 @@ func buildDiagnosisSystemPrompt(prompt interfaces.DiagnosisPrompt, promptMgr *pr
 func buildAgentDiagnosisSystemPrompt(prompt interfaces.DiagnosisPrompt, promptMgr *prompt.Manager) string {
 	var buf bytes.Buffer
 	if promptMgr != nil {
-		buf.WriteString(promptMgr.Render("default"))
+		buf.WriteString(promptMgr.Render(alertResourceKind(prompt.Alert)))
 		buf.WriteString("\n\n")
 	}
 	buf.WriteString(agentDiagnosisHeader)
@@ -102,13 +104,23 @@ func buildAgentDiagnosisSystemPrompt(prompt interfaces.DiagnosisPrompt, promptMg
 	return buf.String()
 }
 
+// alertResourceKind 从告警提取资源类型用于选择提示词模板（diagnosis_pod/deployment/node…）。
+// Alert 实际为 *alert_models.ProcessedAlert；其它类型（测试 map 等）回退 default。
+func alertResourceKind(alert interface{}) string {
+	if pa, ok := alert.(*alert_models.ProcessedAlert); ok && pa != nil && pa.ResourceType != "" {
+		return strings.ToLower(pa.ResourceType)
+	}
+	return "default"
+}
+
 const oneShotDiagnosisHeader = "You are a Kubernetes AIOps diagnosis engine. Analyze the provided alert and topology data to determine the root cause.\n\n" +
 	"In addition to root cause analysis, you MUST analyze business impact. Review the BUSINESS IMPACT CONTEXT section to identify directly and indirectly affected business applications. DIRECT impacts are apps owning the alerted Kubernetes resource. INDIRECT impacts are downstream apps accessed via the CallsApp dependency chain (max 2 hops). Consider each app's criticality when assessing risk level. Output your ENTIRE response in Chinese (中文).\n\n"
 
 const agentDiagnosisHeader = "You are a Kubernetes AIOps diagnosis engine with MCP tools. Investigate the root cause step by step: " +
 	"start from the alert and topology context below, then gather missing evidence with targeted tool calls — " +
 	"get_resource_metrics / query_metric_timeseries for metrics, get_pod_logs / get_pod_logs_es / get_error_logs for logs, " +
-	"query_topology for dependencies, search_similar_cases for historical incidents. " +
+	"query_topology for dependencies, get_ownership_chain / list_workload_revisions for pod ownership and revision history, search_similar_cases for historical incidents. " +
+	"For ImagePullBackOff/ErrImagePull/InvalidImageName/CreateContainerConfigError: the OWNERSHIP section already tells the final owner and repairability — if repairable (Deployment/StatefulSet/DaemonSet), remediation must propose update_workload_image with the previous good image from REVISION HISTORY (or list_workload_revisions); if the owner is Job/CronJob/CRD/static-Pod/bare-Pod, give manual guidance instead of an execution plan. NEVER suggest restart_pod or delete_pod for image pull failures (restart just repeats the same pull). " +
 	"Prefer few, targeted calls over exhaustive scanning; stop investigating once evidence supports a conclusion. " +
 	"You MUST also analyze business impact from the BUSINESS IMPACT CONTEXT section (DIRECT = apps owning the alerted resource, INDIRECT = downstream apps via CallsApp, max 2 hops). " +
 	"After investigation, your FINAL response must be ONLY the JSON object described below — no markdown fences, no preamble. ALL text values in Chinese (中文).\n\n"
@@ -149,14 +161,7 @@ func renderDiagnosisContext(buf *bytes.Buffer, prompt interfaces.DiagnosisPrompt
 	fmt.Fprintf(buf, "ALERT: %+v\n\n", prompt.Alert)
 
 	if prompt.TopologySnapshot != nil {
-		fmt.Fprintf(buf, "TOPOLOGY (%d nodes, %d edges):\n", len(prompt.TopologySnapshot.Nodes), len(prompt.TopologySnapshot.Edges))
-		for _, n := range prompt.TopologySnapshot.Nodes {
-			fmt.Fprintf(buf, "  Node: %s/%s (uid: %s, deleted: %t)\n", n.Kind, n.Name, n.UID, n.IsDeleted)
-		}
-		for _, e := range prompt.TopologySnapshot.Edges {
-			fmt.Fprintf(buf, "  Edge: %s -[%s]-> %s\n", e.From, e.Type, e.To)
-		}
-		fmt.Fprintln(buf)
+		renderTopologySnapshot(buf, prompt.TopologySnapshot)
 	}
 
 	if prompt.ImpactAssessment != nil {
@@ -208,6 +213,44 @@ func renderDiagnosisContext(buf *bytes.Buffer, prompt interfaces.DiagnosisPrompt
 		fmt.Fprintln(buf)
 	}
 
+}
+
+// renderTopologySnapshot 共享拓扑渲染（eino 与 HTTP 两条路径复用）：
+// 节点/边用 Kind/name 可读化（uid 保留供工具调用），附归属摘要与条件增强段。
+func renderTopologySnapshot(buf *bytes.Buffer, topo *diagnosis.TopologySnapshot) {
+	fmt.Fprintf(buf, "TOPOLOGY (%d nodes, %d edges):\n", len(topo.Nodes), len(topo.Edges))
+	label := make(map[string]string, len(topo.Nodes))
+	for _, n := range topo.Nodes {
+		loc := n.Name
+		if n.Namespace != "" {
+			loc = n.Namespace + "/" + n.Name
+		}
+		label[n.UID] = n.Kind + " " + loc
+		fmt.Fprintf(buf, "  Node: %s (uid: %s, deleted: %t)\n", label[n.UID], n.UID, n.IsDeleted)
+	}
+	for _, e := range topo.Edges {
+		from, to := label[e.From], label[e.To]
+		if from == "" {
+			from = e.From
+		}
+		if to == "" {
+			to = e.To
+		}
+		fmt.Fprintf(buf, "  Edge: %s -[%s]-> %s\n", from, e.Type, to)
+	}
+	fmt.Fprintln(buf)
+	if topo.OwnershipSummary != "" {
+		fmt.Fprintf(buf, "OWNERSHIP (归属链与可修复性，服务端已从图判定):\n%s\n", topo.OwnershipSummary)
+	}
+	if topo.ResourceDetail != "" {
+		fmt.Fprintf(buf, "RESOURCE DETAIL (告警资源图快照，含容器状态/镜像/resourceVersion):\n%s\n", topo.ResourceDetail)
+	}
+	if topo.RevisionHistory != "" {
+		fmt.Fprintf(buf, "REVISION HISTORY (归属 workload 历史版本，修复镜像时优先选上一版):\n%s\n", topo.RevisionHistory)
+	}
+	if topo.EventHistory != "" {
+		fmt.Fprintf(buf, "EVENT HISTORY (图内事件，Events 边留存约 24h，含 API 侧 1h TTL 已过期的近期历史):\n%s\n", topo.EventHistory)
+	}
 }
 
 // buildDiagnosisSystemPromptFromPrompt is an alias for buildDiagnosisSystemPrompt,

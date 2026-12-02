@@ -89,6 +89,12 @@ func (b *RemediationBridge) CreatePlanFromDiagnosis(result *diagModel.DiagnosisR
 		action = exModel.ActionRolloutRestart
 	case string(exModel.ActionRolloutUndo):
 		action = exModel.ActionRolloutUndo
+	// 新工具名（提示词决策树让 LLM 输出这些 action）：映射到对应 ActionType，
+	// 由下方参数化门禁拒绝（改镜像缺 image/目标），不回落 restart_pod 复活原 bug。
+	case "update_workload_image":
+		action = exModel.ActionUpdateDeploymentImage
+	case "rollout_restart_workload":
+		action = exModel.ActionRolloutRestart
 	// 兼容 LLM 诊断输出的旧命名
 	case "Restart":
 		action = exModel.ActionRestartPod
@@ -136,8 +142,15 @@ func (b *RemediationBridge) CreatePlanFromDiagnosis(result *diagModel.DiagnosisR
 	case exModel.ActionScaleDeployment:
 		// 诊断不产出明确副本数，避免缩容到 0
 		return nil, false
-	case exModel.ActionRolloutRestart, exModel.ActionRolloutUndo:
-		// Deployment 级动作：根因资源必须是 Deployment，否则 target 会是 Pod 名而失败
+	case exModel.ActionRolloutRestart:
+		// 工作负载级动作：根因资源必须是可在线改模板的三类 workload，否则 target 会是 Pod 名而失败
+		switch root.ResourceType {
+		case "Deployment", "StatefulSet", "DaemonSet":
+		default:
+			return nil, false
+		}
+	case exModel.ActionRolloutUndo:
+		// 回滚当前仅支持 Deployment（STS/DS 涉存储模板风险，二期）
 		if root.ResourceType != "Deployment" {
 			return nil, false
 		}
@@ -163,6 +176,13 @@ func (b *RemediationBridge) CreatePlanFromDiagnosis(result *diagModel.DiagnosisR
 		ApprovedBy:   "",
 		Fingerprint:  result.Request.Fingerprint,
 		CreatedAt:    time.Now(),
+	}
+
+	// Kind 仅 workload 级动作携带；Pod/Node 级动作留空（执行器按动作而非 Kind 分派）
+	switch action {
+	case exModel.ActionRolloutRestart, exModel.ActionRolloutUndo, exModel.ActionUpdateDeploymentImage,
+		exModel.ActionUpdateResourceLimits, exModel.ActionScaleDeployment:
+		plan.Kind = root.ResourceType
 	}
 
 	shouldAuto := b.ShouldExecute(rem, autoMode)

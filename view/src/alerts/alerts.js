@@ -13,6 +13,8 @@ const ACTION_NAMES_CN = {
   update_resource_limits: '调整资源限制',
   delete_pod: '删除 Pod',
   rollout_undo: '回滚版本',
+  update_workload_image: '修改镜像',
+  rollout_restart_workload: '滚动重启',
 }
 
 function actionText(action) {
@@ -241,6 +243,7 @@ createApp({
       const target = p.target || (p.namespace ? p.namespace + '/' + p.resourceName : p.resourceName)
       const actText = actionText(p.action)
       const detailLines = []
+      if (p.kind) detailLines.push('类型: ' + p.kind)
       if (p.image) detailLines.push('镜像: ' + p.image)
       if (p.containerName) detailLines.push('容器: ' + p.containerName)
       if (p.configData && Object.keys(p.configData).length) {
@@ -1594,6 +1597,7 @@ createApp({
             verifyBadge = { text: '⏳ 后台验证中', color: '#1677ff' }
           }
           const detailParts = []
+          if (p.kind) detailParts.push('类型: ' + p.kind)
           if (p.image) detailParts.push('镜像: ' + p.image)
           if (p.containerName) detailParts.push('容器: ' + p.containerName)
           if (p.configData && Object.keys(p.configData).length) {

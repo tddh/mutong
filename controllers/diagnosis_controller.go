@@ -459,8 +459,9 @@ func (c *DiagnosisController) streamLLMResponse(session *diagnosis_svc.ChatSessi
 - 外部搜索：search_knowledge_base（Tavily全网搜索，排查方法/最佳实践/技术文档）和 search_github_issues（GitHub Issues搜索，已知Bug/修复方案/社区讨论）。遇到陌生错误、不熟悉的组件、需要参考外部资料时主动使用
 
 ## 执行类工具（自愈提议）规则
-- 可选工具：restart_pod_safe（安全重启 Pod）、rollout_restart（滚动重启 Deployment）、scale_deployment（扩缩容）
-- 提案式工具（高风险，只生成待审批提议、绝不自动执行）：update_deployment_image（改镜像）、adjust_resource_limits（调 CPU/内存 requests/limits）、delete_pod（删除 Pod 由控制器重建）、rollout_undo（回滚 Deployment 到历史版本）
+- 可选工具：restart_pod_safe（安全重启 Pod）、rollout_restart（滚动重启 Deployment）、rollout_restart_workload（滚动重启 Deployment/StatefulSet/DaemonSet）、scale_deployment（扩缩容）
+- 提案式工具（高风险，只生成待审批提议、绝不自动执行）：update_workload_image（改 Deployment/StatefulSet/DaemonSet 镜像）、update_deployment_image（改 Deployment 镜像，旧名）、adjust_resource_limits（调 CPU/内存 requests/limits）、delete_pod（删除 Pod 由控制器重建）、rollout_undo（回滚 Deployment 到历史版本）
+- 镜像拉取失败（ImagePullBackOff/ErrImagePull）决策树：get_ownership_chain 定位最终 owner → 可修复（Deployment/StatefulSet/DaemonSet）则 list_workload_revisions 找上一版镜像 → update_workload_image 提议改回；owner 是 Job/CronJob/CRD/静态Pod/裸Pod 时不生成执行计划，给人工处置建议。**禁止对 ImagePullBackOff/Pending 的 Pod 用 restart_pod_safe/delete_pod（重启无效）**
 - 调用它们只是"提交执行提议"，是否真正执行由系统自动模式/审批机制决定，结果会记录在执行审计中
 - 仅在已通过诊断或日志/指标确认根因、且该动作确实是合理修复手段时才调用；不要未确认根因就执行
 - 必须携带告警的 fingerprint 参数（来自 get_active_alerts / get_alert_detail / 当前上下文）
@@ -870,8 +871,9 @@ func (c *DiagnosisController) askChat(ginCtx *gin.Context) {
 - 诊断工具：run_diagnosis（运行AI诊断）
 
 ## 执行类工具（自愈提议）规则
-- 可选工具：restart_pod_safe（安全重启 Pod）、rollout_restart（滚动重启 Deployment）、scale_deployment（扩缩容）
-- 提案式工具（高风险，只生成待审批提议、绝不自动执行）：update_deployment_image（改镜像）、adjust_resource_limits（调 CPU/内存 requests/limits）、delete_pod（删除 Pod 由控制器重建）、rollout_undo（回滚 Deployment 到历史版本）
+- 可选工具：restart_pod_safe（安全重启 Pod）、rollout_restart（滚动重启 Deployment）、rollout_restart_workload（滚动重启 Deployment/StatefulSet/DaemonSet）、scale_deployment（扩缩容）
+- 提案式工具（高风险，只生成待审批提议、绝不自动执行）：update_workload_image（改 Deployment/StatefulSet/DaemonSet 镜像）、update_deployment_image（改 Deployment 镜像，旧名）、adjust_resource_limits（调 CPU/内存 requests/limits）、delete_pod（删除 Pod 由控制器重建）、rollout_undo（回滚 Deployment 到历史版本）
+- 镜像拉取失败（ImagePullBackOff/ErrImagePull）决策树：get_ownership_chain 定位最终 owner → 可修复（Deployment/StatefulSet/DaemonSet）则 list_workload_revisions 找上一版镜像 → update_workload_image 提议改回；owner 是 Job/CronJob/CRD/静态Pod/裸Pod 时不生成执行计划，给人工处置建议。**禁止对 ImagePullBackOff/Pending 的 Pod 用 restart_pod_safe/delete_pod（重启无效）**
 - 调用它们只是"提交执行提议"，是否真正执行由系统自动模式/审批机制决定，结果会记录在执行审计中
 - 仅在已通过诊断或日志/指标确认根因、且该动作确实是合理修复手段时才调用；不要未确认根因就执行
 - 必须携带告警的 fingerprint 参数（来自 get_active_alerts / get_alert_detail / 当前上下文）
@@ -1080,8 +1082,9 @@ func (c *DiagnosisController) askChatWithEino(ginCtx *gin.Context, req askChatRe
 - 诊断工具：run_diagnosis（运行AI诊断）
 
 ## 执行类工具（自愈提议）规则
-- 可选工具：restart_pod_safe（安全重启 Pod）、rollout_restart（滚动重启 Deployment）、scale_deployment（扩缩容）
-- 提案式工具（高风险，只生成待审批提议、绝不自动执行）：update_deployment_image（改镜像）、adjust_resource_limits（调 CPU/内存 requests/limits）、delete_pod（删除 Pod 由控制器重建）、rollout_undo（回滚 Deployment 到历史版本）
+- 可选工具：restart_pod_safe（安全重启 Pod）、rollout_restart（滚动重启 Deployment）、rollout_restart_workload（滚动重启 Deployment/StatefulSet/DaemonSet）、scale_deployment（扩缩容）
+- 提案式工具（高风险，只生成待审批提议、绝不自动执行）：update_workload_image（改 Deployment/StatefulSet/DaemonSet 镜像）、update_deployment_image（改 Deployment 镜像，旧名）、adjust_resource_limits（调 CPU/内存 requests/limits）、delete_pod（删除 Pod 由控制器重建）、rollout_undo（回滚 Deployment 到历史版本）
+- 镜像拉取失败（ImagePullBackOff/ErrImagePull）决策树：get_ownership_chain 定位最终 owner → 可修复（Deployment/StatefulSet/DaemonSet）则 list_workload_revisions 找上一版镜像 → update_workload_image 提议改回；owner 是 Job/CronJob/CRD/静态Pod/裸Pod 时不生成执行计划，给人工处置建议。**禁止对 ImagePullBackOff/Pending 的 Pod 用 restart_pod_safe/delete_pod（重启无效）**
 - 调用它们只是"提交执行提议"，是否真正执行由系统自动模式/审批机制决定，结果会记录在执行审计中
 - 仅在已通过诊断或日志/指标确认根因、且该动作确实是合理修复手段时才调用；不要未确认根因就执行
 - 必须携带告警的 fingerprint 参数（来自 get_active_alerts / get_alert_detail / 当前上下文）

@@ -25,11 +25,6 @@ func NewTopologyQuerier(logger interfaces.Logger, graphDB interfaces.GraphDB) *T
 	}
 }
 
-var coreResourceKinds = []string{
-	"Pod", "Deployment", "ReplicaSet", "Service", "Ingress",
-	"Node", "StatefulSet", "DaemonSet", "PersistentVolumeClaim",
-}
-
 func (q *TopologyQuerier) GetTopologySnapshot(resourceUID string) *diagnosis.TopologySnapshot {
 	root, err := q.queryResourceNode(resourceUID)
 	if err != nil {
@@ -54,6 +49,12 @@ func (q *TopologyQuerier) GetTopologySnapshot(resourceUID string) *diagnosis.Top
 
 	if len(snapshot.Nodes) > 1 {
 		q.parseEdges(snapshot)
+	}
+
+	// 归属摘要：从已取回的 OwnedBy 边直接算出最终 workload 与可修复性（零额外图查询）。
+	// 链尾快照的 resourceVersion 需要一次 FETCH（供执行前复核）。
+	if root.Kind == "Pod" {
+		snapshot.OwnershipSummary = q.buildOwnershipSummary(root, snapshot)
 	}
 
 	return snapshot
@@ -88,14 +89,6 @@ func (q *TopologyQuerier) QueryTopologyResources(resourceUID string, hops int) [
 	return resources
 }
 
-func isCoreKind(kind string) bool {
-	for _, k := range coreResourceKinds {
-		if k == kind {
-			return true
-		}
-	}
-	return false
-}
 
 func (q *TopologyQuerier) parseEdges(snapshot *diagnosis.TopologySnapshot) {
 	sanitizer := ngql.NewSanitizer()
@@ -106,10 +99,12 @@ func (q *TopologyQuerier) parseEdges(snapshot *diagnosis.TopologySnapshot) {
 	}
 	uidList := fmt.Sprintf("[%s]", strings.Join(uids, ","))
 
+	// 无向 MATCH 的 id(src)/id(dst) 是匹配绑定而非边方向；OwnedBy 边用 owner_uid
+	// 属性归一为 child→owner（写入方向即 INSERT EDGE child->owner），其余边保持原样。
 	edgeQuery := fmt.Sprintf(
 		`MATCH (src:K8sResource)-[e]-(dst:K8sResource)
 		 WHERE id(src) IN %s AND id(dst) IN %s
-		 RETURN type(e) AS edgeType, id(src) AS srcUID, id(dst) AS dstUID
+		 RETURN type(e) AS edgeType, id(src) AS srcUID, id(dst) AS dstUID, e.owner_uid AS ownerUID
 		 LIMIT 200`,
 		uidList, uidList,
 	)
@@ -141,6 +136,14 @@ func (q *TopologyQuerier) parseEdges(snapshot *diagnosis.TopologySnapshot) {
 
 		if edgeType == "" || srcUID == "" || dstUID == "" {
 			continue
+		}
+
+		// OwnedBy 方向归一：owner_uid 指向 owner 顶点，From 必须是 child
+		if edgeType == "OwnedBy" {
+			ownerUID := getStr(row, 3)
+			if ownerUID != "" && ownerUID != dstUID {
+				srcUID, dstUID = dstUID, srcUID
+			}
 		}
 
 		edgeKey := fmt.Sprintf("%s->%s->%s", srcUID, dstUID, edgeType)
@@ -508,7 +511,7 @@ func (q *TopologyQuerier) queryAdjacentResources(resourceUIDs []string, limit in
 		}
 
 		kind := getStr(row, 1)
-		if !isCoreKind(kind) {
+		if kind == "" {
 			continue
 		}
 

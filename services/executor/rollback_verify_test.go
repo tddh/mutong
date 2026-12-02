@@ -175,11 +175,11 @@ func TestRolloutUndoRevisionNotFound(t *testing.T) {
 	}
 }
 
-func TestRestorePodTemplate(t *testing.T) {
+func TestRestoreWorkloadTemplate(t *testing.T) {
 	dep, _ := deploymentWithHistory("default", "nginx", "nginx:1.0", nil)
 	e := newFakeExecutor(t, dep)
 
-	snapshot := e.snapshotDeploymentTemplate(context.Background(), "default", "nginx")
+	snapshot := e.snapshotWorkloadTemplate(context.Background(), "Deployment", "default", "nginx")
 	if snapshot == "" {
 		t.Fatal("snapshot should not be empty")
 	}
@@ -188,8 +188,8 @@ func TestRestorePodTemplate(t *testing.T) {
 	d.Spec.Template.Spec.Containers[0].Image = "nginx:broken"
 	_, _ = e.k8sClient.AppsV1().Deployments("default").Update(context.Background(), d, metav1.UpdateOptions{})
 
-	if err := e.restorePodTemplate(context.Background(), "default", "nginx", snapshot); err != nil {
-		t.Fatalf("restorePodTemplate failed: %v", err)
+	if err := e.restoreWorkloadTemplate(context.Background(), "Deployment", "default", "nginx", snapshot); err != nil {
+		t.Fatalf("restoreWorkloadTemplate failed: %v", err)
 	}
 	got, _ := e.k8sClient.AppsV1().Deployments("default").Get(context.Background(), "nginx", metav1.GetOptions{})
 	if img := got.Spec.Template.Spec.Containers[0].Image; img != "nginx:1.0" {

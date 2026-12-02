@@ -135,6 +135,10 @@ AutoDiagnosisPipeline（executor.enabled 且 AlertService 就绪时装配）
 
 **诊断引擎双路径**（`services/diagnosis/engine.go`）：先跑规则根因分析（`analyzeRootCause`，按 Pod/Node/Deployment/Service 分支）+ `ContextCollector` 并行采集（拓扑、指标、日志、关联告警、知识库/向量检索，信号量默认 4）；加权置信度低于 `diagnosis.confidenceThreshold` 且配置了 LLM 时，走 Eino ReAct Agent（失败回退 HTTP provider，再失败回退纯规则路径）。Agent 由 `NewDiagnosisController.wireDiagnosisAgent` 在控制器构造时注入引擎（`WithEinoAgent`），携带 MCP 工具快照（构造时刻的只读工具集；后续注入的执行类/外部搜索工具不进入自动诊断 Agent），按需查询指标/日志/相似案例；并发槽位上限 2，饱和时回落单次 `Generate`。LLM 返回的 `auto_fixable` 在引擎侧代码强制为 false（`engine.go` LLM 分支），自动执行授权只来自规则/知识库侧标记 + 执行器配置门禁。
 
+**规则直判（快路径）**：ImagePull 类故障（alertname/summary 含 `ImagePull`/`ErrImagePull`，或图快照 `waiting.reason` 命中 `ImagePullBackOff`/`ErrImagePull`/`InvalidImageName`/`CreateContainerConfigError`）由规则直接给 0.9 分 Pod 根因，跳过 LLM。快照精化 `refinePodCauseBySnapshot` 在采集完成后用图内 `resource_define` 的 waiting reason 补证据/补建根因，不受自定义告警名影响。OOM/CPU 限流知识库条目为 advisory（kubelet 已按 restartPolicy 自动重启，不给 restart_pod）。
+
+**图快照读取契约**：`resource_define` 属性为双重 JSON 编码（写入侧 `insertK8sResourceToNebula` 对 JSON 字符串再 `json.Marshal`），读取侧（`FetchResourceDefine`/`QueryWorkloadRevisions`）必须先 `strconv.Unquote` 再反序列化，与 `services/k8sresource_relationships.go` 的 `unmarshalResourceDefine` 一致。归属链摘要在快照边被 LIMIT 截断（链尾停在 ReplicaSet 等中间层）时回退完整图查询 `QueryOwnershipChain`，避免误判为不可修复 CRD。
+
 **执行门禁**（`services/executor/executor.go`）：
 
 - 13 种动作：`restart_pod`、`delete_pod`、`scale_deployment`、`create_hpa`、`update_hpa`、`update_configmap`、`update_secret`、`update_resource_limits`、`update_deployment_image`、`update_annotations`、`update_labels`、`rollout_restart`、`rollout_undo`（`models/executor/executor.go`）。

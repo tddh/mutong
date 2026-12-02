@@ -699,11 +699,13 @@ func (d *K8sResoureService) processEventV1Relationship(unstructuredObj *unstruct
 		return
 	}
 
-	query := fmt.Sprintf("INSERT EDGE Events(eventTime, note, reason, reportingController, type) VALUES %s -> %s:(timestamp(%s), %s, %s, %s, %s, %s);",
+	// Events 边 5 属性（eventTime,note,reason,reportingController,type）；
+	// eventTime 用创建时间（与 events.k8s.io/v1 路径一致），此前误用 ResourceVersion 导致
+	// timestamp() 解析失败、整条 INSERT 报错，core/v1 事件边从未写入。
+	query := fmt.Sprintf("INSERT EDGE Events(eventTime, note, reason, reportingController, type) VALUES %s -> %s:(timestamp(%s), %s, %s, %s, %s);",
 		sanitizer.QuoteString(string(unstructuredObj.GetUID())),
 		sanitizer.QuoteString(string(obj.InvolvedObject.UID)),
-		strconv.FormatInt(d.StringToInt64(obj.ResourceVersion), 10),
-		sanitizer.QuoteString(string(obj.GetCreationTimestamp().Format(time.DateTime))),
+		sanitizer.QuoteString(obj.GetCreationTimestamp().Format(time.DateTime)),
 		sanitizer.QuoteString(string(obj.Message)),
 		sanitizer.QuoteString(string(obj.Reason)),
 		sanitizer.QuoteString(string(obj.ReportingController)),

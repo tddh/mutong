@@ -326,13 +326,38 @@ func (s *AlertSuppressor) checkCausalSuppression(a *alert_models.EnrichedAlert) 
 		if fps, ok := s.bizAppAlertIndex[key]; ok {
 			for fp := range fps {
 				// 跳过自身：自身告警已先登记进索引，下游包含自身应用时不应自我抑制
-				if fp != a.Fingerprint {
-					return true, fmt.Sprintf("causal: downstream %s is firing", ds.AppName)
+				if fp == a.Fingerprint {
+					continue
 				}
+				// 严重度守卫：下游低级别告警（warning/info）不压上游 error 及以上——
+				// 下游磁盘 warning 不该藏掉上游服务 error（S3）。
+				s.activeMu.RLock()
+				src := s.activeAlerts[fp]
+				s.activeMu.RUnlock()
+				if src != nil && !causalSeverityAllows(src, a) {
+					continue
+				}
+				return true, fmt.Sprintf("causal: downstream %s is firing", ds.AppName)
 			}
 		}
 	}
 	return false, ""
+}
+
+// causalSeverityAllows 因果抑制严重度守卫：源（下游）为 warning/info 时
+// 不抑制 target（上游）error/critical 及以上；其余组合放行。
+// severity 取 EnrichTags 优先、Labels 兜底（与 matchInhibitionSource 一致）。
+func causalSeverityAllows(src, target *alert_models.EnrichedAlert) bool {
+	sev := func(a *alert_models.EnrichedAlert) string {
+		if s := a.EnrichTags["severity"]; s != "" {
+			return s
+		}
+		return a.Labels["severity"]
+	}
+	srcSev, tgtSev := sev(src), sev(target)
+	lowSrc := srcSev == "warning" || srcSev == "info"
+	highTgt := tgtSev == "error" || tgtSev == "critical"
+	return !(lowSrc && highTgt)
 }
 
 func (s *AlertSuppressor) evictStaleAlerts() {

@@ -218,12 +218,15 @@ func (e *AlertEnricher) enrichFromPod(ctx context.Context, enriched *alert_model
 	}
 
 	if enriched.ResourceUID == "" {
+		// owner 上溯到最终 workload：Pod→RS→Deployment 场景单跳只取到 ReplicaSet，
+		// TopologyPath 缺 Deployment 导致父告警压不住 Pod（S2）。两跳取链尾，
+		// 优先 Deployment/StatefulSet/DaemonSet（可抑制的模板终点）。
 		query := fmt.Sprintf(`
 			MATCH (p:K8sResource{kind:'Pod',name:%s,name_space:%s,is_deleted:false})
 			OPTIONAL MATCH (p)-[:RunsOn]->(n:K8sResource{kind:'Node'})
-			OPTIONAL MATCH (p)-[:OwnedBy]->(d:K8sResource)
-			RETURN p.K8sResource.uid as uid, n.K8sResource.name as nodeName, d.K8sResource.kind as ownerKind, d.K8sResource.name as ownerName
-			ORDER BY uid DESC
+			OPTIONAL MATCH (p)-[:OwnedBy*1..2]->(d:K8sResource{is_deleted:false})
+			RETURN p.K8sResource.uid as uid, n.K8sResource.name as nodeName, d.K8sResource.kind as ownerKind, d.K8sResource.name as ownerName, CASE d.K8sResource.kind WHEN 'Deployment' THEN 0 WHEN 'StatefulSet' THEN 0 WHEN 'DaemonSet' THEN 0 ELSE 1 END AS kindPri
+			ORDER BY uid DESC, kindPri
 			LIMIT 1
 		`, sanitizer.QuoteString(k8sLabels.Pod), sanitizer.QuoteString(k8sLabels.Namespace))
 
@@ -232,7 +235,7 @@ func (e *AlertEnricher) enrichFromPod(ctx context.Context, enriched *alert_model
 			return fmt.Errorf("failed to query pod topology: %w", err)
 		}
 
-		if resultSet.GetRowSize() == 0 {
+		if resultSet == nil || resultSet.GetRowSize() == 0 {
 			e.logger.Debug("Pod not found in topology",
 				zap.String("pod", k8sLabels.Pod),
 				zap.String("namespace", k8sLabels.Namespace))

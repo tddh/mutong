@@ -1,7 +1,12 @@
 package diagnosis
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"gitee.com/tddh/mutong/models/diagnosis"
 )
@@ -71,5 +76,50 @@ func TestFuseAndRank_TopoOnly(t *testing.T) {
 	}
 	if results[0].SemanticScore != 0 {
 		t.Errorf("expected semantic score 0 for topo-only, got %.2f", results[0].SemanticScore)
+	}
+}
+
+// applyRerank：精排分主导排序；未配置/失败/空 query 时保持融合排序（不阻断检索）。
+func TestApplyRerank_ReordersAndFallback(t *testing.T) {
+	results := []diagnosis.HybridSearchResult{
+		{Fingerprint: "fp-A", Summary: "OOM", CombinedScore: 0.9},
+		{Fingerprint: "fp-B", Summary: "镜像拉取失败", CombinedScore: 0.5},
+	}
+
+	// 未配置 reranker：原样返回
+	h := &HybridRetriever{logger: &mockDiagLogger{}}
+	if got := h.applyRerank(context.Background(), "镜像", results); got[0].Fingerprint != "fp-A" {
+		t.Fatal("无 reranker 应保持原序")
+	}
+
+	// 精排把 fp-B 排到第一
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"results": []map[string]interface{}{
+				{"index": 1, "relevance_score": 0.95},
+				{"index": 0, "relevance_score": 0.3},
+			},
+		})
+	}))
+	defer server.Close()
+	h.WithSemanticRetrieval(nil, NewRerankClient("m", "k", server.URL, time.Second), 2)
+	got := h.applyRerank(context.Background(), "镜像拉取", results)
+	if got[0].Fingerprint != "fp-B" || got[0].CombinedScore != 0.95 {
+		t.Fatalf("精排应主导排序: %+v", got)
+	}
+
+	// 空 query：跳过精排
+	if got := h.applyRerank(context.Background(), "", results); got[0].Fingerprint != "fp-A" {
+		t.Fatal("空 query 应保持融合排序")
+	}
+
+	// rerank 服务故障：退化原序，不报错
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer bad.Close()
+	h.WithSemanticRetrieval(nil, NewRerankClient("m", "k", bad.URL, time.Second), 2)
+	if got := h.applyRerank(context.Background(), "q", results); got[0].Fingerprint != "fp-A" {
+		t.Fatal("rerank 失败应退化融合排序")
 	}
 }

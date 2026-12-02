@@ -368,12 +368,23 @@ type DiagnosisLLM struct {
 	MaxTokens     int             `yaml:"maxTokens" json:"maxTokens"`
 	ContextWindow int             `yaml:"contextWindow" json:"contextWindow"`
 	Embedding     EmbeddingConfig `yaml:"embedding" json:"embedding"`
+	Rerank        RerankConfig    `yaml:"rerank" json:"rerank"`
 }
 
 type EmbeddingConfig struct {
 	Model   string `yaml:"model" json:"model"`
 	APIKey  string `yaml:"apiKey" json:"apiKey"`
 	BaseURL string `yaml:"baseURL" json:"baseURL"`
+}
+
+// RerankConfig 检索精排（OpenAI 兼容 /rerank，如 dashscope qwen3-rerank）。
+// 未启用或调用失败时检索链自动退化为原有融合排序，不阻断诊断。
+type RerankConfig struct {
+	Enabled bool   `yaml:"enabled" json:"enabled"`
+	Model   string `yaml:"model" json:"model"`
+	APIKey  string `yaml:"apiKey" json:"apiKey"`
+	BaseURL string `yaml:"baseURL" json:"baseURL"`
+	TopN    int    `yaml:"topN" json:"topN"`
 }
 
 type PrometheusConf struct {

@@ -336,12 +336,17 @@ func (c *ContextCollector) Collect(ctx context.Context, alert *alert_models.Proc
 				zap.String("fingerprint", alert.Fingerprint),
 				zap.String("uid", alert.ResourceUID))
 
+			queryText := alert.Labels["alertname"]
+			if s := alert.Annotations["summary"]; s != "" {
+				queryText += " " + s
+			}
 			req := diagnosis.HybridSearchRequest{
 				AlertFingerprint: alert.Fingerprint,
 				ResourceUID:      alert.ResourceUID,
 				ResourceKind:     alert.ResourceType,
 				ResourceName:     alert.ResourceName,
 				Namespace:        alert.Namespace,
+				QueryText:        queryText,
 				Limit:            5,
 				SemanticWeight:   0.6,
 			}

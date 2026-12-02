@@ -39,6 +39,8 @@ type Engine struct {
 	agentSem            chan struct{} // Agent 并发护栏：饱和时回落单次 LLM 路径
 	vectorRetriever     *VectorRetriever
 	hybridRetriever     *HybridRetriever
+	reranker            *RerankClient
+	rerankTopN          int
 	collector           *ContextCollector
 	stopCh              chan struct{}
 	stopOnce            sync.Once
@@ -186,9 +188,18 @@ func (e *Engine) GetHybridRetriever() *HybridRetriever {
 		vr := e.GetVectorRetriever()
 		if vr != nil {
 			e.hybridRetriever = NewHybridRetriever(e.logger, vr, e.querier, e.db)
+			// 语义召回用 LLM provider 的 embedding 能力（Eino 已委托独立 embedder）
+			e.hybridRetriever.WithSemanticRetrieval(e.llmProvider, e.reranker, e.rerankTopN)
 		}
 	}
 	return e.hybridRetriever
+}
+
+// WithReranker 注入检索精排客户端（可选；nil 时保持融合排序）。
+func (e *Engine) WithReranker(rc *RerankClient, topN int) *Engine {
+	e.reranker = rc
+	e.rerankTopN = topN
+	return e
 }
 
 func (e *Engine) loadStatsFromDB() {

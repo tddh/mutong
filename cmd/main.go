@@ -909,6 +909,39 @@ func initializeGin(ctx context.Context, ctrls *controllers.Controllers, userSvc 
 			logger.Info("LLM provider not configured, diagnosis will use rule-based path only")
 		}
 
+		// 检索精排（可选）：配置启用且 key 可解析时注入，失败自动退化融合排序
+		if rc := cfg.Diagnosis.LLM.Rerank; rc.Enabled && rc.Model != "" {
+			rerankKey := rc.APIKey
+			if rerankKey == "" {
+				rerankKey = os.Getenv("MUTONG_EMBEDDING_API_KEY")
+			}
+			if rerankKey == "" {
+				rerankKey = os.Getenv("MUTONG_LLM_API_KEY")
+			}
+			rerankBase := rc.BaseURL
+			if rerankBase == "" {
+				// DashScope 原生端点根（非 compatible-mode）；embedding 的兼容模式
+				// baseURL 不适用于原生 rerank 路径，不做回退以免拼出错误 URL
+				rerankBase = "https://dashscope.aliyuncs.com"
+			}
+			if rerankKey != "" && rerankBase != "" {
+				diagEngine.WithReranker(diagnosis_svc.NewRerankClient(rc.Model, rerankKey, rerankBase, 15*time.Second), rc.TopN)
+				logger.Info("Retrieval rerank enabled", zap.String("model", rc.Model))
+			} else {
+				logger.Warn("Rerank enabled but API key/baseURL missing, keeping fused ranking")
+			}
+		}
+
+		// 存量复盘向量回填：历史上 embedding 断链导致 82 条记录无向量，
+		// 启动后异步补齐（不影响启动速度，单条失败跳过）
+		if llmProvider != nil && cfg.DB != nil {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+				defer cancel()
+				diagEngine.GetVectorRetriever().BackfillEmbeddings(ctx, llmProvider, logger)
+			}()
+		}
+
 		if promSvcGlobal != nil {
 			diagEngine.WithMetricsQuerier(promSvcGlobal.AsMetricsQuerier())
 		}

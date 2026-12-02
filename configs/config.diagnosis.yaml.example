@@ -20,6 +20,12 @@ diagnosis:
       model: "text-embedding-3-small"
       apiKey: ""   # 为空时依次取 MUTONG_EMBEDDING_API_KEY → MUTONG_LLM_API_KEY
       baseURL: "https://api.openai.com"
+    rerank:
+      enabled: false          # 检索精排开关；调用失败自动退化融合排序，不阻断诊断
+      model: "qwen3.7-text-rerank"  # DashScope 原生 text-rerank 模型
+      apiKey: ""              # 为空时依次取 MUTONG_EMBEDDING_API_KEY → MUTONG_LLM_API_KEY
+      baseURL: ""             # 为空时默认 https://dashscope.aliyuncs.com（原生端点根，非 compatible-mode）
+      topN: 5                 # 精排后保留条数（0=全部）
   session:
     enabled: true
     redis: "localhost:6379"

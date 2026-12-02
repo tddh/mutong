@@ -19,6 +19,9 @@ type HybridRetriever struct {
 	vectorRetriever *VectorRetriever
 	topoQuerier     *TopologyQuerier
 	db              *gorm.DB
+	embedder        interfaces.LLMProvider
+	reranker        *RerankClient
+	rerankTopN      int
 }
 
 func NewHybridRetriever(
@@ -33,6 +36,15 @@ func NewHybridRetriever(
 		topoQuerier:     topoQuerier,
 		db:              db,
 	}
+}
+
+// WithSemanticRetrieval 接入语义召回（query 文本转向量）与精排。
+// embedder/reranker 均可为 nil：无 embedder 时仅 fp/图召回，无 reranker 时保持融合排序。
+func (h *HybridRetriever) WithSemanticRetrieval(embedder interfaces.LLMProvider, reranker *RerankClient, topN int) *HybridRetriever {
+	h.embedder = embedder
+	h.reranker = reranker
+	h.rerankTopN = topN
+	return h
 }
 
 func (h *HybridRetriever) Search(
@@ -66,6 +78,26 @@ func (h *HybridRetriever) Search(
 		}()
 	}
 
+	// 语义召回：query 文本转向量检索。新告警没有复盘源向量时 fp 路为空，
+	// 此路保证历史案例仍可按语义命中（此前缺失，是「复盘向量从未被引用」的根因之一）。
+	if req.QueryText != "" && h.embedder != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			emb, err := h.embedder.GenerateEmbedding(ctx, req.QueryText)
+			if err != nil {
+				h.logger.Warn("HybridRetriever: query embedding failed", zap.Error(err))
+				return
+			}
+			results, err := h.vectorRetriever.SearchSimilarCases(ctx, emb, req.Limit*2, 0.7)
+			if err != nil {
+				h.logger.Warn("HybridRetriever: semantic search failed", zap.Error(err))
+				return
+			}
+			vectorResults = append(vectorResults, results...)
+		}()
+	}
+
 	if req.ResourceUID != "" && req.ResourceKind == "Pod" && req.Namespace != "" {
 		wg.Add(1)
 		go func() {
@@ -77,7 +109,8 @@ func (h *HybridRetriever) Search(
 
 	wg.Wait()
 
-	return h.fuseAndRank(vectorResults, graphResults, req.SemanticWeight, req.Limit), nil
+	results := h.fuseAndRank(vectorResults, graphResults, req.SemanticWeight, req.Limit)
+	return h.applyRerank(ctx, req.QueryText, results), nil
 }
 
 func (h *HybridRetriever) searchBySameOwner(uid, namespace string) []diagnosis.GraphCaseResult {
@@ -260,4 +293,32 @@ func (h *HybridRetriever) fuseAndRank(
 		results = results[:limit]
 	}
 	return results
+}
+
+// applyRerank 对融合排序后的候选做精排重打分；未配置/失败/空 query 时原样返回。
+// 精排分替换 CombinedScore 主导排序，拓扑与语义融合分保留供展示。
+func (h *HybridRetriever) applyRerank(ctx context.Context, query string, results []diagnosis.HybridSearchResult) []diagnosis.HybridSearchResult {
+	if h.reranker == nil || query == "" || len(results) < 2 {
+		return results
+	}
+	docs := make([]string, len(results))
+	for i, r := range results {
+		docs[i] = r.Summary
+	}
+	topN := h.rerankTopN
+	if topN <= 0 {
+		topN = len(results)
+	}
+	ranked, err := h.reranker.Rerank(ctx, query, docs, topN)
+	if err != nil {
+		h.logger.Warn("HybridRetriever: rerank failed, keeping fused order", zap.Error(err))
+		return results
+	}
+	out := make([]diagnosis.HybridSearchResult, 0, len(ranked))
+	for _, rr := range ranked {
+		r := results[int(rr.Index)]
+		r.CombinedScore = rr.RelevanceScore
+		out = append(out, r)
+	}
+	return out
 }

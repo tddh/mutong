@@ -322,6 +322,11 @@ func (e *Engine) DiagnoseWithTopology(ctx context.Context, req diagnosis.Diagnos
 		pipelineCtx = e.collectDiagnosisContextFallback(ctx, targetAlert, preloadedTopology)
 	}
 
+	// 快照精化：规则分析先于采集，拿不到图快照细节；采集完成后用 waiting.reason
+	// （K8s 标准枚举，不受自定义告警名影响）精化 Pod 根因置信度。
+	quickCauses = refinePodCauseBySnapshot(quickCauses, pipelineCtx)
+	ruleConfidence = e.getMaxConfidence(quickCauses)
+
 	if pipelineCtx.Topology != nil && e.metrics != nil {
 		e.metrics.RecordTopologySnapshot(len(pipelineCtx.Topology.Nodes), len(pipelineCtx.Topology.Edges))
 	}
@@ -373,6 +378,9 @@ func (e *Engine) DiagnoseWithTopology(ctx context.Context, req diagnosis.Diagnos
 				e.metrics.RecordLLMFallback(false)
 			}
 		} else {
+			// 仅在 LLM 成功产出结果时计数；失败回退只计 ruleCallCount，
+			// 保证 llmCalls + ruleOnlyCalls == totalDiagnoses（互斥口径）
+			e.llmCallCount.Add(1)
 			// LLM 自报的 auto_fixable 不构成执行授权：代码强制 false，
 			// 自动执行只能来自规则/知识库侧显式标记 + 执行器配置门禁
 			for i := range llmResult.Remediation {
@@ -611,6 +619,20 @@ func (e *Engine) analyzePodRootCause(ctx context.Context, namespace, podName str
 			Confidence:   0.8,
 			Evidence: []string{
 				"Pod 处于 CrashLoopBackOff 状态",
+				fmt.Sprintf("告警: %s", alertName),
+			},
+		})
+	case strings.Contains(alertName, "ImagePull") || strings.Contains(alertName, "ErrImagePull") ||
+		strings.Contains(annotations["summary"], "ImagePullBackOff") || strings.Contains(annotations["summary"], "ErrImagePull"):
+		// 镜像拉取失败模式固定，规则直判跳过 LLM；快照精化（refinePodCauseBySnapshot）
+		// 会在 waiting.reason 命中时补证据。建议由知识库 ImagePull 条目给出（advisory）。
+		causes = append(causes, diagnosis.RootCause{
+			ResourceType: "Pod",
+			ResourceName: podName,
+			Namespace:    namespace,
+			Confidence:   0.9,
+			Evidence: []string{
+				"Pod 镜像拉取失败（重启无效，需修正上层工作负载镜像）",
 				fmt.Sprintf("告警: %s", alertName),
 			},
 		})

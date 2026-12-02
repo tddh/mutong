@@ -65,6 +65,8 @@ type TopologySnapshot struct {
 	OwnershipSummary string `json:"ownership_summary,omitempty"`
 	// ResourceDetail 告警资源的快照细节（waiting reason / 镜像 / resourceVersion），条件采集。
 	ResourceDetail string `json:"resource_detail,omitempty"`
+	// ImagePullReason 快照中首个镜像类 waiting reason（供规则精化，空=非镜像故障）。
+	ImagePullReason string `json:"image_pull_reason,omitempty"`
 	// RevisionHistory 镜像类故障时条件采集的历史版本（revision → 镜像）。
 	RevisionHistory string `json:"revision_history,omitempty"`
 	// EventHistory 图内历史 Events（API 侧 TTL 1h 已过期，图保留全量）。

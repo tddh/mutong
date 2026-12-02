@@ -24,7 +24,7 @@ const (
 	verifyIterTimeout = 15 * time.Second
 	// graceReady 替代 Pod 须持续就绪此时长才算稳定，防 OOM 间歇性 Ready 蒙混通过
 	graceReady = 30 * time.Second
-	// graceRecurrence 就绪确认后等待此时长再回查触发告警，仍 firing 则判根因未消除
+	// graceRecurrence 就绪确认后等待此时长再回查触发告警；仍 firing 记「待告警恢复确认」（resolved 链路延迟内属正常，不判失败）
 	graceRecurrence = 60 * time.Second
 )
 
@@ -123,8 +123,10 @@ func (e *K8sExecutor) startVerification(ctx context.Context, plan ex.ExecutionPl
 	var finalSuccess bool
 	switch {
 	case vr.ok:
-		// 就绪≠根因消除：宽限后回查触发告警，仍 firing 则降级为"就绪但告警未恢复"，
-		// 不记完全成功、不更新 knownGood，防"重启成功但故障复发"被记成验证通过污染经验记忆。
+		// 就绪是事实；告警恢复交给 webhook resolved 链路（scrape 30s + eval 1m +
+		// group_interval 10s ≈ 1.5~2.5m，晚于 graceRecurrence=60s 回查）。
+		// 回查仍 firing 不判失败——旧逻辑在此误杀成功修复（resolved 链路尚未走完）。
+		// 真未恢复由告警持续 firing + 人工从徽章/告警状态组合判断。
 		if e.alertReader != nil && plan.Fingerprint != "" {
 			select {
 			case <-time.After(graceRecurrence):
@@ -133,14 +135,15 @@ func (e *K8sExecutor) startVerification(ctx context.Context, plan ex.ExecutionPl
 			rcCtx, rcCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			firing := e.alertReader.IsAlertFiring(rcCtx, plan.Fingerprint)
 			rcCancel()
-			if firing {
-				finalMsg = execMsg + " | 就绪但告警未恢复（根因未消除）: " + vr.message
-				finalSuccess = false
-				break
+			finalMsg, finalSuccess = recurrenceOutcome(execMsg, vr.message, firing)
+			// knownGood 只在告警确认恢复时记录：firing 时模板可能仍会复发，
+			// 记为"已知健康"会污染后续回滚目标（恰是旧逻辑要防的场景）。
+			if !firing && isWorkloadLevelAction(plan.Action) {
+				e.snapshotWorkloadTemplate(ctx, planKind(plan), ns, plan.ResourceName)
 			}
+			break
 		}
-		finalMsg = execMsg + " | 执行验证通过: " + vr.message
-		finalSuccess = true
+		finalMsg, finalSuccess = recurrenceOutcome(execMsg, vr.message, false)
 		// 验证通过即确认当前模板健康，记录为"最近已知健康版本"，供将来回滚优先使用
 		if isWorkloadLevelAction(plan.Action) {
 			e.snapshotWorkloadTemplate(ctx, planKind(plan), ns, plan.ResourceName)
@@ -417,4 +420,14 @@ func isPodReady(pod *corev1.Pod) bool {
 		}
 	}
 	return false
+}
+
+// recurrenceOutcome 就绪后回查告警的判定（纯函数，便于单测钉住消息契约）：
+// 仍 firing → 「就绪·待告警恢复确认」success=true（resolved 链路延迟内属正常，不判失败）；
+// 已 resolved → 「执行验证通过」。旧串「就绪但告警未恢复」不再产生（历史审计兼容由前端处理）。
+func recurrenceOutcome(execMsg, verifyMsg string, stillFiring bool) (string, bool) {
+	if stillFiring {
+		return execMsg + " | 就绪·待告警恢复确认（resolved 链路延迟内属正常）: " + verifyMsg, true
+	}
+	return execMsg + " | 执行验证通过: " + verifyMsg, true
 }

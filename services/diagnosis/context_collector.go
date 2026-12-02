@@ -319,7 +319,16 @@ func (c *ContextCollector) Collect(ctx context.Context, alert *alert_models.Proc
 		defer wg.Done()
 		gStart := time.Now()
 
-		knowledgeMatches := c.knowledgeBase.GetSuggestions(alert.ResourceType, nil)
+		// 传真实证据（alertname+summary）：此前传 nil 恒返回空，LLM 路径的
+		// KNOWLEDGE BASE MATCHES 段一直失效。
+		var kbEvidence []string
+		if v := alert.Labels["alertname"]; v != "" {
+			kbEvidence = append(kbEvidence, v)
+		}
+		if v := alert.Annotations["summary"]; v != "" {
+			kbEvidence = append(kbEvidence, v)
+		}
+		knowledgeMatches := c.knowledgeBase.GetSuggestions(alert.ResourceType, kbEvidence)
 
 		var similarCases []SimilarCaseResult
 		if c.hybridRetriever != nil && alert.Fingerprint != "" {
@@ -385,6 +394,7 @@ func (c *ContextCollector) enrichPodSnapshot(topo *diagnosis.TopologySnapshot, u
 	}
 	detail, imagePullReason := PodSnapshotDetail(obj)
 	topo.ResourceDetail = detail
+	topo.ImagePullReason = imagePullReason
 
 	// 历史 Events：镜像类故障必带；其它 Pod 故障也带（图留存 API 已过期的历史，取证价值高）
 	if events := c.querier.QueryResourceEvents(uid, 20); len(events) > 0 {

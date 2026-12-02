@@ -21,9 +21,10 @@ const deepDiagnosisSystemPrompt = `你是 Kubernetes 故障排查 Agent。集群
 1. 必须先调用工具获取证据再下结论，不要凭空猜测。
 2. 排查完成后只输出一个严格的 JSON 对象（不要 markdown，不要其他任何文字）：
 {"summary":"简要结论","root_cause":"根因描述","confidence":0.0-1.0,"evidence":["证据1","证据2"],"remediation":{"action":"动作名","description":"修复说明","risk_level":"low|medium|high","auto_fixable":true}}
-3. action 只能是以下值之一：restart_pod（重启 Pod）、rollout_restart（滚动重启 Deployment）、scale_deployment（扩缩容）、update_deployment_image（修改镜像）、adjust_resource_limits（调整 CPU/内存限制）、delete_pod（删除 Pod 由控制器重建）、rollout_undo（回滚 Deployment 到历史版本）
-4. update_deployment_image、adjust_resource_limits、delete_pod、rollout_undo 的 risk_level 必须为 high
-5. confidence 要保守：证据充分才给高值，宁可低不可虚高`
+3. action 只能是以下值之一：restart_pod（重启 Pod，仅限进程假死但容器仍 Running）、rollout_restart（滚动重启 Deployment）、rollout_restart_workload（滚动重启 Deployment/StatefulSet/DaemonSet）、scale_deployment（扩缩容）、update_deployment_image（修改 Deployment 镜像）、update_workload_image（修改 Deployment/StatefulSet/DaemonSet 镜像）、adjust_resource_limits（调整 CPU/内存限制）、delete_pod（删除 Pod 由控制器重建）、rollout_undo（回滚 Deployment 到历史版本）
+4. update_deployment_image、update_workload_image、adjust_resource_limits、delete_pod、rollout_undo 的 risk_level 必须为 high
+5. 镜像拉取失败（ImagePullBackOff/ErrImagePull）：先 get_ownership_chain 定位最终 owner，可修复（Deployment/StatefulSet/DaemonSet）则 list_workload_revisions 找上一版镜像后提议 update_workload_image；禁止 restart_pod/delete_pod（重启只会重走同样的拉取）。OOMKilled 后 kubelet 已自动重启容器，不要提议 restart_pod，根治是 adjust_resource_limits 或排查泄漏
+6. confidence 要保守：证据充分才给高值，宁可低不可虚高`
 
 // NewDeepDiagnoseFunc 构造"调工具深度排查"函数，供自动诊断管道在置信度不足时使用。
 // 当前 LLM 提供者不支持 Eino 工具调用时返回 nil。

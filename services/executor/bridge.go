@@ -112,6 +112,10 @@ func (b *RemediationBridge) CreatePlanFromDiagnosis(result *diagModel.DiagnosisR
 		action = exModel.ActionUpdateSecret
 	case "AdjustLimits":
 		action = exModel.ActionUpdateResourceLimits
+	case "adjust_resource_limits":
+		// MCP 工具名（deep_diagnosis 提示词让 LLM 输出此名）；缺资源值参数时
+		// 由下方参数化门禁拒绝，与 update_resource_limits 行为一致。
+		action = exModel.ActionUpdateResourceLimits
 	case "Rollback":
 		action = exModel.ActionRolloutUndo
 	case "UpdateAnnotation":
@@ -119,15 +123,10 @@ func (b *RemediationBridge) CreatePlanFromDiagnosis(result *diagModel.DiagnosisR
 	case "UpdateLabel":
 		action = exModel.ActionUpdateLabels
 	default:
-		switch root.ResourceType {
-		case "Pod":
-			action = exModel.ActionRestartPod
-		case "Deployment":
-			action = exModel.ActionScaleDeployment
-		default:
-			// Node 等类型没有安全的自动执行动作，不生成计划（仅保留诊断结果供人工处理）
-			return nil, false
-		}
+		// 未识别的 action（知识库中文指引、LLM 自由文本等）属 advisory，不猜测回落。
+		// 旧逻辑按资源类型猜 restart_pod/scale_deployment，产生审批后必被守卫拒绝的
+		// 垃圾计划。诊断建议文本仍展示；执行提议由 MCP 工具显式带参发起。
+		return nil, false
 	}
 
 	// bridge 只能生成"可被完整参数化"的计划。诊断结果（规则或 LLM remediation）不携带

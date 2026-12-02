@@ -69,9 +69,9 @@ createApp({
     const received = metrics.receivedTotal ?? 0
     const suppressed = metrics.suppressedTotal ?? 0
     const notified = metrics.notifiedTotal ?? 0
-    const pct = (n) => (received > 0 ? `${((n / received) * 100).toFixed(1)}%` : '—')
+    const pct = (n) => (received > 0 && n <= received ? `${((n / received) * 100).toFixed(1)}%` : '—')
     const suppTone =
-      received === 0 ? undefined : suppressed / received < 0.3 ? 'success' : suppressed / received < 0.6 ? 'warning' : 'danger'
+      received === 0 || suppressed > received ? undefined : suppressed / received < 0.3 ? 'success' : suppressed / received < 0.6 ? 'warning' : 'danger'
     const notifTone = received === 0 ? undefined : notified / received >= 0.5 ? 'success' : 'warning'
 
     const total = stats.totalDiagnoses ?? 0
@@ -113,7 +113,7 @@ createApp({
             { class: 'm-metric-grid' },
             [
               { k: '收到总数', v: metrics.receivedTotal, tone: 'accent' },
-              { k: '抑制总数', v: metrics.suppressedTotal, tone: 'warning' },
+              { k: '抑制告警数', v: metrics.suppressedTotal, tone: 'warning' },
               { k: '通知总数', v: metrics.notifiedTotal, tone: 'alt' },
               { k: '活跃告警', v: metrics.activeFiring, tone: 'danger' },
               { k: '已解决', v: metrics.activeResolved, tone: 'success' },

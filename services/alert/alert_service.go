@@ -42,6 +42,11 @@ type AlertService struct {
 	metrics    *AlertMetrics
 	aggregator *AlertAggregator
 
+	// 抑制事件去重：同一 fingerprint 持续被抑制只计一次（AM 重发不重复计数/落审计），
+	// 收到非抑制状态（含 resolved）时移除，恢复后再被抑制算新事件。
+	suppMu       sync.Mutex
+	suppressedFP map[string]struct{}
+
 	cleanupInterval   time.Duration
 	retentionDuration time.Duration
 	stopOnce          sync.Once
@@ -56,6 +61,22 @@ type AlertService struct {
 
 	alertSources   map[string]*alert_models.AlertSource
 	bizCtxProvider interfaces.BusinessContextProvider
+}
+
+// markSuppressed 维护抑制事件去重集：首次抑制返回 true（计数+审计），
+// 重复抑制返回 false；非抑制状态清除记录，使恢复后再抑制计为新事件。
+func (s *AlertService) markSuppressed(fp string, suppressed bool) bool {
+	s.suppMu.Lock()
+	defer s.suppMu.Unlock()
+	if !suppressed {
+		delete(s.suppressedFP, fp)
+		return false
+	}
+	if _, seen := s.suppressedFP[fp]; seen {
+		return false
+	}
+	s.suppressedFP[fp] = struct{}{}
+	return true
 }
 
 func (s *AlertService) SetAlertSources(sources map[string]*alert_models.AlertSource) {
@@ -124,6 +145,7 @@ func NewAlertService(
 		storage:           storage,
 		aggregator:        aggregator,
 		metrics:           &AlertMetrics{},
+		suppressedFP:      make(map[string]struct{}),
 		cleanupInterval:   1 * time.Hour,
 		retentionDuration: 24 * time.Hour,
 		stopCh:            make(chan struct{}),
@@ -169,12 +191,18 @@ func (s *AlertService) loadStatsFromDB() {
 		switch st.StatKey {
 		case "received_total":
 			s.metrics.receivedTotal.Add(st.StatValue)
+			alertsReceivedTotal.WithLabelValues("firing").Add(0)
+			alertsReceivedTotal.WithLabelValues("resolved").Add(0)
 		case "suppressed_total":
 			s.metrics.suppressedTotal.Add(st.StatValue)
+			alertsSuppressedTotal.WithLabelValues("").Add(0)
 		case "notified_total":
 			s.metrics.notifiedTotal.Add(st.StatValue)
+			alertsNotifiedTotal.WithLabelValues("").Add(0)
 		}
 	}
+	// CounterVec 的 series 同样惰性创建：重启后无新告警期间 /metrics 缺 series，
+	// 面板显示 No data。这里以 0 增量预创建（历史累计在 DB，Prometheus 口径本就按进程生命周期）。
 }
 
 func (s *AlertService) syncStatsToDB() {
@@ -200,6 +228,11 @@ func (s *AlertService) syncStatsToDB() {
 
 func (s *AlertService) StartStatsSync(interval time.Duration) {
 	s.loadStatsFromDB()
+	// 启动即发布活跃告警 gauge：GaugeVec 的 series 只在首次 Set 时创建，
+	// 否则重启后无新告警期间 /metrics 缺 series，监控面板显示 No data 而非 0。
+	stats := s.storage.GetStats()
+	s.metrics.SetActiveFiring(stats["firing"])
+	s.metrics.SetActiveResolved(stats["resolved"])
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
@@ -440,7 +473,7 @@ func (s *AlertService) processSingleAlert(parentCtx context.Context, a *alert_mo
 		suppression = &alert_models.SuppressionResult{IsSuppressed: false}
 	}
 
-	if suppression.IsSuppressed {
+	if s.markSuppressed(a.Fingerprint, suppression.IsSuppressed) {
 		s.metrics.RecordSuppressed(suppression.SuppressionReason)
 		if s.db != nil {
 			go s.recordInhibition(a.Fingerprint, suppression)
@@ -486,7 +519,9 @@ func (s *AlertService) processSingleAlert(parentCtx context.Context, a *alert_mo
 			zap.String("reason", suppression.SuppressionReason))
 	}
 
-	if s.autoDiagnosisPipeline != nil {
+	// 被抑制告警不进自动诊断（对齐 external 路径语义）：降噪目标下衍生告警
+	// 不应烧 LLM/诊断队列；人工仍可对被抑制告警手动 run_diagnosis。
+	if s.autoDiagnosisPipeline != nil && !suppression.IsSuppressed {
 		go s.autoDiagnosisPipeline.OnAlertProcessed(parentCtx, processed)
 	}
 
@@ -595,13 +630,15 @@ func (s *AlertService) ProcessExternal(ctx context.Context, alert *alert_models.
 		}
 	}
 
+	// 去重集维护与通知解耦：notifier 未配置时非抑制告警也要清除抑制记录
+	newSuppression := s.markSuppressed(alert.Fingerprint, suppression.IsSuppressed)
 	if !suppression.IsSuppressed && s.notifier != nil {
 		if err := s.notifier.Notify(ctx, processed); err != nil {
 			s.logger.Error("Failed to notify external alert", zap.Error(err))
 		} else {
 			s.metrics.RecordNotified(alert.Status)
 		}
-	} else if suppression.IsSuppressed {
+	} else if newSuppression {
 		s.metrics.RecordSuppressed(suppression.SuppressionReason)
 		if s.db != nil {
 			go s.recordInhibition(alert.Fingerprint, &suppression)

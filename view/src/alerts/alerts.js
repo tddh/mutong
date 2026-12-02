@@ -3,6 +3,7 @@ import { NavBar } from '../components/SharedComponents.js'
 import { StatusBadge } from '../components/primitives.js'
 import { API } from '../utils/api.js'
 import { deriveRemediationStatus } from '../utils/remediation-status.js'
+import { alertCountLabel } from '../utils/alert-count.js'
 import '../styles/common.css'
 
 const ACTION_NAMES_CN = {
@@ -1859,12 +1860,12 @@ createApp({
             [
               h(
                 'td',
-                { style: { padding: '10px 12px', fontSize: '12px', color: '#999', whiteSpace: 'nowrap' } },
+                { style: { padding: '10px 8px 10px 12px', fontSize: '12px', color: '#999', whiteSpace: 'nowrap' } },
                 String(rowNo),
               ),
               h(
                 'td',
-                { style: { padding: '10px 12px', fontWeight: 500, fontSize: '14px' } },
+                { style: { padding: '10px 12px', fontWeight: 500, fontSize: '14px', wordBreak: 'break-word' } },
                 [
                   a.labels?.alertname || '-',
                   h('span', {
@@ -1997,18 +1998,16 @@ createApp({
                     },
                   },
                   [
-                    '共 ' + this.alerts.length + ' 条活跃告警',
-                    this.businessFilterApp ||
-                    this.businessFilterTeam ||
-                    this.businessFilterCriticality
-                      ? '（筛选显示 ' + (this.filteredAlerts?.length || 0) + ' 条）'
+                    alertCountLabel(rawAlerts, this.showResolved),
+                    hasBusinessFilters
+                      ? '（筛选自 ' + this.alerts.length + ' 条）'
                       : '',
                   ],
                 ),
                 this.buildBusinessFilterBar(),
                 h(
                   'table',
-                  { class: 'm-info-tbl' },
+                  { class: 'm-info-tbl', style: { tableLayout: 'auto' } },
                   [
                     h('thead', null, [
                       h(
@@ -2025,12 +2024,13 @@ createApp({
                             {
                               style: {
                                 textAlign: 'left',
-                                padding: '10px 12px',
+                                padding: '10px 8px 10px 12px',
                                 fontWeight: 600,
                                 fontSize: '12px',
                                 color: 'var(--text-secondary)',
                                 textTransform: 'uppercase',
                                 letterSpacing: '0.5px',
+                                whiteSpace: 'nowrap',
                               },
                             },
                             '#',
@@ -2061,7 +2061,7 @@ createApp({
                                 color: 'var(--text-secondary)',
                                 textTransform: 'uppercase',
                                 letterSpacing: '0.5px',
-                                width: '120px',
+                                whiteSpace: 'nowrap',
                               },
                             },
                             '严重级别',
@@ -2077,7 +2077,7 @@ createApp({
                                 color: 'var(--text-secondary)',
                                 textTransform: 'uppercase',
                                 letterSpacing: '0.5px',
-                                width: '80px',
+                                whiteSpace: 'nowrap',
                               },
                             },
                             '数量',
@@ -2093,7 +2093,7 @@ createApp({
                                 color: 'var(--text-secondary)',
                                 textTransform: 'uppercase',
                                 letterSpacing: '0.5px',
-                                width: '180px',
+                                whiteSpace: 'nowrap',
                               },
                             },
                             '开始时间',
@@ -2109,7 +2109,7 @@ createApp({
                                 color: 'var(--text-secondary)',
                                 textTransform: 'uppercase',
                                 letterSpacing: '0.5px',
-                                width: '140px',
+                                whiteSpace: 'nowrap',
                               },
                             },
                             '业务应用',
@@ -2125,7 +2125,7 @@ createApp({
                                 color: 'var(--text-secondary)',
                                 textTransform: 'uppercase',
                                 letterSpacing: '0.5px',
-                                width: '120px',
+                                whiteSpace: 'nowrap',
                               },
                             },
                             '团队',
@@ -2141,7 +2141,7 @@ createApp({
                                 color: 'var(--text-secondary)',
                                 textTransform: 'uppercase',
                                 letterSpacing: '0.5px',
-                                width: '100px',
+                                whiteSpace: 'nowrap',
                               },
                             },
                             '重要等级',

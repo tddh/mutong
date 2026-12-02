@@ -118,6 +118,14 @@ AlertService.Process → processSingleAlert（并发处理每条告警）
    匹配（BusinessAppRef 含 Namespace，enrichBizCalls/QueryBusinessAppCalls 填充）。
    活跃集老化与抑制源新鲜度按 LastReceivedAt（最近收到 firing）判定，长燃根因持续重发
    即持续抑制；默认 timeWindowSeconds=14400 / maxAlertAgeMinutes=360 覆盖 AM 重发间隔。
+   抑制**计数与审计按 fingerprint 去重**（`AlertService.markSuppressed`）：同一告警持续被抑制
+   只计一次、落一条 inhibition_records（AM 10s 重发不重复累计）；收到非抑制状态（含 resolved）
+   清除记录，恢复后再被抑制计新事件。状态页「抑制告警数」即此去重口径。
+**指标 series 启动预发布**：Prometheus GaugeVec/CounterVec 惰性创建 series，重启后无新事件期间
+`/metrics` 会缺 series（面板 No data 而非 0）。`StartStatsSync` 启动即从存储发布 `alerts_active`
+gauge，`loadStatsFromDB` 以 0 增量预创建 received/suppressed/notified counter series。
+统计持久化：`alert_stats`/`diagnosis_stats` 表每 10s UPSERT 内存计数、启动时恢复；诊断计数互斥口径
+（llmCalls 仅 LLM 成功分支计，llmCalls+ruleOnlyCalls==totalDiagnoses）。
 聚合器按 routing.aggregation（groupBy/groupWait/groupInterval）构造并随服务启动，
 FlushReady 按组龄过滤后分组通知；Stop 时随 AlertService.Stop 一并停止。
 Stakeholder 路由由 routing.impactRouting 配置驱动（开关/severity 降级映射/

@@ -1,6 +1,6 @@
 # 规则快路径 + bridge 治理 + 修复徽章 + 抑制修复 实施方案
 
-> 状态：已实施（2026-12-02 部署 tf001，二进制 479c61bb6e3a3daf）。实施中发现并修复两个既有缺陷：① 图内 resource_define 双重 JSON 编码导致 FetchResourceDefine/QueryWorkloadRevisions 静默失败（读取侧补 strconv.Unquote）；② 快照边 LIMIT 截断使归属链停在 ReplicaSet 被误判 CRD（链尾非终点时回退完整图查询）。排查过程备份 docs/archive/bridge-governance-alert-remediation-plan.v1-v4.md
+> 状态：已实施并验收（2026-12-02 部署 tf001，最终二进制 d31380284021625a，含后续统计口径修复）。实施中发现并修复的既有缺陷：① 图内 resource_define 双重 JSON 编码导致 FetchResourceDefine/QueryWorkloadRevisions 静默失败（读取侧补 strconv.Unquote）；② 快照边 LIMIT 截断使归属链停在 ReplicaSet 被误判 CRD（链尾非终点时回退完整图查询）；③ 抑制计数对 AM 重发重复累计（324916 vs 真实事件 1）→ 按 fingerprint 去重 + DB 清洗；④ 指标 series 惰性创建致重启后 No data → 启动预发布；⑤ Grafana 活跃告警面板漏 status=firing 过滤。排查过程备份 docs/archive/bridge-governance-alert-remediation-plan.v1-v4.md
 
 四个任务并列，合计约 2 天。Task 1/2/3 相互独立可并行，Task 4 收口。
 

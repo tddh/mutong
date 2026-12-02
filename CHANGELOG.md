@@ -8,14 +8,23 @@
 - Stakeholder 影响通知配置化：`routing.impactRouting`（开关、severity 降级映射、最大跳数、排除本团队、通知去重间隔）接入路由与通知器，渠道支持 Slack/钉钉
 - 告警分组聚合接线：`routing.aggregation`（groupBy/groupWait/groupInterval）构造聚合器并随服务启动/停止，FlushReady 按组龄过滤
 - 自动诊断接入带 MCP 工具的 Eino ReAct Agent（`wireDiagnosisAgent`）：按需查询指标/日志/相似案例，并发上限 2，饱和/失败降级单次 LLM → 纯规则；Agent 模式与单次模式共享上下文渲染与 JSON 契约
+- ImagePull 规则直判快路径：alertname/summary 命中或图快照 waiting.reason 命中镜像类枚举时规则直接给 0.9 分跳过 LLM；`refinePodCauseBySnapshot` 快照精化不受自定义告警名影响；OOM/CPU 知识库条目改 advisory（kubelet 已自动重启，不给 restart_pod）
+- 告警详情修复状态徽章（`view/src/utils/remediation-status.js`）：只读聚合执行审计派生（待审批/已验证/就绪待确认/失败），不改告警状态机
+- 复盘向量检索链补全：混合检索新增语义召回路（诊断管道以 alertname+summary 转向量检索，新告警无复盘源向量也能命中历史案例）；可选 rerank 精排（`diagnosis.llm.rerank`，DashScope 原生 text-rerank API，未启用/失败自动退化融合排序）；启动后 `BackfillEmbeddings` 异步补齐存量空向量
+- 抑制计数按 fingerprint 去重（`AlertService.markSuppressed`）：AM 重发同一被抑制告警只计一次/落一条审计，恢复后再抑制计新事件；指标 series 启动预发布（gauge 从存储读真实值、counter 0 增量预创建），重启后无事件期间面板不再 No data
 
 ### Fixed
 
-- 验证诚实性（`services/executor/verify.go`）：改名重建（Deployment/RS/Job）按「当前 Pod − 执行前兄弟 UID 集合」识别真替身，不再对名字序第一个 Pod 下结论（避免健康兄弟冒充新 Pod）；替身须持续就绪 ≥30s 且重启次数不增长才算稳定（防 OOM 间歇 Ready 蒙混）；就绪后宽限 60s 回查触发告警，仍 firing 降级为「就绪但告警未恢复（根因未消除）」，不记完全成功、不更新 knownGood（可选注入 `AlertStatusReader`，nil 时退化为仅就绪检查）
+- 验证诚实性（`services/executor/verify.go`）：改名重建（Deployment/RS/Job）按「当前 Pod − 执行前兄弟 UID 集合」识别真替身，不再对名字序第一个 Pod 下结论（避免健康兄弟冒充新 Pod）；替身须持续就绪 ≥30s 且重启次数不增长才算稳定（防 OOM 间歇 Ready 蒙混）；就绪后宽限 60s 回查触发告警，仍 firing 记「就绪·待告警恢复确认」success=true（resolved 链路延迟内属正常，不判失败），已 resolved 记「执行验证通过」；knownGood 仅 !firing 时写（可选注入 `AlertStatusReader`，nil 时退化为仅就绪检查）
 - 抑制语义（`services/alert/suppressor.go`、`inhibition_rules.go`）：拓扑路径按身份跳自身而非 `maxDepth=len-1` 砍尾，修复 Owner（Deployment）告警压不了自己 Pod 的漏压；Node 父告警只认 Node 自身告警，修复同节点兄弟 Pod 互相误抑制；声明式 `same_owner` 加同 namespace 守卫、`calls_app` 按应用实例 (name, namespace) 匹配源（`BusinessAppRef` 增 Namespace 字段，`enrichBizCalls`/`QueryBusinessAppCalls` 填充），修复跨 ns 同名误抑制；因果链下游索引键改用下游自身 ns
 - 长故障降噪（`services/alert`）：活跃告警增 `LastReceivedAt`，老化与抑制源新鲜度改按「最近收到 firing 信号」判定（而非 StartsAt），长燃根因持续重发即持续抑制衍生告警，不再超窗即失效
 - `restart_pod` 裸 Pod 守卫（`services/executor/executor.go`）：无控制器的裸 Pod 驱逐后不会重建，拒绝重启（与 `delete_pod` 一致），堵住唯一自动白名单动作的不可逆减副本风险
 - MCP `search_similar_cases` 自然语言检索（`services/mcp/server.go`）：接入 embedder 后 query 转向量走真实相似度检索；未配置 embedding 时诚实报错；工具描述按 embedder 可用性条件声明 query 参数，不再承诺不兑现的能力
+- 复盘向量检索链五层断链修复（历史 82 条向量全空、检索从未命中）：① EinoLLMProvider.GenerateEmbedding 硬编码 stub → 委托装配层注入的独立 HTTP embedder；② 装配层 eino 分支跳过 embedding 配置 → 提前共用；③ GORM 把 []float32 绑定为 record 遭 pgvector 拒（42804）→ 回填与复盘写入侧显式 `?::vector`；④ 线上列 vector(1536) 与模型 1024 维不匹配 → ALTER 对齐；⑤ pgvector 字符串返回不能 Scan 进 []float32 → 检索排除 embedding 列、源向量字符串解析
+- 图快照读取双重 JSON 编码（`services/diagnosis/graph_read.go`）：resource_define 写入侧对 JSON 字符串再 json.Marshal，FetchResourceDefine/QueryWorkloadRevisions 直接 UnmarshalJSON 静默失败 → 先 strconv.Unquote；归属链快照边 LIMIT 截断停在 ReplicaSet 误判 CRD → 链尾非终点时回退完整图查询
+- 抑制三修复：owner 查询两跳上溯到模板终点（单跳只取 ReplicaSet 致 Deployment 父告警压不住 Pod）；AM 路径被抑制告警不再进自动诊断；因果抑制加 severity 门槛（下游 warning/info 不压上游 error/critical）
+- bridge 动作治理：未识别 action 不再猜测（return nil,false），补 update_workload_image/rollout_restart_workload/adjust_resource_limits 显式映射；诊断计数互斥口径（llmCalls 仅成功分支计）
+- Grafana 自身监控面板：活跃告警查询补 status="firing" 过滤（resolved 不再计入「活跃」）；状态页抑制率分子超分母显示 —
 
 ### Changed (defaults)
 

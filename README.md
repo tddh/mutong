@@ -114,7 +114,7 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
   - `update_labels`: 修改资源标签（当前仅支持 Deployment）
 - **风险等级**: Low / Medium / High 三级
 - **执行模式**: 手动审批模式（默认）/ 自动模式（基于风险阈值配置）
-- **执行后验证**: 执行成功后后台异步轮询 Deployment rollout 完成度 / 替代 Pod 就绪状态（最长 4 分钟，每次轮询独立超时）。Pod 级动作按「当前 Pod − 执行前兄弟 UID 集合」识别真替身（不拿健康兄弟冒充新 Pod），要求替身**持续就绪 ≥30s 且重启次数不增长**（防 OOM 间歇 Ready 蒙混）；就绪后宽限 60s **回查触发告警**，仍 firing 则降级为「就绪但告警未恢复（根因未消除）」，不记完全成功。结果回写审计记录并在前端展示验证徽标（验证通过 / 就绪但告警未恢复 / 失败已回滚 / 失败需人工 / 验证中）
+- **执行后验证**: 执行成功后后台异步轮询 Deployment rollout 完成度 / 替代 Pod 就绪状态（最长 4 分钟，每次轮询独立超时）。Pod 级动作按「当前 Pod − 执行前兄弟 UID 集合」识别真替身（不拿健康兄弟冒充新 Pod），要求替身**持续就绪 ≥30s 且重启次数不增长**（防 OOM 间歇 Ready 蒙混）；就绪后宽限 60s **回查触发告警**，仍 firing 记「就绪·待告警恢复确认」（resolved 链路延迟内属正常，success=true，不判失败）；已 resolved 记「执行验证通过」。结果回写审计记录并在前端展示验证徽标（验证通过 / 就绪·待告警恢复确认 / 失败已回滚 / 失败需人工 / 验证中）
 - **失败自动回滚**: 改镜像 / 调资源等可回滚动作验证失败时，自动恢复"最近已知健康版本"（knownGood，无则回退变更前模板快照），防止"自愈"变"自伤"；其余动作验证失败标记待人工介入
 - **审计日志**: 操作人、时间、目标资源、操作类型、执行结果、风险等级完整写入 PostgreSQL
 
@@ -129,7 +129,7 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 - **指标快照**: CSS 条形图展示诊断时的 Prometheus 指标（CPU / 内存 / 网络 / 重启次数），支持 resourceProfiles 自定义 PromQL
 - **关键日志**: 可折叠 ES 日志卡片，ERROR（红色）/ WARN（橙色）/ INFO（蓝色）级别颜色区分
 - **改进项看板**: Prevent / Detect / Mitigate 三列看板，每项含 ExitCriteria + Owner + DueDate
-- **图增强混合检索**: pgvector 向量语义 + NebulaGraph 拓扑结构双路检索，融合排序，自动发现同 Deployment / 同 Node 的历史相似故障
+- **图增强混合检索**: pgvector 向量语义 + NebulaGraph 拓扑结构双路检索，融合排序，自动发现同 Deployment / 同 Node 的历史相似故障；诊断管道以 alertname+summary 作语义查询（新告警无复盘源向量也能命中历史案例），可选 rerank 精排（DashScope 原生 text-rerank，失败自动退化融合排序）
 - **复盘-资源双向关联**: 通过资源 UID 查询关联的所有历史复盘，从资源视角回溯故障历史
 - **历史复盘页**: 独立列表页（筛选 + 详情查看 + 编辑修正 + Markdown 导出），fingerprint 重复生成自动覆盖（UPSERT）；Markdown 导出优先读取存档，保留人工修正内容
 
@@ -464,6 +464,11 @@ diagnosis:
     embedding:
       model: "text-embedding-3-small"
       baseURL: "https://api.openai.com"
+    rerank:
+      enabled: false        # 检索精排开关；调用失败自动退化融合排序
+      model: "qwen3.7-text-rerank"
+      baseURL: ""           # 为空默认 https://dashscope.aliyuncs.com（原生端点根）
+      topN: 5
   session:
     enabled: true
     redis: "localhost:6379"
@@ -1000,7 +1005,7 @@ suggestion: "Pod 频繁重启，请检查资源限制与应用日志"
 检查 `configs/config.diagnosis.yaml` 中 `maxTokens` 配置。DeepSeek API 的有效范围为 `[1, 393216]`，建议设为 `16384` 或更高。若响应末尾提示"响应中断"，检查网络稳定性或调大前端空闲超时。
 
 **Q: 语义搜索（混合检索）不生效**  
-检查 `configs/config.diagnosis.yaml` 中 `embedding.model` 已配置，确认 embedding API 端点返回 `/v1/embeddings`。不配置 embedding 时，图结构搜索路径仍可正常工作。
+检查 `configs/config.diagnosis.yaml` 中 `embedding.model` 已配置，确认 embedding API 端点返回 `/v1/embeddings`。Eino provider 的 embedding 由装配层注入的独立 HTTP embedder 承担（chat 走 Eino、embedding 走 OpenAI 兼容接口）。不配置 embedding 时，图结构搜索路径仍可正常工作。存量复盘向量缺失时启动后自动回填（`BackfillEmbeddings`）。
 
 ### 日志与指标
 
@@ -1052,7 +1057,7 @@ suggestion: "Pod 频繁重启，请检查资源限制与应用日志"
 - **风险分级**：13 类自愈操作均带 Low / Medium / High 风险等级与阈值，全量写审计日志。
 - **LLM 不可越权**：模型输出的 `risk` / `confidence` 不作为执行依据，`auto_fixable` 恒为 false；MCP 提案组工具只生成待审批记录，**任何情况下都不自动执行**。
 - **巡检 command 插件门禁**：command 类型规则经 API 创建/更新需 admin 门禁（`X-Admin-Key` 或 admin 角色，与执行器危险操作同级）；插件限定 `inspection.pluginDir` 白名单目录内的可执行文件，直接 exec 不经 shell 解释，符号链接解析后仍须在目录内（`controllers/inspection_controller.go`、`services/inspection/yaml_engine.go`）。
-- **执行后验证与回滚**：验证识别真替身并要求持续就绪，就绪后回查触发告警——仍 firing 降级为「就绪但告警未恢复」不记成功（反馈诚实，不污染经验记忆）；可回滚动作验证失败时自动恢复「最近已知健康版本」，其余标记待人工介入。
+- **执行后验证与回滚**：验证识别真替身并要求持续就绪，就绪后回查触发告警——仍 firing 记「就绪·待告警恢复确认」（resolved 链路延迟内属正常，不判失败；告警恢复由 webhook resolved 链路独立确认）；可回滚动作验证失败时自动恢复「最近已知健康版本」，其余标记待人工介入。
 - **终端隔离**：namespace 准入默认拒绝系统命名空间，`terminal.allowedNamespaces` 白名单已在启动时注入生效（见上文「Web 终端」）+ 会话审计事件（DB 可用时落 `operation_audit_logs`）；会话关闭时回收 K8s exec 流与 goroutine。
 
 ### 暴露面收敛

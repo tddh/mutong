@@ -10,7 +10,7 @@
 
 > 视角：代码是 AI 的上帝视角 + 工具基座，命门是「世界模型诚实 + 反馈诚实」。本批次让系统更诚实更保守，未扩大 LLM 权限。
 
-- [x] **验证诚实**：改名重建按「当前 Pod − 执行前兄弟 UID 集合」识别真替身（不拿健康兄弟冒充）；持续就绪 ≥30s + 重启次数不增长；就绪后回查触发告警，仍 firing 降级「就绪但告警未恢复」不记成功/不更新 knownGood（`AlertStatusReader` 可选注入）
+- [x] **验证诚实**：改名重建按「当前 Pod − 执行前兄弟 UID 集合」识别真替身（不拿健康兄弟冒充）；持续就绪 ≥30s + 重启次数不增长；就绪后回查触发告警，仍 firing 记「就绪·待告警恢复确认」success=true（resolved 链路延迟内属正常，不判失败；2026-12-02 契约更新，旧串「就绪但告警未恢复」不再产生），knownGood 仅 !firing 时写（`AlertStatusReader` 可选注入）
 - [x] **抑制语义**：拓扑路径按身份跳自身（修 Owner 漏压）；Node 父告警只认 Node 自身（修兄弟误压）；`same_owner` 同 ns 守卫、`calls_app` 按应用实例 (name,ns) 匹配（`BusinessAppRef` 增 Namespace，`enrichBizCalls`/`QueryBusinessAppCalls` 填充）；因果下游键用下游 ns
 - [x] **长故障降噪**：活跃集增 `LastReceivedAt`，老化/源新鲜度按最近收到 firing 判定；默认窗口 4h/老化 6h 覆盖 AM 重发间隔
 - [x] **裸 Pod 重启守卫**：`restart_pod` 拒绝无控制器裸 Pod（与 `delete_pod` 一致）
@@ -19,7 +19,7 @@
 ### 本批次遗留（需独立方案确认）
 
 - [ ] 抑制状态外置（PG/Redis）——多副本 HA 前置（活跃集仍进程内存，单副本约束未变）
-- [ ] 验证回查的告警恢复宽限（60s）与部署级动作告警解析滞后的平衡（当前偏保守，可能把延迟恢复标为「告警未恢复」）
+- [x] 验证回查的告警恢复宽限（60s）与部署级动作告警解析滞后的平衡——2026-12-02 已解决：回查仍 firing 不再判失败，改「就绪·待告警恢复确认」success=true，告警恢复交给 webhook resolved 链路独立确认
 - [ ] 复盘展示型 `BusinessAppRef`（retrospective 独立类型）未带 Namespace（仅显示用，不参与抑制匹配）
 
 ---

@@ -41,7 +41,7 @@ It turns a frontend weakness into a modern, "AI-Native" architectural advantage.
 **Solution**: Implement an AI-driven diagnosis loop.
 * **Hybrid Architecture**: Designed a "Rule-based Fast Path" (low cost, deterministic) + "LLM Deep Analysis" (high flexibility) dual-path system.
 * **MCP Tooling**: Encapsulated operational actions (topology search, log analysis, metrics check) as tools for LLM autonomous troubleshooting. There are now 29 tools in total — 22 diagnosis tools plus 7 execution-class proposal tools (see `services/mcp/server.go` and `services/mcp/exec_tools.go`).
-* **Knowledge Retention**: Introduced pgvector + NebulaGraph hybrid retrieval to vectorize incident retrospectives for future search.
+* **Knowledge Retention**: Introduced pgvector + NebulaGraph hybrid retrieval to vectorize incident retrospectives for future search. (2026-12-03 addendum: this chain had never actually hit due to five stacked breaks — Eino embedding stub, assembly skip, GORM/pgvector read-write types, column dimension mismatch; after the fix a semantic recall path and optional rerank were added, and all 82 legacy vectors were backfilled. See CHANGELOG.)
 * **Outcome**: Enhanced troubleshooting efficiency using AI while keeping rule-based fallbacks.
 
 ## Phase 4: Self-Healing Closed Loop (2026)

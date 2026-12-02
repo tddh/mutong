@@ -117,7 +117,7 @@ Mutong's evolution maps the three stages of Kubernetes operations, each step dri
   - `update_labels`: patch resource labels (Deployment only for now)
 - **Risk Levels**: Low / Medium / High
 - **Execution Modes**: manual approval (default) / auto mode (based on configured risk thresholds)
-- **Post-Execution Verification**: after a successful execution, a background poller checks Deployment rollout completion / replacement Pod readiness (up to 4 minutes, each poll independently timed out). Pod-level actions identify the true replacement by "current Pods minus the pre-action sibling UID set" (a healthy sibling is never mistaken for the new Pod) and require it to be **continuously ready for ≥30s with a non-increasing restart count** (guards against intermittent OOM readiness); after readiness it waits 60s and **re-checks the triggering alert** — if still firing, the result is downgraded to "ready but alert not recovered (root cause unresolved)" and not counted as full success. The result is written back to the audit record and surfaced as a UI badge (verified / ready-but-alert-active / failed-and-rolled-back / failed-needs-human / verifying)
+- **Post-Execution Verification**: after a successful execution, a background poller checks Deployment rollout completion / replacement Pod readiness (up to 4 minutes, each poll independently timed out). Pod-level actions identify the true replacement by "current Pods minus the pre-action sibling UID set" (a healthy sibling is never mistaken for the new Pod) and require it to be **continuously ready for ≥30s with a non-increasing restart count** (guards against intermittent OOM readiness); after readiness it waits 60s and **re-checks the triggering alert** — if still firing, the result is recorded as "ready, pending alert recovery confirmation" (normal within the resolved-pipeline latency, success=true, not a failure); once resolved it is recorded as "verification passed". The result is written back to the audit record and surfaced as a UI badge (verified / ready-pending-recovery / failed-and-rolled-back / failed-needs-human / verifying)
 - **Automatic Rollback on Failure**: for reversible actions such as image changes and resource adjustments, a failed verification automatically restores the "last known good version" (`knownGood`, falling back to the pre-change template snapshot) so self-healing cannot become self-harm; other actions are flagged for manual intervention
 - **Audit Logging**: operator, timestamp, target resource, action type, result and risk level are all written to PostgreSQL
 
@@ -132,7 +132,7 @@ Mutong's evolution maps the three stages of Kubernetes operations, each step dri
 - **Metric Snapshots**: CSS bar charts of the Prometheus metrics captured at diagnosis time (CPU / memory / network / restarts), with customizable PromQL via `resourceProfiles`
 - **Key Logs**: collapsible ES log cards color-coded by level — ERROR (red) / WARN (orange) / INFO (blue)
 - **Improvement Board**: Prevent / Detect / Mitigate three-column board, each item with ExitCriteria + Owner + DueDate
-- **Graph-Enhanced Hybrid Retrieval**: pgvector semantic + NebulaGraph structural dual-path retrieval with fusion ranking, automatically discovering historically similar incidents on the same Deployment / Node
+- **Graph-Enhanced Hybrid Retrieval**: pgvector semantic + NebulaGraph structural dual-path retrieval with fusion ranking, automatically discovering historically similar incidents on the same Deployment / Node; the diagnosis pipeline uses alertname+summary as the semantic query (historical cases can be hit even when the new alert has no retrospective source vector), with optional rerank precision ranking (DashScope native text-rerank; automatically falls back to fusion ranking on failure)
 - **Retrospective-Resource Bidirectional Association**: query all historical postmortems by resource UID to trace incident history from the resource's perspective
 - **History Page**: standalone list page (filter + detail view + manual correction + Markdown export); regenerating for the same fingerprint overwrites automatically (UPSERT)
 
@@ -470,6 +470,11 @@ diagnosis:
     embedding:
       model: "text-embedding-3-small"
       baseURL: "https://api.openai.com"
+    rerank:
+      enabled: false        # retrieval rerank switch; falls back to fusion ranking on failure
+      model: "qwen3.7-text-rerank"
+      baseURL: ""           # defaults to https://dashscope.aliyuncs.com (native endpoint root)
+      topN: 5
   session:
     enabled: true
     redis: "localhost:6379"
@@ -1007,7 +1012,7 @@ Check the LLM settings in `configs/config.diagnosis.yaml`: `provider` must not b
 Check `maxTokens` in `configs/config.diagnosis.yaml`. The DeepSeek API accepts `[1, 393216]`; `16384` or higher is recommended. If the response ends with an "interrupted" notice, check network stability or raise the frontend idle timeout.
 
 **Q: Semantic search (hybrid retrieval) does not work**  
-Make sure `embedding.model` is configured in `configs/config.diagnosis.yaml` and that the embedding endpoint serves `/v1/embeddings`. Without embedding configuration the graph-structure search path still works.
+Make sure `embedding.model` is configured in `configs/config.diagnosis.yaml` and that the embedding endpoint serves `/v1/embeddings`. With the Eino provider, embedding is handled by a dedicated HTTP embedder injected at assembly time (chat via Eino, embedding via the OpenAI-compatible API). Without embedding configuration the graph-structure search path still works. Missing retrospective vectors are backfilled automatically at startup (`BackfillEmbeddings`).
 
 ### Logs & Metrics
 
@@ -1059,7 +1064,7 @@ The platform is designed around three principles — **deny by default, server-s
 - **Risk grading**: all 13 remediation actions carry a Low / Medium / High risk level and threshold, and every action is audited.
 - **The LLM cannot escalate**: model-supplied `risk` / `confidence` never drive execution and `auto_fixable` is always false; MCP proposal-group tools only create pending-approval records and are **never auto-executed**.
 - **Inspection command-plugin gate**: creating/updating command-type rules via the API requires the admin gate (`X-Admin-Key` or the admin role, same level as dangerous executor operations); plugins are restricted to executables inside the `inspection.pluginDir` allowlist directory, exec'd directly without shell interpretation, and must remain inside the directory after symlink resolution (`controllers/inspection_controller.go`, `services/inspection/yaml_engine.go`).
-- **Post-execution verification & rollback**: verification identifies the true replacement and requires sustained readiness, then re-checks the triggering alert — if still firing it is downgraded to "ready but alert not recovered" and not counted as success (honest feedback, no polluted experience memory); reversible actions that fail verification automatically restore the last known good version, others are flagged for manual intervention.
+- **Post-execution verification & rollback**: verification identifies the true replacement and requires sustained readiness, then re-checks the triggering alert — if still firing it is recorded as "ready, pending alert recovery confirmation" (normal within the resolved-pipeline latency, not a failure; alert recovery is confirmed independently by the webhook resolved pipeline); reversible actions that fail verification automatically restore the last known good version, others are flagged for manual intervention.
 - **Terminal isolation**: namespace admission denies system namespaces by default, and the `terminal.allowedNamespaces` allowlist is injected at startup (see "Web Terminal" above), plus session audit events (persisted to `operation_audit_logs` when a database is available); K8s exec streams and goroutines are reclaimed when a session closes.
 
 ### Reduced Exposure

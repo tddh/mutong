@@ -147,11 +147,15 @@ AutoDiagnosisPipeline（executor.enabled 且 AlertService 就绪时装配）
 
 **图快照读取契约**：`resource_define` 属性为双重 JSON 编码（写入侧 `insertK8sResourceToNebula` 对 JSON 字符串再 `json.Marshal`），读取侧（`FetchResourceDefine`/`QueryWorkloadRevisions`）必须先 `strconv.Unquote` 再反序列化，与 `services/k8sresource_relationships.go` 的 `unmarshalResourceDefine` 一致。归属链摘要在快照边被 LIMIT 截断（链尾停在 ReplicaSet 等中间层）时回退完整图查询 `QueryOwnershipChain`，避免误判为不可修复 CRD。
 
+**复盘向量检索链**（`services/diagnosis/vector_retriever.go` / `hybrid_retriever.go`）：复盘完成后 `saveFaultReportVector` 将 summary 向量化存入 `fault_report_vectors`（pgvector）。混合检索三路召回：① 按告警 fingerprint 找源向量做相似度检索；② 图召回（SameOwner/SameNode 兄弟资源的历史复盘）；③ **语义召回**——诊断管道以 alertname+summary 作 QueryText 转向量检索（新告警无复盘源向量也能命中历史案例）。融合排序后可选 **rerank 精排**（`rerank.go`，DashScope 原生 text-rerank API：`{baseURL}/api/v1/services/rerank/text-rerank/text-rerank`，配置 `diagnosis.llm.rerank`；未启用/调用失败自动退化融合排序，不阻断诊断）。
+
+**pgvector × GORM 读写契约**：写入 `[]float32` 会被 GORM 绑定为 record 类型遭 pgvector 拒绝（42804），必须格式化字符串后显式 `?::vector` 转换（回填与复盘写入侧均如此）；读取时 pgvector 以字符串返回，不能 Scan 进 `[]float32`——检索 SQL 排除 embedding 列，源向量按字符串取出再 `parseVector` 解析。embedding 列维度须与模型输出一致（text-embedding-v4 = 1024，模型定义 `vector(1024)`）。Eino provider 的 `GenerateEmbedding` 委托装配层注入的独立 HTTP embedder（chat 走 Eino、embedding 走 OpenAI 兼容 `/embeddings`）；启动后 `BackfillEmbeddings` 异步补齐 embedding IS NULL 的存量记录。
+
 **执行门禁**（`services/executor/executor.go`）：
 
 - 13 种动作：`restart_pod`、`delete_pod`、`scale_deployment`、`create_hpa`、`update_hpa`、`update_configmap`、`update_secret`、`update_resource_limits`、`update_deployment_image`、`update_annotations`、`update_labels`、`rollout_restart`、`rollout_undo`（`models/executor/executor.go`）。
 - `plan.ApprovedBy` 非空 = 已人工审批，直接执行；否则必须 `autoMode=true` 且通过 `canAutoExecute`：**动作白名单只有 `restart_pod`** + 配置侧 `executor.actions.<action>.risk=low` 且 `autoThreshold>0` + 置信度达阈值。LLM 自报的 risk/confidence 不构成授权。
-- 执行后 `startVerification` 后台轮询 rollout / 替代 Pod 就绪（`verify.go`）：Pod 级动作按「当前 Pod − 执行前兄弟 UID 集合」识别真替身（`snapshotPod` 快照兄弟 UID），要求持续就绪 ≥30s 且重启次数不增长；就绪后宽限 60s 经 `AlertStatusReader`（main.go 注入）回查触发告警，仍 firing 降级「就绪但告警未恢复」不记成功/不更新 knownGood。失败时对可回滚动作恢复「最近已知健康版本」或变更前快照。`restart_pod`/`delete_pod` 均拒绝裸 Pod（无控制器不重建）。
+- 执行后 `startVerification` 后台轮询 rollout / 替代 Pod 就绪（`verify.go`）：Pod 级动作按「当前 Pod − 执行前兄弟 UID 集合」识别真替身（`snapshotPod` 快照兄弟 UID），要求持续就绪 ≥30s 且重启次数不增长；就绪后宽限 60s 经 `AlertStatusReader`（main.go 注入）回查触发告警，仍 firing 记「就绪·待告警恢复确认」success=true（resolved 链路延迟内属正常，不判失败），已 resolved 记「执行验证通过」；knownGood 仅 !firing 时写。失败时对可回滚动作恢复「最近已知健康版本」或变更前快照。`restart_pod`/`delete_pod` 均拒绝裸 Pod（无控制器不重建）。
 - 护栏：`maxRestartCount`（默认 5）、`coolDownMinutes`（默认 5）、`gracePeriodSec`（默认 30）、`maxReplicas`（默认 100）。
 - HTTP 侧二次门禁：`/api/v1/executor/execute|toggle|diagnose-and-execute|audit/:id/approve` 均要求 `X-Admin-Key`（`MUTONG_ADMIN_KEY`，常量时间比较）；未配置该密钥时要求 `admin` 角色（`controllers/executor_controller.go`）。
 - MCP 执行类工具分两组（`services/mcp/exec_tools.go`、`workload_tools.go`）：安全组 `restart_pod_safe`/`rollout_restart`/`rollout_restart_workload`/`scale_deployment` 走 autoMode+审批门禁；提案组 `update_deployment_image`/`update_workload_image`/`adjust_resource_limits`/`delete_pod`/`rollout_undo` **只生成待审批记录，任何情况下不自动执行**，且强制携带告警指纹。

@@ -1128,6 +1128,20 @@ func (c *Config) GetLLMProvider() interfaces.LLMProvider {
 	if maxTokens <= 0 {
 		maxTokens = 16384
 	}
+	// embedding 配置提前解析：eino 与 HTTP 两条路径共用（此前 eino 分支直接 return，
+	// embedding 配置被跳过，导致 EinoLLMProvider.GenerateEmbedding 恒失败）。
+	embeddingAPIKey := cfg.LLM.Embedding.APIKey
+	if embeddingAPIKey == "" {
+		embeddingAPIKey = os.Getenv("MUTONG_EMBEDDING_API_KEY")
+	}
+	if embeddingAPIKey == "" {
+		embeddingAPIKey = apiKey
+	}
+	newEmbedder := func() *diagnosis_svc.HTTPLLMProvider {
+		return diagnosis_svc.NewHTTPLLMProvider(cfg.LLM.Provider, cfg.LLM.Embedding.Model, embeddingAPIKey, "", timeout).
+			WithEmbeddingConfig(cfg.LLM.Embedding.Model, embeddingAPIKey, cfg.LLM.Embedding.BaseURL)
+	}
+
 	chatModel, err := eino_openai.NewChatModel(context.Background(), &eino_openai.ChatModelConfig{
 		APIKey:    apiKey,
 		BaseURL:   baseURL,
@@ -1138,15 +1152,9 @@ func (c *Config) GetLLMProvider() interfaces.LLMProvider {
 		c.Logger.Warn("Failed to create Eino LLM provider, falling back to HTTP", zap.Error(err))
 	} else {
 		trackingModel := diagnosis_svc.NewTokenTrackingChatModel(chatModel, c.Logger)
-		return diagnosis_svc.NewEinoLLMProvider(trackingModel, time.Duration(timeout)*time.Second, cfg.LLM.Provider, cfg.LLM.Model, baseURL+cfg.LLM.Endpoint)
-	}
-
-	embeddingAPIKey := cfg.LLM.Embedding.APIKey
-	if embeddingAPIKey == "" {
-		embeddingAPIKey = os.Getenv("MUTONG_EMBEDDING_API_KEY")
-	}
-	if embeddingAPIKey == "" {
-		embeddingAPIKey = apiKey
+		// chat 走 eino，embedding 委托独立 HTTP embedder（OpenAI 兼容 /embeddings）
+		return diagnosis_svc.NewEinoLLMProvider(trackingModel, time.Duration(timeout)*time.Second, cfg.LLM.Provider, cfg.LLM.Model, baseURL+cfg.LLM.Endpoint).(*diagnosis_svc.EinoLLMProvider).
+			WithEmbedder(newEmbedder())
 	}
 
 	if baseURL != "" {

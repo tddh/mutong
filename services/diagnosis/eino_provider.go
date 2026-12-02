@@ -24,6 +24,9 @@ type EinoLLMProvider struct {
 	model     string
 	endpoint  string
 	promptMgr *prompt.Manager
+	// embedder 独立向量化器：chat 走 eino，embedding 走 HTTP（OpenAI 兼容）。
+	// eino 的 ChatModel 不提供 embedding，装配层注入专用 embedder。
+	embedder interfaces.LLMProvider
 }
 
 func NewEinoLLMProvider(chatModel model.BaseChatModel, timeout time.Duration, provider, mdl, endpoint string) interfaces.LLMProvider {
@@ -42,6 +45,12 @@ func (p *EinoLLMProvider) GetChatModel() model.BaseChatModel {
 
 func (p *EinoLLMProvider) SetPromptManager(mgr *prompt.Manager) {
 	p.promptMgr = mgr
+}
+
+// WithEmbedder 注入独立向量化器（chat 与 embedding 职责分离）。
+func (p *EinoLLMProvider) WithEmbedder(e interfaces.LLMProvider) *EinoLLMProvider {
+	p.embedder = e
+	return p
 }
 
 func (p *EinoLLMProvider) Diagnose(ctx context.Context, prompt interfaces.DiagnosisPrompt) (*interfaces.LLMDiagnosisResult, error) {
@@ -364,5 +373,8 @@ func parsePostmortemResponse(content string) (*interfaces.PostmortemInsightsResu
 }
 
 func (p *EinoLLMProvider) GenerateEmbedding(ctx context.Context, text string) ([]float32, error) {
-	return nil, fmt.Errorf("embedding not supported via Eino provider; use HTTPLLMProvider")
+	if p.embedder == nil {
+		return nil, fmt.Errorf("embedding 未配置：EinoLLMProvider 需要注入独立 embedder（装配层 WithEmbedder）")
+	}
+	return p.embedder.GenerateEmbedding(ctx, text)
 }

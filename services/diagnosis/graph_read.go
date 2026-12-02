@@ -146,9 +146,17 @@ func (q *TopologyQuerier) FetchResourceDefine(uid string) *unstructured.Unstruct
 	if rdStr == "" {
 		return nil
 	}
+	// 图内 resource_define 是双重 JSON 编码（写入侧对字符串再 json.Marshal，
+	// 与 services/k8sresource_relationships.go unmarshalResourceDefine 的存储契约一致）：
+	// 先解出内层字符串，再反序列化为对象。
+	inner, err := strconv.Unquote(rdStr)
+	if err != nil {
+		q.logger.Warn("FetchResourceDefine: unquote failed", zap.String("uid", uid), zap.Error(err))
+		return nil
+	}
 	obj := &unstructured.Unstructured{}
-	if err := obj.UnmarshalJSON([]byte(rdStr)); err != nil {
-		q.logger.Debug("FetchResourceDefine: unmarshal failed", zap.String("uid", uid), zap.Error(err))
+	if err := obj.UnmarshalJSON([]byte(inner)); err != nil {
+		q.logger.Warn("FetchResourceDefine: unmarshal failed", zap.String("uid", uid), zap.Error(err))
 		return nil
 	}
 	return obj
@@ -192,8 +200,13 @@ func (q *TopologyQuerier) QueryWorkloadRevisions(kind, name, namespace string) [
 		if rdStr == "" {
 			continue
 		}
+		// 与 FetchResourceDefine 相同的存储契约：双重 JSON 编码，先 Unquote。
+		inner, uerr := strconv.Unquote(rdStr)
+		if uerr != nil {
+			continue
+		}
 		obj := &unstructured.Unstructured{}
-		if err := obj.UnmarshalJSON([]byte(rdStr)); err != nil {
+		if err := obj.UnmarshalJSON([]byte(inner)); err != nil {
 			continue
 		}
 		rev := revisionOf(obj, kind)
@@ -469,14 +482,21 @@ func (q *TopologyQuerier) buildOwnershipSummary(root diagnosis.TopologyNode, sna
 		}
 		cur = owner.UID
 	}
-	if len(chain.Links) == 0 {
-		// 快照边可能不全（LIMIT 截断），回退完整图查询
-		if full := q.QueryOwnershipChain(root.Kind, root.Name, root.Namespace); full != nil {
+	if len(chain.Links) > 0 {
+		chain.FinalOwner = chain.Links[len(chain.Links)-1]
+	}
+	// 快照边可能不全（LIMIT 截断）：链为空、或链尾不是模板终点/明确不可修复类型
+	// （如只取到 ReplicaSet 这一中间层）时，回退完整图查询，避免把截断误判为 CRD。
+	terminal := len(chain.Links) > 0 && (repairableKinds[chain.FinalOwner.Kind] ||
+		chain.FinalOwner.Kind == "Job" || chain.FinalOwner.Kind == "CronJob" || chain.FinalOwner.Kind == "Node")
+	if !terminal {
+		if full := q.QueryOwnershipChain(root.Kind, root.Name, root.Namespace); full != nil && len(full.Links) > 0 {
 			return RenderOwnershipChain(full)
 		}
-		return ""
+		if len(chain.Links) == 0 {
+			return ""
+		}
 	}
-	chain.FinalOwner = chain.Links[len(chain.Links)-1]
 	switch {
 	case repairableKinds[chain.FinalOwner.Kind]:
 		chain.Repairable = true
@@ -497,4 +517,42 @@ func (q *TopologyQuerier) buildOwnershipSummary(root diagnosis.TopologyNode, sna
 			chain.FinalOwner.Kind, chain.FinalOwner.Name)
 	}
 	return RenderOwnershipChain(chain)
+}
+
+// refinePodCauseBySnapshot 用图快照的 waiting.reason 精化规则根因：
+// 规则分析（analyzeRootCause）先于采集执行，拿不到快照细节；采集完成后，
+// 若快照命中镜像类 waiting reason（K8s 标准枚举，不受自定义告警名影响），
+// 把对应 Pod 根因置信度提到 0.9 并补证据，使 composite 判定跳过 LLM。
+func refinePodCauseBySnapshot(causes []diagnosis.RootCause, ctx *PipelineContext) []diagnosis.RootCause {
+	if ctx == nil || ctx.Topology == nil || ctx.Topology.ImagePullReason == "" {
+		return causes
+	}
+	reason := ctx.Topology.ImagePullReason
+	found := false
+	for i := range causes {
+		if causes[i].ResourceType != "Pod" {
+			continue
+		}
+		found = true
+		if causes[i].Confidence < 0.9 {
+			causes[i].Confidence = 0.9
+		}
+		causes[i].Evidence = append(causes[i].Evidence,
+			fmt.Sprintf("图快照 waiting.reason=%s（镜像拉取失败，重启无效）", reason))
+	}
+	if !found && ctx.Alert != nil {
+		// alertname 未命中任何规则分支且无 summary 时 causes 为空——
+		// 快照 waiting.reason 是确定性证据，直接补建 Pod 根因（规则直判）。
+		causes = append(causes, diagnosis.RootCause{
+			ResourceType: "Pod",
+			ResourceName: ctx.Alert.ResourceName,
+			Namespace:    ctx.Alert.Namespace,
+			Confidence:   0.9,
+			Evidence: []string{
+				fmt.Sprintf("图快照 waiting.reason=%s（镜像拉取失败，重启无效）", reason),
+				fmt.Sprintf("告警: %s", ctx.Alert.Labels["alertname"]),
+			},
+		})
+	}
+	return causes
 }

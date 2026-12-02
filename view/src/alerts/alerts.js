@@ -2,6 +2,7 @@ import { createApp, ref, onMounted, h } from 'vue'
 import { NavBar } from '../components/SharedComponents.js'
 import { StatusBadge } from '../components/primitives.js'
 import { API } from '../utils/api.js'
+import { deriveRemediationStatus } from '../utils/remediation-status.js'
 import '../styles/common.css'
 
 const ACTION_NAMES_CN = {
@@ -151,6 +152,7 @@ createApp({
     const diagnosisError = ref(null)
     const rerunningDiagnosis = ref(false)
     const executionRecords = ref(null)
+    const remediationStatus = ref(null)
 
     // 业务过滤器状态
     const businessFilterApp = ref('')
@@ -169,6 +171,16 @@ createApp({
       diagnosisLoading.value = false
       diagnosisError.value = null
       executionRecords.value = null
+      remediationStatus.value = null
+      // 修复状态徽章：异步拉审计派生，失败静默降级（不阻塞详情）
+      const fp = getAlertFingerprint(alert)
+      if (fp) {
+        API.executor.audit({ fingerprint: fp }).then((logs) => {
+          if (selectedAlert.value === alert) {
+            remediationStatus.value = deriveRemediationStatus(logs)
+          }
+        }).catch(() => {})
+      }
     }
 
     const closeDrawer = () => {
@@ -177,6 +189,7 @@ createApp({
       diagnosisLoading.value = false
       diagnosisError.value = null
       executionRecords.value = null
+      remediationStatus.value = null
     }
 
     const switchTab = (tab) => {
@@ -268,6 +281,16 @@ createApp({
       } finally {
         approvingId.value = ''
         await loadExecutionRecords()
+        // 审批执行后刷新修复徽章（否则同一抽屉里仍是审批前状态）
+        if (selectedAlert.value) {
+          const fp = getAlertFingerprint(selectedAlert.value)
+          if (fp) {
+            try {
+              const logs = await API.executor.audit({ fingerprint: fp })
+              remediationStatus.value = deriveRemediationStatus(logs)
+            } catch (e) { /* 静默降级 */ }
+          }
+        }
       }
     }
 
@@ -330,6 +353,7 @@ createApp({
       diagnosisError,
       rerunningDiagnosis,
       executionRecords,
+      remediationStatus,
       approveExecution,
       approvingId,
       selectAlert,
@@ -585,6 +609,12 @@ createApp({
       basicRows.push(infoRow('严重级别', getAlertSeverity(a)))
       basicRows.push(infoRow('开始时间', formatTime(getAlertStartsAt(a))))
       basicRows.push(infoRow('状态', a.status === 'resolved' ? '✅ 已恢复' : '🔥 触发中'))
+      // 修复状态徽章（审计只读派生）：告警已恢复时组合显示
+      if (this.remediationStatus) {
+        const rs = this.remediationStatus
+        const text = a.status === 'resolved' && rs.badge === '⏳' ? '🟢 修复已验证（告警已恢复）' : `${rs.badge} ${rs.text}`
+        basicRows.push(infoRow('修复状态', h('span', { style: { color: rs.color, fontWeight: 600 } }, text)))
+      }
       if (a.status === 'resolved' && a.endsAt) basicRows.push(infoRow('恢复时间', formatTime(a.endsAt)))
       if (a?.type === 'aggregated_alert') basicRows.push(infoRow('告警数量', getAlertCount(a)))
       if (a.labels && Object.keys(a.labels).length > 0)

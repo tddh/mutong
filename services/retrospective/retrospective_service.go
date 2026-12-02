@@ -1405,16 +1405,28 @@ func (s *Service) saveFaultReportVector(report *retrospective.PostmortemReport, 
 		"summary", "resource_kind", "resource_name",
 		"namespace", "fault_type", "alert_fingerprint",
 	}
-	// 仅在成功生成新 embedding 时更新该列，避免失败时用空值抹掉已有向量
-	if len(record.Embedding) > 0 {
-		updateCols = append(updateCols, "embedding")
-	}
+	// embedding 不进 INSERT/UPSERT：GORM 把 []float32 绑定为 record，pgvector 拒绝
+	// （42804，历史上 82 条向量全空的根因之一）。先落元数据，再显式 ::vector 更新。
+	emb := record.Embedding
+	record.Embedding = nil
 	if err := s.db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "report_id"}},
 		DoUpdates: clause.AssignmentColumns(updateCols),
 	}).Create(&record).Error; err != nil {
 		s.logger.Error("Failed to save fault report vector",
 			zap.String("fingerprint", alert.Fingerprint), zap.Error(err))
+		return
+	}
+	if len(emb) > 0 {
+		parts := make([]string, len(emb))
+		for i, f := range emb {
+			parts[i] = fmt.Sprintf("%f", f)
+		}
+		vecStr := "[" + strings.Join(parts, ",") + "]"
+		if err := s.db.Exec("UPDATE fault_report_vectors SET embedding = ?::vector WHERE report_id = ?", vecStr, record.ReportID).Error; err != nil {
+			s.logger.Error("Failed to update fault report embedding",
+				zap.String("fingerprint", alert.Fingerprint), zap.Error(err))
+		}
 	}
 }
 

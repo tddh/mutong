@@ -7,9 +7,13 @@ import "time"
 type FaultReportVector struct {
 	ID               uint      `gorm:"primaryKey;autoIncrement"`
 	ReportID         string    `gorm:"uniqueIndex;size:64;not null"`
+	// 同一告警指纹只保留最新一条：写入侧事务内先删同指纹旧行再插入（不加唯一索引——
+	// 存量库已有重复指纹，AutoMigrate 建唯一索引会失败并中断后续迁移）
 	AlertFingerprint string    `gorm:"index;size:64"`
 	Summary          string    `gorm:"type:text;not null"`
-	Embedding        []float32 `gorm:"type:vector(1024)"`
+	// json:"-"：检索侧刻意不 SELECT 该列（pgvector 字符串无法 Scan），序列化恒为 null，
+	// 曾误导下游 agent 判定「向量化链路未生效」；API/MCP 输出一律不暴露此字段
+	Embedding        []float32 `gorm:"type:vector(1024)" json:"-"`
 
 	ResourceKind string `gorm:"type:varchar(64);index" json:"resource_kind"`
 	ResourceName string `gorm:"type:varchar(256);index" json:"resource_name"`

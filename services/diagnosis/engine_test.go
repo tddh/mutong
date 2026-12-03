@@ -2,6 +2,7 @@ package diagnosis
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -230,5 +231,26 @@ func TestGenerateSummary(t *testing.T) {
 
 	if summary == "" {
 		t.Error("Expected non-empty summary")
+	}
+}
+
+// 回归：buildResult 的 Summary 必须带真实 ID/时间。此前用只含 RootCauses/Impact 的
+// 临时对象生成摘要，写出「诊断 ID: 空 / 时间: 0001-01-01」，经复盘缓存复用带进报告。
+func TestBuildResultSummaryCarriesIDAndTimestamp(t *testing.T) {
+	engine := newTestEngine(nil)
+	alert := makeAlert("fp-summary", "Pod", "test-pod", "default", "KubePodNotReady")
+	causes := []diagnosis.RootCause{{
+		ResourceType: "Pod", ResourceName: "test-pod", Namespace: "default",
+		Confidence: 0.9, Evidence: []string{"ImagePullBackOff"},
+	}}
+	result := engine.buildResult(context.Background(), causes, diagnosis.ImpactAssessment{}, nil, alert)
+	if result.ID == "" || result.Timestamp.IsZero() {
+		t.Fatalf("result 元数据缺失: ID=%q Timestamp=%v", result.ID, result.Timestamp)
+	}
+	if !strings.Contains(result.Summary, "诊断 ID: "+result.ID) {
+		t.Errorf("Summary 应含真实诊断 ID，got: %s", result.Summary)
+	}
+	if strings.Contains(result.Summary, "0001-01-01") || strings.Contains(result.Summary, "诊断 ID: \n") {
+		t.Errorf("Summary 不应含零值时间/空 ID，got: %s", result.Summary)
 	}
 }

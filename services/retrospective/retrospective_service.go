@@ -1381,7 +1381,6 @@ func (s *Service) saveFaultReportVector(report *retrospective.PostmortemReport, 
 	)
 
 	record := diagnosis.FaultReportVector{
-		ReportID:         report.ID,
 		AlertFingerprint: alert.Fingerprint,
 		Summary:          summary,
 		ResourceKind:     alert.ResourceType,
@@ -1401,32 +1400,37 @@ func (s *Service) saveFaultReportVector(report *retrospective.PostmortemReport, 
 		}
 	}
 
-	updateCols := []string{
-		"summary", "resource_kind", "resource_name",
-		"namespace", "fault_type", "alert_fingerprint",
-	}
-	// embedding 不进 INSERT/UPSERT：GORM 把 []float32 绑定为 record，pgvector 拒绝
-	// （42804，历史上 82 条向量全空的根因之一）。先落元数据，再显式 ::vector 更新。
+	// 同一指纹只保留最新一条：report.ID 每次生成都是新 UUID，按 report_id UPSERT
+	// 会让重生成累积多条向量（检索召回同一事件的过时版本）。事务内先删同指纹旧行再插入；
+	// 不用唯一索引 + ON CONFLICT：存量库已有重复指纹，AutoMigrate 建唯一索引会失败。
+	// embedding 不进 INSERT：GORM 把 []float32 绑定为 record，pgvector 拒绝（42804），
+	// 先落元数据，再显式 ::vector 更新。
+	record.ReportID = report.ID
 	emb := record.Embedding
 	record.Embedding = nil
-	if err := s.db.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "report_id"}},
-		DoUpdates: clause.AssignmentColumns(updateCols),
-	}).Create(&record).Error; err != nil {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("alert_fingerprint = ?", alert.Fingerprint).
+			Delete(&diagnosis.FaultReportVector{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&record).Error; err != nil {
+			return err
+		}
+		if len(emb) > 0 {
+			parts := make([]string, len(emb))
+			for i, f := range emb {
+				parts[i] = fmt.Sprintf("%f", f)
+			}
+			vecStr := "[" + strings.Join(parts, ",") + "]"
+			if err := tx.Exec("UPDATE fault_report_vectors SET embedding = ?::vector WHERE report_id = ?", vecStr, record.ReportID).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		s.logger.Error("Failed to save fault report vector",
 			zap.String("fingerprint", alert.Fingerprint), zap.Error(err))
-		return
-	}
-	if len(emb) > 0 {
-		parts := make([]string, len(emb))
-		for i, f := range emb {
-			parts[i] = fmt.Sprintf("%f", f)
-		}
-		vecStr := "[" + strings.Join(parts, ",") + "]"
-		if err := s.db.Exec("UPDATE fault_report_vectors SET embedding = ?::vector WHERE report_id = ?", vecStr, record.ReportID).Error; err != nil {
-			s.logger.Error("Failed to update fault report embedding",
-				zap.String("fingerprint", alert.Fingerprint), zap.Error(err))
-		}
 	}
 }
 

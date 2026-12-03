@@ -1,6 +1,7 @@
 import { createApp, ref, h, onMounted, computed } from 'vue'
 import { NavBar } from '../components/SharedComponents.js'
 import { API } from '../utils/api.js'
+import { toDatetimeLocal, localInputToRFC3339 } from '../utils/datetime.js'
 import '../styles/common.css'
 
 const SEVERITY_COLORS = {
@@ -63,13 +64,8 @@ createApp({
       keyword: '',
     })
 
-    const toDatetimeLocal = (d) => {
-      try {
-        return d.toISOString().slice(0, 16)
-      } catch {
-        return ''
-      }
-    }
+    // 时间窗按浏览器本地时区显示，提交 API 前转带时区 RFC3339。
+    // 旧实现输入框填 UTC 墙钟、toRFC3339 再拼 ':00Z' 把本地时间标成 UTC，窗口错位。
     ;(() => {
       const now = new Date()
       const start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
@@ -101,25 +97,11 @@ createApp({
       error.value = null
       try {
         const now = new Date()
-        const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
-        const toRFC3339 = (d) => {
-          if (!d) return null
-          if (
-            d.endsWith('Z') ||
-            d.includes('+') ||
-            (d.includes('T') && d.split('T')[1].length >= 8)
-          )
-            return d
-          if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(d)) return d + ':00Z'
-          if (/^\d{4}-\d{2}-\d{2}$/.test(d)) return d + 'T00:00:00Z'
-          return d
-        }
         const params = {
           limit: pageSize.value,
           offset: (pg - 1) * pageSize.value,
-          start:
-            toRFC3339(filters.value.start) || now.toISOString().replace(/T.*/, 'T00:00:00.000Z'),
-          end: toRFC3339(filters.value.end) || now.toISOString(),
+          start: localInputToRFC3339(filters.value.start) || new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString(),
+          end: localInputToRFC3339(filters.value.end, { endBoundary: true }) || now.toISOString(),
         }
         const res = await API.inspection.list(params)
         items.value = res.reports || []

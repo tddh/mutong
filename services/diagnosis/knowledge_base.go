@@ -55,11 +55,11 @@ func NewKnowledgeBase() *KnowledgeBase {
 				Keywords:     []string{"ImagePull", "ErrImagePull"},
 				Suggestion: diagnosis.RemediationSuggestion{
 					Action:      "人工排查",
-					Description: "镜像拉取失败（ImagePullBackOff/ErrImagePull）。重启 Pod 无效（只会重走同样的拉取）。检查镜像 tag 是否正确、imagePullSecrets 是否配置、registry 是否可达；归属 workload 与可修复性见 OWNERSHIP 段，上一版可用镜像见 REVISION HISTORY。",
+					Description: "镜像拉取失败（ImagePullBackOff/ErrImagePull）。重启 Pod 无效（只会重走同样的拉取）。检查镜像 tag 是否正确、imagePullSecrets 是否配置、registry 是否可达；归属 workload 与可修复性见 OWNERSHIP 段，历史版本见 REVISION HISTORY。有上一版可用镜像时改回上一版；首次安装/仅一个版本时无历史可回滚，直接修正为正确的镜像 tag/digest。",
 					Steps: []string{
 						"get_ownership_chain 定位 Pod 的最终 owner 与可修复性",
-						"可修复（Deployment/StatefulSet/DaemonSet）时 list_workload_revisions 找上一版镜像",
-						"update_workload_image 提议改回上一版镜像（待人工审批）",
+						"可修复（Deployment/StatefulSet/DaemonSet）时 list_workload_revisions 查历史版本",
+						"有上一版好镜像：update_workload_image 提议改回上一版（待人工审批）；首次安装/仅当前一个版本：update_workload_image 提议改为修正后的正确镜像",
 						"owner 为 Job/CronJob/CRD/静态Pod/裸Pod 时按各自方式人工处置",
 					},
 					RiskLevel:   "low",

@@ -4,6 +4,7 @@ import { StatusBadge } from '../components/primitives.js'
 import { API } from '../utils/api.js'
 import { onThemeChange } from '../styles/theme.js'
 import { renderTopoGraph, renderCausalGraph, destroyGraph } from '../utils/topo-graph.js'
+import { toDatetimeLocal, localInputToRFC3339 } from '../utils/datetime.js'
 import '../styles/common.css'
 
 // G6 图实例存储（模块级，供 setup 和 methods 共享）
@@ -57,13 +58,8 @@ createApp({
       end_time: '',
     })
 
-    const toDatetimeLocal = (d) => {
-      try {
-        return d.toISOString().slice(0, 16)
-      } catch {
-        return ''
-      }
-    }
+    // 时间窗按浏览器本地时区显示（toDatetimeLocal），提交 API 时转 RFC3339，
+    // 不再把 UTC 墙钟当本地时间发给后端（此前窗口整体偏移 8 小时）。
 
     ;(() => {
       const now = new Date()
@@ -93,8 +89,8 @@ createApp({
         const params = { page: pg, page_size: pageSize.value }
         if (filters.value.severity) params.severity = filters.value.severity
         if (filters.value.keyword) params.keyword = filters.value.keyword
-        if (filters.value.start_time) params.start_time = filters.value.start_time
-        if (filters.value.end_time) params.end_time = filters.value.end_time
+        if (filters.value.start_time) params.start_time = localInputToRFC3339(filters.value.start_time)
+        if (filters.value.end_time) params.end_time = localInputToRFC3339(filters.value.end_time, { endBoundary: true })
         const res = await API.retrospective.list(params)
         items.value = res.items || []
         total.value = res.total || 0

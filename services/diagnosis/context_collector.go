@@ -409,7 +409,7 @@ func (c *ContextCollector) enrichPodSnapshot(topo *diagnosis.TopologySnapshot, u
 	if imagePullReason == "" {
 		return
 	}
-	// 镜像类故障：沿归属链找可修复 workload，带出历史版本供模型选"上一版镜像"
+	// 镜像类故障：沿归属链找可修复 workload，带出历史版本（有上一版选上一版，首次安装无历史则修正当前镜像）
 	chain := c.querier.QueryOwnershipChain("Pod", obj.GetName(), obj.GetNamespace())
 	if chain == nil || !chain.Repairable {
 		return

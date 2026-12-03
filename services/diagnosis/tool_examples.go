@@ -57,9 +57,9 @@ var diagnosisExamples = []DiagnosisExample{
 			`2. get_ownership_chain("Pod", "api-gateway-xxx", "ns")
    → 定位最终 owner 与可修复性：Deployment/StatefulSet/DaemonSet 可在线改模板；Job/CronJob/CRD/静态Pod/裸Pod 需人工处置`,
 			`3. list_workload_revisions(kind="Deployment", name="api-gateway", namespace="ns")
-   → 找上一版好镜像（revision 历史，标记当前生效版本）`,
-			`4. update_workload_image(kind="Deployment", name="api-gateway", namespace="ns", image="上一版镜像", fingerprint="告警指纹")
-   → 提议改回好镜像（待审批，绝不自动执行）。✗ 禁止 restart_pod_safe/delete_pod：重启只会重走同样的拉取`,
+   → 查 revision 历史（标记当前生效版本）：有上一版好镜像则改回；首次安装/仅一个版本时无历史可回滚，修正当前镜像 tag/digest`,
+			`4. update_workload_image(kind="Deployment", name="api-gateway", namespace="ns", image="上一版好镜像或修正后的镜像", fingerprint="告警指纹")
+   → 提议改镜像（待审批，绝不自动执行）。✗ 禁止 restart_pod_safe/delete_pod：重启只会重走同样的拉取`,
 		},
 	},
 	{

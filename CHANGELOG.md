@@ -15,6 +15,11 @@
 
 ### Fixed
 
+- 诊断摘要零值元数据（`services/diagnosis/engine.go`）：`buildResult` 此前用只含 RootCauses/Impact 的临时对象生成 Summary，写出「诊断 ID: 空 / 时间: 0001-01-01T00:00:00Z」，经复盘 `enrichFromDiagnosisCache` 带进报告根因字段 → 改为基于完整 result（真实 ID/Timestamp/修复建议）生成摘要
+- 复盘向量同指纹去重（`services/retrospective`）：`report.ID` 每次生成都是新 UUID，按 report_id UPSERT 使重生成累积多条向量（检索召回同一事件的过时版本）→ 事务内先删同指纹旧行再插入；存量重复行随下次生成清掉，另提供一次性去重 SQL
+- ImagePull 修复引导覆盖首次安装场景（`knowledge_base.go`/`tool_examples.go`/`eino_provider.go`）：原文案一律「改回上一版镜像」，首次安装/仅一个版本时无历史可回滚 → 明确分支：有上一版好镜像改回上一版，无历史则修正当前镜像 tag/digest
+- `FaultReportVector.Embedding` 标 `json:"-"`：检索侧刻意不 SELECT 该列，JSON 输出恒 null，曾误导对话 agent 判定「平台向量化链路未生效」→ API/MCP 输出一律不暴露该字段
+- 复盘历史页时间窗时区偏移（`view/src/retrospective-history`）：datetime-local 初始值用 `toISOString().slice(0,16)` 填的是 UTC 墙钟，后端按服务器时区解析，+0800 下窗口整体早 8 小时（最近 8 小时的记录被漏掉）→ 新增共享工具 `utils/datetime.js`：输入框按浏览器本地时区显示，提交 API 前转带时区 RFC3339
 - 验证诚实性（`services/executor/verify.go`）：改名重建（Deployment/RS/Job）按「当前 Pod − 执行前兄弟 UID 集合」识别真替身，不再对名字序第一个 Pod 下结论（避免健康兄弟冒充新 Pod）；替身须持续就绪 ≥30s 且重启次数不增长才算稳定（防 OOM 间歇 Ready 蒙混）；就绪后宽限 60s 回查触发告警，仍 firing 记「就绪·待告警恢复确认」success=true（resolved 链路延迟内属正常，不判失败），已 resolved 记「执行验证通过」；knownGood 仅 !firing 时写（可选注入 `AlertStatusReader`，nil 时退化为仅就绪检查）
 - 抑制语义（`services/alert/suppressor.go`、`inhibition_rules.go`）：拓扑路径按身份跳自身而非 `maxDepth=len-1` 砍尾，修复 Owner（Deployment）告警压不了自己 Pod 的漏压；Node 父告警只认 Node 自身告警，修复同节点兄弟 Pod 互相误抑制；声明式 `same_owner` 加同 namespace 守卫、`calls_app` 按应用实例 (name, namespace) 匹配源（`BusinessAppRef` 增 Namespace 字段，`enrichBizCalls`/`QueryBusinessAppCalls` 填充），修复跨 ns 同名误抑制；因果链下游索引键改用下游自身 ns
 - 长故障降噪（`services/alert`）：活跃告警增 `LastReceivedAt`，老化与抑制源新鲜度改按「最近收到 firing 信号」判定（而非 StartsAt），长燃根因持续重发即持续抑制衍生告警，不再超窗即失效

@@ -523,7 +523,7 @@ func (e *Engine) buildResult(
 	if e.logQuerier != nil {
 		logs = e.collectLogs(ctx, alert.ResourceType, alert.Namespace, alert.ResourceName)
 	}
-	return &diagnosis.DiagnosisResult{
+	result := &diagnosis.DiagnosisResult{
 		ID:               uuid.New().String(),
 		Timestamp:        time.Now(),
 		RootCauses:       causes,
@@ -531,10 +531,13 @@ func (e *Engine) buildResult(
 		TopologySnapshot: topology,
 		Remediations:     e.generateRemediations(ctx, causes, impact),
 		RelatedAlerts:    e.findRelatedAlerts(ctx, alert),
-		Summary:          e.generateSummary(&diagnosis.DiagnosisResult{RootCauses: causes, Impact: impact}),
 		Metrics:          metrics,
 		RecentLogs:       logs,
 	}
+	// Summary 必须基于完整 result 生成：此前传只含 RootCauses/Impact 的临时对象，
+	// 摘要文本里写出「诊断 ID: 空 / 时间: 0001-01-01」，经复盘 enrichFromDiagnosisCache 一路带进报告。
+	result.Summary = e.generateSummary(result)
+	return result
 }
 
 func (e *Engine) analyzeRootCause(ctx context.Context, alert *alert_models.ProcessedAlert) []diagnosis.RootCause {

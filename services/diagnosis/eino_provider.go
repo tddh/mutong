@@ -255,7 +255,7 @@ func renderTopologySnapshot(buf *bytes.Buffer, topo *diagnosis.TopologySnapshot)
 		fmt.Fprintf(buf, "RESOURCE DETAIL (告警资源图快照，含容器状态/镜像/resourceVersion):\n%s\n", topo.ResourceDetail)
 	}
 	if topo.RevisionHistory != "" {
-		fmt.Fprintf(buf, "REVISION HISTORY (归属 workload 历史版本，修复镜像时优先选上一版):\n%s\n", topo.RevisionHistory)
+		fmt.Fprintf(buf, "REVISION HISTORY (归属 workload 历史版本；有上一版好镜像时优先改回，首次安装/仅一个版本时无历史可回滚，应修正当前镜像 tag/digest):\n%s\n", topo.RevisionHistory)
 	}
 	if topo.EventHistory != "" {
 		fmt.Fprintf(buf, "EVENT HISTORY (图内事件，Events 边留存约 24h，含 API 侧 1h TTL 已过期的近期历史):\n%s\n", topo.EventHistory)

@@ -691,6 +691,11 @@
   transition: opacity var(--dur-1) var(--ease), transform var(--dur-1) var(--ease),
     visibility 0s linear var(--dur-1);
 }
+/* 窄视口翻转：由 NavBar 测量后挂 pop-right，面板右缘对齐按钮，不再伸出屏幕 */
+:where(.nav-pop.pop-right) {
+  left: auto;
+  right: 0;
+}
 /* 透明桥接条盖住 margin-top 那段间距，鼠标从按钮移向面板时 hover 不会断 */
 :where(.nav-pop)::before {
   content: '';

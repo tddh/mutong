@@ -1,4 +1,4 @@
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useAuth } from '../stores/auth.js'
 import { useTheme } from '../composables/useTheme.js'
 import { Icon } from './icons.js'
@@ -37,7 +37,7 @@ export const NavBar = {
             >
               <span>更多</span><Icon name="chevron" :size="14" />
             </button>
-            <div class="nav-pop">
+            <div class="nav-pop" :class="{ 'pop-right': popRight }">
               <a v-for="it in more" :key="it.href" :href="it.href" :class="{ active: isActive(it.href) }">
                 <Icon :name="it.icon" :size="16" /><span>{{ it.label }}</span>
               </a>
@@ -73,7 +73,19 @@ export const NavBar = {
 
     const moreEl = ref(null)
     const moreOpen = ref(false)
+    // 窄视口下左对齐面板会伸出右缘（visibility:hidden 仍占滚动溢出），改为右对齐
+    const popRight = ref(false)
     let closeTimer = 0
+    const alignPop = () => {
+      const host = moreEl.value
+      const pop = host && host.querySelector('.nav-pop')
+      if (!pop) return
+      const left = host.getBoundingClientRect().left
+      popRight.value = left + pop.offsetWidth > document.documentElement.clientWidth - 8
+    }
+    watch(moreOpen, (open) => {
+      if (open) nextTick(alignPop)
+    })
     const openMore = () => {
       clearTimeout(closeTimer)
       moreOpen.value = true
@@ -104,12 +116,15 @@ export const NavBar = {
     onMounted(async () => {
       document.addEventListener('click', onDocClick)
       window.addEventListener('keydown', onKey)
+      window.addEventListener('resize', alignPop)
+      alignPop()
       await auth.init()
     })
     onUnmounted(() => {
       clearTimeout(closeTimer)
       document.removeEventListener('click', onDocClick)
       window.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', alignPop)
     })
 
     return {
@@ -127,6 +142,7 @@ export const NavBar = {
       openMore,
       closeSoon,
       toggleMore,
+      popRight,
     }
   },
 }

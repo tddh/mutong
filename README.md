@@ -164,7 +164,9 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 | `get_active_alerts` | 获取当前活跃告警列表 |
 | `get_alert_detail` | 获取指定告警的详细信息 |
 | `run_diagnosis` | 执行 AI 诊断流程 |
-| `inspect_resource` | 检查指定 K8s 资源实时状态 |
+| `inspect_resource` | 检查指定 K8s 资源实时状态；Pod 在 API 中不存在时自动回退图历史（已删除 Pod 返回删除前快照、历史归属链与历史事件的终态结论，不报 NotFound） |
+| `get_ownership_chain` | 从图查询资源归属链（Pod→RS→Deployment 等）与可修复性判定；图查不到回退 API；Pod 已删除时走历史链（owner 限存活），绝不输出「裸 Pod」误判 |
+| `list_workload_revisions` | 列出工作负载历史版本（revision→镜像→是否生效），镜像回滚定位上一版好镜像 |
 | `get_inspection_report` | 获取最新巡检报告 |
 | `list_resources_from_graph` | 从 NebulaGraph 列出指定类型资源 |
 | `list_k8s_resources` | 从 K8s API 实时查询资源清单（内置资源走 typed client；任意 CRD 走 watch 同步的 informer，group/version 由 discovery 自动解析） |
@@ -173,7 +175,7 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 | `query_metric_timeseries` | 查询指标时序数据 |
 | `get_system_health` | 获取系统各组件健康状态 |
 | `get_metric_catalog` | 获取可用 Prometheus 指标目录 |
-| `get_pod_logs` | 获取 Pod 日志（K8s API） |
+| `get_pod_logs` | 获取 Pod 日志（K8s API）；Pod 已删除时返回终态结论并引导 `get_pod_logs_es` 查历史日志，不报可重试错误 |
 | `get_pod_logs_es` | 获取 Pod 日志（Elasticsearch） |
 | `search_logs` | 日志关键词全文搜索（ES） |
 | `get_error_logs` | 获取 Error 级别日志（ES） |

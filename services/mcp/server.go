@@ -725,6 +725,8 @@ func (s *Server) handleRunDiagnosis(ctx context.Context, args map[string]string)
 	return sb.String(), nil
 }
 
+// handleInspectResource 检查资源实时状态。Pod 分支三态：API 存活输出实时详情；
+// API NotFound 转 inspectDeletedPod 图历史取证；其余错误原样返回。
 func (s *Server) handleInspectResource(ctx context.Context, args map[string]string) (string, error) {
 	resourceType := args["resource_type"]
 	resourceName := args["resource_name"]
@@ -1551,6 +1553,8 @@ func (s *Server) GetAlertStorage() alert_interfaces.AlertProcessor {
 	return s.diagnosisEngine.GetAlertStorage()
 }
 
+// handleGetPodLogs 拉取 Pod live 日志。Pod 已删除（NotFound）时返回终态成功结果
+// 引导 ES 历史日志，而非可重试错误——避免模型对已删除 Pod 反复换参数查询。
 func (s *Server) handleGetPodLogs(ctx context.Context, args map[string]string) (string, error) {
 	ns := args["namespace"]
 	pod := args["pod_name"]

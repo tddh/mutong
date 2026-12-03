@@ -256,6 +256,8 @@ client-go SharedInformerFactory（dynamic informer，全命名空间，resync �
 
 `POST /api/v1/diagnosis/chat/ask` → Eino provider 时走 `askChatWithEino`：`mcpSrv.GetEinoToolDefsAndHandlers()` **全量注册工具**（不按场景过滤）→ `NewDiagnosisAgent` ReAct 循环 → SSE 增量输出（5s 心跳保活，外层 180s 超时，`server.sseWriteTimeoutSec` 默认 300s）；首个问题即创建会话（侧栏立即可见），会话与消息落 Redis + PostgreSQL。旧 HTTP provider 路径仍用 `SelectTools` 做场景过滤。MCP 工具共 **33 个 = 24 诊断 + 9 执行类**（`services/mcp/server.go` 的 `ListTools` + `exec_tools.go` 的 `execToolDefs`，后者仅在注入执行器后出现；`search_knowledge_base`/`search_github_issues` 仅在 `external_search.enabled` 且对应客户端就绪时注册）。新增诊断读工具 `get_ownership_chain`（Pod 归属链 + 可修复性判定，图优先、回退 API）与 `list_workload_revisions`（图内 RS/ControllerRevision 历史版本与镜像）。
 
+已删除 Pod 三态取证：告警指向的 Pod 被换镜像/滚动更新删除后，`inspect_resource` 与 `get_ownership_chain` 不再报 NotFound 或误判「裸 Pod」——API 存活走原路径；API NotFound 且图有节点（`ResolveUID` 不筛 is_deleted）走历史链 `QueryDeletedOwnershipChain`（child 放开删除过滤、owner 限存活）附删除前快照（`FetchResourceDefine`）与历史事件（`QueryResourceEvents`）；图无记录返回「无法取证」终态。三态均为成功返回并自带下一步指引，配合 sysMsg 防重复搜索规则（NotFound 是终态、取证各查一次）消除模型换参数反复查询；`get_pod_logs` NotFound 同样终态化并引导 ES。前端渲染配套：流式保留纯换行 chunk、无空格标题（`##结论`）入口规整（跳过代码块）。
+
 ---
 
 ## 5. 配置体系

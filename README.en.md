@@ -167,7 +167,9 @@ Implements the Model Context Protocol (MCP) with 22 diagnosis tools + 7 executio
 | `get_active_alerts` | Get the current active alert list |
 | `get_alert_detail` | Get details of a specific alert |
 | `run_diagnosis` | Run the AI diagnosis workflow |
-| `inspect_resource` | Check the real-time status of a K8s resource |
+| `inspect_resource` | Check the real-time status of a K8s resource; when a Pod is absent from the API it falls back to graph history (deleted Pods return a terminal result with the pre-deletion snapshot, historical ownership chain and events instead of NotFound) |
+| `get_ownership_chain` | Query a resource's ownership chain from the graph (Pod→RS→Deployment etc.) with repairability verdict; falls back to the API on graph miss; deleted Pods use the historical chain (live owners only) and never emit a false "bare Pod" verdict |
+| `list_workload_revisions` | List workload revision history (revision→images→active), for locating the last good image before a rollback |
 | `get_inspection_report` | Get the latest inspection report |
 | `list_resources_from_graph` | List resources of a given type from NebulaGraph |
 | `list_k8s_resources` | Query resources live from the K8s API (built-in resources use the typed client; any CRD uses the watch-synced informer, with group/version resolved automatically via discovery) |
@@ -176,7 +178,7 @@ Implements the Model Context Protocol (MCP) with 22 diagnosis tools + 7 executio
 | `query_metric_timeseries` | Query metric time-series data |
 | `get_system_health` | Get health status of system components |
 | `get_metric_catalog` | Get the catalog of available Prometheus metrics |
-| `get_pod_logs` | Get Pod logs (K8s API) |
+| `get_pod_logs` | Get Pod logs (K8s API); deleted Pods return a terminal result pointing to `get_pod_logs_es` for historical logs instead of a retryable error |
 | `get_pod_logs_es` | Get Pod logs (Elasticsearch) |
 | `search_logs` | Full-text keyword log search (ES) |
 | `get_error_logs` | Get Error-level logs (ES) |

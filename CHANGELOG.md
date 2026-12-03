@@ -15,6 +15,10 @@
 
 ### Fixed
 
+- 已删除 Pod 三态取证（`services/mcp/server.go`、`graph_tools.go`、`services/diagnosis/graph_read.go`）：换镜像/滚动更新后旧 Pod 被删除，告警仍指向旧 Pod 时 `inspect_resource`/`get_ownership_chain` 此前直接 NotFound 或误判「无控制器归属（裸 Pod）」→ 现按三态返回终态结论：API 存活走原路径；API NotFound 且图有节点走历史链（`QueryDeletedOwnershipChain`，child 放开 is_deleted、owner 限存活）附删除前快照+历史事件；图无记录明确「无法取证」。已删除路径绝不输出裸 Pod 判定；`get_pod_logs` NotFound 改终态成功返回引导 ES 历史日志；三处聊天 sysMsg 加防重复搜索规则（NotFound 是终态、禁止换参数重查、取证各查一次）
+- AI 诊断对话 markdown 渲染（`view/src/diagnosis/diagnosis.js`）：流式纯换行 chunk 被 `trim()` 过滤丢弃，段落/标题结构破坏（`##` 粘进上一行渲染成普通文本）→ 保留空白 chunk；中文模型常输出无空格标题（`##结论`），CommonMark 不认 → `renderMarkdown` 入口规整（跳过围栏代码块，`(?=[^\s#])` 防回溯改坏规范标题）
+- AI 诊断对话排版（`view/src/diagnosis/diagnosis.css`）：段落零间距、标题无层级、长代码块撑爆气泡、助手气泡被压 70% 宽 → 段落间距/行高 1.65/标题分级/pre 限高 280px/助手全宽/表头 nowrap，全部自适应无定宽；用户消息保留 pre-wrap（Shift+Enter 换行），长行内 code `overflow-wrap:anywhere` 防顶破气泡
+- 导航「更多」菜单窄视口溢出（`view/src/components/NavBar.js`、`styles/components.css`）：面板左对齐在 ≤1039px 视口伸出右缘 39px 造成整页横滚（visibility:hidden 仍占滚动溢出）→ NavBar 测量后挂 `pop-right` 右对齐，挂载/展开/resize 重算
 - 诊断摘要零值元数据（`services/diagnosis/engine.go`）：`buildResult` 此前用只含 RootCauses/Impact 的临时对象生成 Summary，写出「诊断 ID: 空 / 时间: 0001-01-01T00:00:00Z」，经复盘 `enrichFromDiagnosisCache` 带进报告根因字段 → 改为基于完整 result（真实 ID/Timestamp/修复建议）生成摘要
 - 复盘向量同指纹去重（`services/retrospective`）：`report.ID` 每次生成都是新 UUID，按 report_id UPSERT 使重生成累积多条向量（检索召回同一事件的过时版本）→ 事务内先删同指纹旧行再插入；存量重复行随下次生成清掉，另提供一次性去重 SQL
 - ImagePull 修复引导覆盖首次安装场景（`knowledge_base.go`/`tool_examples.go`/`eino_provider.go`）：原文案一律「改回上一版镜像」，首次安装/仅一个版本时无历史可回滚 → 明确分支：有上一版好镜像改回上一版，无历史则修正当前镜像 tag/digest

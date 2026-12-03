@@ -46,6 +46,8 @@ func (q *TopologyQuerier) QueryDeletedOwnershipChain(kind, name, namespace strin
 	return q.queryOwnershipChain(kind, name, namespace, true)
 }
 
+// queryOwnershipChain 归属链共用实现：includeDeletedChild=false 为存活路径（原契约），
+// true 为已删除历史路径（child 不筛 is_deleted，空链不判裸资源）。
 func (q *TopologyQuerier) queryOwnershipChain(kind, name, namespace string, includeDeletedChild bool) *diagnosis.OwnershipChain {
 	sanitizer := ngql.NewSanitizer()
 	if kind == "" || name == "" {

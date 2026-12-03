@@ -5,12 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
-
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
 	"gitee.com/tddh/mutong/models/diagnosis"
 )
@@ -152,30 +149,49 @@ func TestFuseAndRank_DualPathDedupKeepsHigherScore(t *testing.T) {
 	}
 }
 
-// Search 入口多路并发：fp 路与语义路各写各的局部变量，-race 下不得竞争。
-// sqlite 内存库无 vector 类型（两路 SQL 均失败被 Warn 吞掉），但两个 goroutine
-// 同时进入写路径即覆盖竞争点；图路同样进入写 graphResults。
+// fakeCaseSearcher 可注入的相似案例检索器：fp 路与语义路返回不同结果，
+// 并用 barrier 让两个 goroutine 真正同时进入写入窗口。
+type fakeCaseSearcher struct {
+	fpHits       []diagnosis.FaultReportVector
+	semanticHits []diagnosis.FaultReportVector
+	wg           sync.WaitGroup
+}
+
+func (f *fakeCaseSearcher) SearchSimilarByFingerprint(context.Context, string, int) ([]diagnosis.FaultReportVector, error) {
+	f.wg.Done()
+	f.wg.Wait() // 两路都到达后同时放行，拉长并发写入窗口
+	return f.fpHits, nil
+}
+
+func (f *fakeCaseSearcher) SearchSimilarCases(context.Context, []float32, int, float64) ([]diagnosis.FaultReportVector, error) {
+	f.wg.Done()
+	f.wg.Wait()
+	return f.semanticHits, nil
+}
+
+// Search 入口多路并发：fp 路与语义路两个 goroutine 真正同时写入，-race 下不得竞争；
+// 两路返回不同结果时都应保留（修复前：并发写同一切片，一路结果被覆盖丢失）。
 func TestSearch_ConcurrentPathsNoRace(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
-	if err != nil {
-		t.Skipf("sqlite unavailable: %v", err)
+	s := &fakeCaseSearcher{
+		fpHits:       []diagnosis.FaultReportVector{{AlertFingerprint: "fp-fp", Summary: "from fp"}},
+		semanticHits: []diagnosis.FaultReportVector{{AlertFingerprint: "fp-sem", Summary: "from semantic"}},
 	}
+	s.wg.Add(2)
 	h := &HybridRetriever{
 		logger:          &mockDiagLogger{},
-		vectorRetriever: NewVectorRetriever(db),
-		topoQuerier:     &TopologyQuerier{logger: &mockDiagLogger{}, graphDB: &mockDiagGraphDB{}},
+		vectorRetriever: s,
 		embedder:        &stubEmbedder{emb: []float32{0.1, 0.2}},
 	}
-	_, err = h.Search(context.Background(), diagnosis.HybridSearchRequest{
+	results, err := h.Search(context.Background(), diagnosis.HybridSearchRequest{
 		AlertFingerprint: "fp-x",
 		QueryText:        "q",
-		ResourceUID:      "uid-1",
-		ResourceKind:     "Pod",
-		Namespace:        "default",
-		Limit:            3,
+		Limit:            10,
 		SemanticWeight:   0.6,
 	})
 	if err != nil {
-		t.Fatalf("Search should not fail when paths degrade: %v", err)
+		t.Fatalf("Search: %v", err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("两路结果都应保留（修复前一路被覆盖丢失），got %+v", results)
 	}
 }

@@ -14,9 +14,15 @@ import (
 	"gitee.com/tddh/mutong/pkg/ngql"
 )
 
+// caseSearcher 相似案例检索能力（VectorRetriever 满足；测试可注入 fake 让多路真正并发写入）
+type caseSearcher interface {
+	SearchSimilarCases(ctx context.Context, embedding []float32, limit int, threshold float64) ([]diagnosis.FaultReportVector, error)
+	SearchSimilarByFingerprint(ctx context.Context, fingerprint string, limit int) ([]diagnosis.FaultReportVector, error)
+}
+
 type HybridRetriever struct {
 	logger          interfaces.Logger
-	vectorRetriever *VectorRetriever
+	vectorRetriever caseSearcher
 	topoQuerier     *TopologyQuerier
 	db              *gorm.DB
 	embedder        interfaces.LLMProvider
@@ -26,7 +32,7 @@ type HybridRetriever struct {
 
 func NewHybridRetriever(
 	logger interfaces.Logger,
-	vectorRetriever *VectorRetriever,
+	vectorRetriever caseSearcher,
 	topoQuerier *TopologyQuerier,
 	db *gorm.DB,
 ) *HybridRetriever {

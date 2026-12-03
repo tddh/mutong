@@ -8,6 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
 	"gitee.com/tddh/mutong/models/diagnosis"
 )
 
@@ -23,7 +27,7 @@ func TestFuseAndRank_MergeAndDedup(t *testing.T) {
 		{Fingerprint: "fp-C", MatchReason: "SameNode", TopologicalScore: 0.5},
 	}
 
-	results := h.fuseAndRank(vector, graph, 0.6, 10)
+	results := h.fuseAndRank(vector, nil, graph, 0.6, 10)
 
 	if len(results) != 3 {
 		t.Fatalf("expected 3 deduped results, got %d", len(results))
@@ -39,7 +43,7 @@ func TestFuseAndRank_MergeAndDedup(t *testing.T) {
 func TestFuseAndRank_EmptyInputs(t *testing.T) {
 	h := &HybridRetriever{}
 
-	results := h.fuseAndRank(nil, nil, 0.6, 10)
+	results := h.fuseAndRank(nil, nil, nil, 0.6, 10)
 	if len(results) != 0 {
 		t.Errorf("expected 0 results for empty inputs, got %d", len(results))
 	}
@@ -54,7 +58,7 @@ func TestFuseAndRank_Limit(t *testing.T) {
 		{AlertFingerprint: "fp-003", Summary: "C"},
 	}
 
-	results := h.fuseAndRank(vector, nil, 0.6, 2)
+	results := h.fuseAndRank(vector, nil, nil, 0.6, 2)
 	if len(results) != 2 {
 		t.Errorf("expected 2 results (limit), got %d", len(results))
 	}
@@ -67,7 +71,7 @@ func TestFuseAndRank_TopoOnly(t *testing.T) {
 		{Fingerprint: "fp-X", MatchReason: "SameNode", TopologicalScore: 0.5},
 	}
 
-	results := h.fuseAndRank(nil, graph, 0.6, 5)
+	results := h.fuseAndRank(nil, nil, graph, 0.6, 5)
 	if len(results) != 1 {
 		t.Fatalf("expected 1 topo-only result, got %d", len(results))
 	}
@@ -121,5 +125,57 @@ func TestApplyRerank_ReordersAndFallback(t *testing.T) {
 	h.WithSemanticRetrieval(nil, NewRerankClient("m", "k", bad.URL, time.Second), 2)
 	if got := h.applyRerank(context.Background(), "q", results); got[0].Fingerprint != "fp-A" {
 		t.Fatal("rerank 失败应退化融合排序")
+	}
+}
+
+// fp 路与语义路同 fp 双命中：按本路名次取较高分，不重复、不按拼接下标压分
+func TestFuseAndRank_DualPathDedupKeepsHigherScore(t *testing.T) {
+	h := &HybridRetriever{}
+	fp := []diagnosis.FaultReportVector{{AlertFingerprint: "fp-A", Summary: "s"}}
+	semantic := []diagnosis.FaultReportVector{
+		{AlertFingerprint: "fp-B", Summary: "t"}, // 语义路第 1 名：1.0
+		{AlertFingerprint: "fp-A", Summary: "s"}, // 语义路第 2 名：0.95（低于 fp 路 1.0）
+	}
+	results := h.fuseAndRank(fp, semantic, nil, 0.6, 10)
+	if len(results) != 2 {
+		t.Fatalf("expected 2 deduped results, got %d", len(results))
+	}
+	byFP := map[string]float64{}
+	for _, r := range results {
+		byFP[r.Fingerprint] = r.SemanticScore
+	}
+	if byFP["fp-A"] != 1.0 {
+		t.Errorf("fp-A 应取双路较高分 1.0，got %.2f", byFP["fp-A"])
+	}
+	if byFP["fp-B"] != 1.0 {
+		t.Errorf("fp-B 语义路第 1 名应为 1.0（不因拼接下标被压分），got %.2f", byFP["fp-B"])
+	}
+}
+
+// Search 入口多路并发：fp 路与语义路各写各的局部变量，-race 下不得竞争。
+// sqlite 内存库无 vector 类型（两路 SQL 均失败被 Warn 吞掉），但两个 goroutine
+// 同时进入写路径即覆盖竞争点；图路同样进入写 graphResults。
+func TestSearch_ConcurrentPathsNoRace(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Skipf("sqlite unavailable: %v", err)
+	}
+	h := &HybridRetriever{
+		logger:          &mockDiagLogger{},
+		vectorRetriever: NewVectorRetriever(db),
+		topoQuerier:     &TopologyQuerier{logger: &mockDiagLogger{}, graphDB: &mockDiagGraphDB{}},
+		embedder:        &stubEmbedder{emb: []float32{0.1, 0.2}},
+	}
+	_, err = h.Search(context.Background(), diagnosis.HybridSearchRequest{
+		AlertFingerprint: "fp-x",
+		QueryText:        "q",
+		ResourceUID:      "uid-1",
+		ResourceKind:     "Pod",
+		Namespace:        "default",
+		Limit:            3,
+		SemanticWeight:   0.6,
+	})
+	if err != nil {
+		t.Fatalf("Search should not fail when paths degrade: %v", err)
 	}
 }

@@ -58,8 +58,10 @@ func (h *HybridRetriever) Search(
 		req.SemanticWeight = 0.6
 	}
 
+	// 各召回各写各的局部变量，wg.Wait 后合并——避免多 goroutine 写同一切片的数据竞争
 	var (
-		vectorResults []diagnosis.FaultReportVector
+		fpResults     []diagnosis.FaultReportVector
+		semanticHits  []diagnosis.FaultReportVector
 		graphResults  []diagnosis.GraphCaseResult
 		wg            sync.WaitGroup
 	)
@@ -74,7 +76,7 @@ func (h *HybridRetriever) Search(
 					zap.String("fingerprint", req.AlertFingerprint), zap.Error(err))
 				return
 			}
-			vectorResults = results
+			fpResults = results
 		}()
 	}
 
@@ -94,7 +96,7 @@ func (h *HybridRetriever) Search(
 				h.logger.Warn("HybridRetriever: semantic search failed", zap.Error(err))
 				return
 			}
-			vectorResults = append(vectorResults, results...)
+			semanticHits = results
 		}()
 	}
 
@@ -109,7 +111,7 @@ func (h *HybridRetriever) Search(
 
 	wg.Wait()
 
-	results := h.fuseAndRank(vectorResults, graphResults, req.SemanticWeight, req.Limit)
+	results := h.fuseAndRank(fpResults, semanticHits, graphResults, req.SemanticWeight, req.Limit)
 	return h.applyRerank(ctx, req.QueryText, results), nil
 }
 
@@ -241,8 +243,10 @@ func (h *HybridRetriever) lookupFaultVectorsByResourceNames(
 	return results
 }
 
+// fuseAndRank 融合三路召回：fp 命中与语义命中各自按本路名次赋语义分
+//（同 fp 双命中取较高分，而非拼接后按全局下标压分），再叠加拓扑分。
 func (h *HybridRetriever) fuseAndRank(
-	vectorResults []diagnosis.FaultReportVector,
+	fpResults, semanticHits []diagnosis.FaultReportVector,
 	graphResults []diagnosis.GraphCaseResult,
 	semanticWeight float64,
 	limit int,
@@ -250,18 +254,29 @@ func (h *HybridRetriever) fuseAndRank(
 	topoWeight := 1.0 - semanticWeight
 	merged := make(map[string]*diagnosis.HybridSearchResult)
 
-	for i, vr := range vectorResults {
-		semScore := 1.0 - float64(i)*0.05
-		if semScore < 0.3 {
-			semScore = 0.3
-		}
-		merged[vr.AlertFingerprint] = &diagnosis.HybridSearchResult{
-			Fingerprint:   vr.AlertFingerprint,
-			Summary:       vr.Summary,
-			SemanticScore: semScore,
-			CombinedScore: semScore * semanticWeight,
+	addVector := func(results []diagnosis.FaultReportVector) {
+		for i, vr := range results {
+			semScore := 1.0 - float64(i)*0.05
+			if semScore < 0.3 {
+				semScore = 0.3
+			}
+			if existing, ok := merged[vr.AlertFingerprint]; ok {
+				if semScore > existing.SemanticScore {
+					existing.SemanticScore = semScore
+					existing.CombinedScore = semScore * semanticWeight
+				}
+				continue
+			}
+			merged[vr.AlertFingerprint] = &diagnosis.HybridSearchResult{
+				Fingerprint:   vr.AlertFingerprint,
+				Summary:       vr.Summary,
+				SemanticScore: semScore,
+				CombinedScore: semScore * semanticWeight,
+			}
 		}
 	}
+	addVector(fpResults)
+	addVector(semanticHits)
 
 	for _, gr := range graphResults {
 		if existing, ok := merged[gr.Fingerprint]; ok {

@@ -186,7 +186,7 @@ Implements the Model Context Protocol (MCP) with 22 diagnosis tools + 7 executio
 | `list_alerts` | Simplified active alert list |
 | `generate_retrospective` | Generate a postmortem report (conditionally enabled) |
 
-**Execution-class tools (self-healing proposals; an alert fingerprint is mandatory, calls without supporting diagnosis are rejected outright, and pending proposals for the same fingerprint are deduplicated)**:
+**Execution-class tools (self-healing proposals; an alert fingerprint is mandatory, calls without supporting diagnosis are rejected outright; pending proposals are deduplicated per alert cycle and voided once the alert resolves)**:
 
 | Tool | Group | Description |
 |------|-------|-------------|
@@ -777,7 +777,7 @@ Vite dev proxy configuration (applied automatically by `just dev-ui`):
 | POST | `/api/v1/executor/execute` | Execute a remediation action |
 | POST | `/api/v1/executor/toggle` | Toggle auto / manual mode |
 | POST | `/api/v1/executor/diagnose-and-execute` | Diagnose and execute automatically |
-| POST | `/api/v1/executor/audit/{id}/approve` | Approve a pending execution plan and run it immediately (admin gate required) |
+| POST | `/api/v1/executor/audit/{id}/approve` | Approve a pending execution plan and run it immediately (admin gate required); plans voided after the alert resolved (`cancelled:`) return 409 |
 
 ### Log Query API
 

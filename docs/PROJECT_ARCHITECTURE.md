@@ -132,14 +132,22 @@ Stakeholder 路由由 routing.impactRouting 配置驱动（开关/severity 降�
 最大跳数/排除本团队/通知去重间隔），渠道支持 Slack 与钉钉。
    ▼
 AutoDiagnosisPipeline（executor.enabled 且 AlertService 就绪时装配）
-   入队（满则丢弃并告警日志）→ ShouldAutoDiagnose：
+   入队（满则丢弃并告警日志）→ 先按 status 分流：
+     resolved → CancelPendingPlans：作废该告警周期（StartsAt 起）的待审批计划（result 标 cancelled:）
+               （被抑制的 resolved 也放行进管道，否则旧计划残留仍可被审批执行）
+     firing  → ShouldAutoDiagnose：
      status=firing ∧ severity∈{warning,critical} ∧ 未被抑制 ∧ ResourceType∈{Pod,Node,Deployment}
    → engine.Diagnose → 最高根因置信度 < 0.8 时调用 DeepDiagnoser（工具型深度排查）
    → 结果写 Redis 缓存 + PostgreSQL
    → RemediationBridge.CreatePlanFromDiagnosis(res, autoMode)
         ├ shouldAuto=true  → bridge.ExecuteRemediation → K8sExecutor.Execute
-        └ shouldAuto=false → RecordAudit（"pending approval"，等待人工审批）
+        └ shouldAuto=false → processAlert 落库前判定：
+             告警已恢复（resolvedFP 命中）∥ 同周期已有待审批计划（HasPendingPlan(fp, StartsAt)）→ 跳过
+             否则 RecordAudit（"pending approval"，等待人工审批）
+   落 pending 与 CancelPendingPlans 共用 cycleMu 串行：不产生「恢复后才落库」的孤儿计划
 ```
+
+**待审批计划去重与生命周期**（`services/executor/auto_diagnosis.go`、`pg_store.go`）：Alertmanager 对持续 firing 的告警按 group_interval 重发，每次重发都会触发自动诊断；若每次都落一条「待审批」审计，长燃告警一天可刷出数十万条（2026-10-04 一次刷出 58.9 万条，占审计表 99.7%）。去重以**告警周期**划界：`HasPendingPlan(fingerprint, StartsAt)` 只认 `timestamp >= StartsAt` 的未审批、未自动执行、未作废记录——同周期已有 pending 不重复落库；审批后或告警恢复后新周期（新 StartsAt）可再生成。告警 resolved 时 `CancelPendingPlans` 把该周期 pending 标记为 `cancelled:`，审批接口对作废记录返回 409，**基于过期上下文的计划不得再执行**。恢复标记保留 30 分钟（覆盖在途诊断最长时长），之后靠 DB 的 StartsAt 边界兜底。
 
 **诊断引擎双路径**（`services/diagnosis/engine.go`）：先跑规则根因分析（`analyzeRootCause`，按 Pod/Node/Deployment/Service 分支）+ `ContextCollector` 并行采集（拓扑、指标、日志、关联告警、知识库/向量检索，信号量默认 4）；加权置信度低于 `diagnosis.confidenceThreshold` 且配置了 LLM 时，走 Eino ReAct Agent（失败回退 HTTP provider，再失败回退纯规则路径）。Agent 由 `NewDiagnosisController.wireDiagnosisAgent` 在控制器构造时注入引擎（`WithEinoAgent`），携带 MCP 工具快照（构造时刻的只读工具集；后续注入的执行类/外部搜索工具不进入自动诊断 Agent），按需查询指标/日志/相似案例；并发槽位上限 2，饱和时回落单次 `Generate`。LLM 返回的 `auto_fixable` 在引擎侧代码强制为 false（`engine.go` LLM 分支），自动执行授权只来自规则/知识库侧标记 + 执行器配置门禁。
 

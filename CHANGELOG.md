@@ -24,6 +24,11 @@
 - 图快照读取双重 JSON 编码（`services/diagnosis/graph_read.go`）：resource_define 写入侧对 JSON 字符串再 json.Marshal，FetchResourceDefine/QueryWorkloadRevisions 直接 UnmarshalJSON 静默失败 → 先 strconv.Unquote；归属链快照边 LIMIT 截断停在 ReplicaSet 误判 CRD → 链尾非终点时回退完整图查询
 - 抑制三修复：owner 查询两跳上溯到模板终点（单跳只取 ReplicaSet 致 Deployment 父告警压不住 Pod）；AM 路径被抑制告警不再进自动诊断；因果抑制加 severity 门槛（下游 warning/info 不压上游 error/critical）
 - bridge 动作治理：未识别 action 不再猜测（return nil,false），补 update_workload_image/rollout_restart_workload/adjust_resource_limits 显式映射；诊断计数互斥口径（llmCalls 仅成功分支计）
+- 待审批计划按告警周期去重（`services/executor/auto_diagnosis.go`、`pg_store.go`）：Alertmanager 对持续 firing 告警每 group_interval 重发，每次重发都落一条「待审批」审计——2026-10-04 一天刷出 58.9 万条（占审计表 739MB 的 99.7%）。`HasPendingPlan(fp, StartsAt)` 以告警周期划界，同周期已有待审批计划不重复落库；审批后或新周期可再生成
+- 待审批计划生命周期闭环：resolved 到达即 `CancelPendingPlans` 作废该周期 pending（`cancelled:` 前缀），审批接口对作废记录返回 409；被抑制告警的 resolved 也放行进自动诊断管道，否则旧计划残留仍可被审批执行；落 pending 与 markResolved 共用 cycleMu 串行，不产生「恢复后才落库」的孤儿计划；恢复标记 30min TTL 防泄漏
+- `/api/v1/executor/status` 全量拉取审计日志只为取 len()（59 万行 9.94s）→ 改 `count(*)`（DB 层 72ms，历史垃圾清理后 1ms）；`AuditLogStore` 新增 Count/HasPendingPlan/CancelPendingPlans
+- 混合检索数据竞争（`7bc8695`）：`HybridRetriever.Search` 的 fp 路与语义路两个 goroutine 无锁并发写同一 `vectorResults` → 各写各的局部变量，`wg.Wait` 后合并；`fuseAndRank` 双路同 fp 按本路名次赋分取高分（此前拼接后按全局下标压分，语义路靠后结果被无故扣分）；补 `Search` 真实入口的 `-race` 用例
+- `7bc8695` 的竞态用例改为真实并发写入，检索器抽接口可注入（`5b8ad16`）；executor 路径补 `audit_dedup_test.go`、`auto_diagnosis_lifecycle_test.go`
 - Grafana 自身监控面板：活跃告警查询补 status="firing" 过滤（resolved 不再计入「活跃」）；状态页抑制率分子超分母显示 —
 
 ### Changed (defaults)

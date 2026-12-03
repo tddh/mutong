@@ -183,7 +183,7 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 | `list_alerts` | 简化版活跃告警列表 |
 | `generate_retrospective` | 生成故障复盘报告（条件启用） |
 
-**执行类工具（自愈提议，强制携带告警指纹，无诊断支撑的调用直接拒绝；同指纹待审批提议去重）**：
+**执行类工具（自愈提议，强制携带告警指纹，无诊断支撑的调用直接拒绝；同告警周期的待审批提议去重，告警恢复即作废）**：
 
 | 工具名 | 分组 | 功能描述 |
 |--------|------|----------|
@@ -771,7 +771,7 @@ Vite 开发代理配置（`just dev-ui` 自动生效）：
 | POST | `/api/v1/executor/execute` | 执行自愈操作 |
 | POST | `/api/v1/executor/toggle` | 切换自动 / 手动模式 |
 | POST | `/api/v1/executor/diagnose-and-execute` | 诊断并自动执行 |
-| POST | `/api/v1/executor/audit/{id}/approve` | 批准待审批的执行计划并立即执行（需 admin 门禁） |
+| POST | `/api/v1/executor/audit/{id}/approve` | 批准待审批的执行计划并立即执行（需 admin 门禁）；告警已恢复的计划已作废（`cancelled:`），返回 409 |
 
 ### 日志查询 API
 

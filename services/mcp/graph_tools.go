@@ -11,7 +11,8 @@ import (
 )
 
 // handleGetOwnershipChain 图读工具：Pod 归属链 + 可修复性判定 + 建议工具。
-// 全部走图（OwnedBy 边，is_deleted:false）；图查不到时回退 API ownerReferences。
+// 存活走图（OwnedBy 边，is_deleted:false），图查不到回退 API ownerReferences；
+// API NotFound（资源已删除）转历史链，绝不输出「裸 Pod」误导结论。
 func (s *Server) handleGetOwnershipChain(ctx context.Context, args map[string]string) (string, error) {
 	kind := args["resource_type"]
 	name := args["resource_name"]
@@ -34,9 +35,25 @@ func (s *Server) handleGetOwnershipChain(ctx context.Context, args map[string]st
 	q := s.diagnosisEngine.GetTopologyQuerier()
 	chain := q.QueryOwnershipChain(kind, name, namespace)
 	if chain == nil || len(chain.Links) == 0 {
-		// 图查不到（刚建的资源/图滞后）：回退 API ownerReferences
+		// 图查不到（刚建的资源/图滞后/已删除）：回退 API ownerReferences
 		if fb := s.ownershipChainFromAPI(ctx, kind, name, namespace); fb != "" {
 			return fb, nil
+		}
+		// API 也拿不到：Pod 可能已删除（换镜像/重建）。ResolveUID 不筛 is_deleted，
+		// 命中即走历史链（child 放开删除过滤、owner 限存活），禁止「裸 Pod」结论。
+		if kind == "Pod" {
+			if q.ResolveUID("Pod", name, namespace) != "" {
+				if dc := q.QueryDeletedOwnershipChain(kind, name, namespace); dc != nil {
+					var sb strings.Builder
+					sb.WriteString(fmt.Sprintf("Pod/%s 已删除（K8s API 无此 Pod，图留存历史）。历史归属链:\n", name))
+					sb.WriteString(diagnosis_svc.RenderOwnershipChain(dc))
+					sb.WriteString("现存副本请查上述存活 owner；历史日志用 get_pod_logs_es。这是终态结论，请勿重复查询。\n")
+					return sb.String(), nil
+				}
+			}
+			// API 无此 Pod 且图无记录：无法区分「已删除」与「从未存在」，
+			// 绝不沿用存活路径的「裸 Pod」判定（对已删除 Pod 是误导结论）
+			return fmt.Sprintf("Pod/%s 在 K8s API 中不存在，图中也无记录（可能已删除/重建或超出留存期）。无法判定归属，这是终态结论，请勿重复查询；若为控制器管理的 Pod，现存副本请查其所属工作负载。", name), nil
 		}
 		if chain != nil && chain.Reason != "" {
 			return fmt.Sprintf("%s/%s 归属链:\n%s", kind, name, chain.Reason), nil

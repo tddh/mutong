@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	nebula "github.com/vesoft-inc/nebula-go/v3"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"gitee.com/tddh/mutong/models/diagnosis"
@@ -119,6 +120,59 @@ func TestTemplateImages(t *testing.T) {
 	imgs = templateImages(cr, "StatefulSet")
 	if len(imgs) != 1 || imgs[0] != "db:2.0" {
 		t.Errorf("CR images = %v", imgs)
+	}
+}
+
+// queryCaptureGraphDB 记录查询语句并返回空结果，用于断言 nGQL 过滤条件
+type queryCaptureGraphDB struct{ queries []string }
+
+func (m *queryCaptureGraphDB) Execute(query string) (*nebula.ResultSet, error) {
+	m.queries = append(m.queries, query)
+	return nil, nil
+}
+
+func (m *queryCaptureGraphDB) ExecuteAndCheck(query string) (*nebula.ResultSet, error) {
+	return m.Execute(query)
+}
+
+// 已删除 Pod 的历史链：child 侧放开 is_deleted，owner 侧仍要求存活；
+// 空链绝不判「裸 Pod」（已删除 ≠ 无控制器）
+func TestQueryDeletedOwnershipChain_NoBarePodVerdict(t *testing.T) {
+	g := &queryCaptureGraphDB{}
+	q := &TopologyQuerier{logger: &mockDiagLogger{}, graphDB: g}
+	chain := q.QueryDeletedOwnershipChain("Pod", "old-pod-abc", "default")
+	if chain == nil {
+		t.Fatal("expected chain object")
+	}
+	if contains(chain.Reason, "无控制器归属（裸") {
+		t.Errorf("deleted pod must not be judged bare: %s", chain.Reason)
+	}
+	if !contains(chain.Reason, "已删除") {
+		t.Errorf("reason must state deleted: %s", chain.Reason)
+	}
+	if len(g.queries) == 0 {
+		t.Fatal("expected graph query")
+	}
+	q0 := g.queries[0]
+	// 已删除路径：child 不带 is_deleted 过滤（MATCH 属性内不能用 IN）
+	if contains(q0, "is_deleted:false})-[e:OwnedBy]") || contains(q0, "IN [false,true]") {
+		t.Errorf("deleted path child must not filter is_deleted: %s", q0)
+	}
+	if !contains(q0, "owner:K8sResource{is_deleted:false}") {
+		t.Errorf("owner filter must stay live-only: %s", q0)
+	}
+}
+
+// 存活路径回归：child/owner 均 is_deleted:false，空链仍判裸 Pod（原契约不变）
+func TestQueryOwnershipChain_LivePathUnchanged(t *testing.T) {
+	g := &queryCaptureGraphDB{}
+	q := &TopologyQuerier{logger: &mockDiagLogger{}, graphDB: g}
+	chain := q.QueryOwnershipChain("Pod", "bare-pod", "default")
+	if chain == nil || !contains(chain.Reason, "裸 Pod") {
+		t.Errorf("live bare pod verdict must stay: %+v", chain)
+	}
+	if len(g.queries) == 0 || !contains(g.queries[0], "is_deleted:false") {
+		t.Errorf("live path must keep strict filter: %v", g.queries)
 	}
 }
 

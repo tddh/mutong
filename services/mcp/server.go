@@ -10,6 +10,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/zap"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -211,7 +212,7 @@ func (s *Server) ListTools() []diagnosis.ToolDefinition {
 		},
 		{
 			Name:        "inspect_resource",
-			Description: "检查指定 Kubernetes 资源的实时状态（运行状态、容器状态、条件、副本数等），并附带 Prometheus 指标。直接从 K8s API 查询，不依赖缓存。用于排查单个资源的具体问题。",
+			Description: "检查指定 Kubernetes 资源的实时状态（运行状态、容器状态、条件、副本数等），并附带 Prometheus 指标。直接从 K8s API 查询，不依赖缓存。用于排查单个资源的具体问题。Pod 在 API 中不存在时自动回退图历史：返回已删除 Pod 的删除前快照、历史归属链与历史事件（终态结论，无需换参数重试）。",
 			Parameters: []diagnosis.ParamDef{
 				{Name: "resource_type", Required: true, Description: "资源类型：Pod/Deployment/Node/StatefulSet/DaemonSet"},
 				{Name: "resource_name", Required: true, Description: "资源名称"},
@@ -747,6 +748,11 @@ func (s *Server) handleInspectResource(ctx context.Context, args map[string]stri
 	case "Pod":
 		pod, err := s.k8sClient.CoreV1().Pods(namespace).Get(ctx, resourceName, metav1.GetOptions{})
 		if err != nil {
+			if apierrors.IsNotFound(err) {
+				// 三态区分：API 无此 Pod ≠ 查询失败。已删除（换镜像/重建）时图仍留存
+				// 快照与历史事件，返回终态结论，避免模型换参数反复重试。
+				return s.inspectDeletedPod(resourceName, namespace)
+			}
 			return "", fmt.Errorf("获取 Pod 失败: %w", err)
 		}
 		result.WriteString(fmt.Sprintf("状态: %s\n", pod.Status.Phase))
@@ -882,6 +888,47 @@ func (s *Server) handleInspectResource(ctx context.Context, args map[string]stri
 		}
 	}
 
+	return result.String(), nil
+}
+
+// inspectDeletedPod 处理 API NotFound 的 Pod：图三态判定（已删除有快照 / 图无记录），
+// 返回终态结论而非错误，消除模型「查不到就换参数重试」的触发器。
+func (s *Server) inspectDeletedPod(name, namespace string) (string, error) {
+	var result strings.Builder
+	result.WriteString(fmt.Sprintf("=== Pod/%s (namespace: %s) ===\n\n", name, namespace))
+
+	if s.diagnosisEngine == nil {
+		result.WriteString("Pod 在 K8s API 中不存在（可能已被删除或重建）。图查询不可用，无法取证。\n")
+		result.WriteString("结论：这是终态，请勿换参数或换工具重复查询此 Pod。现存副本请查其所属工作负载。\n")
+		s.logger.Info("inspect_resource pod_absent (no graph)", zap.String("pod", name), zap.String("namespace", namespace))
+		return result.String(), nil
+	}
+
+	q := s.diagnosisEngine.GetTopologyQuerier()
+	uid := q.ResolveUID("Pod", name, namespace)
+	if uid == "" {
+		result.WriteString("Pod 在 K8s API 中不存在，图中也无此 Pod 记录（可能已超出图留存期）。\n")
+		result.WriteString("结论：无法取证，这是终态，请勿换参数或换工具重复查询此 Pod。若为控制器管理的 Pod，现存副本请查其所属工作负载。\n")
+		s.logger.Info("inspect_resource pod_absent", zap.String("pod", name), zap.String("namespace", namespace))
+		return result.String(), nil
+	}
+
+	result.WriteString("**Pod 已删除**（K8s API 无此 Pod，图留存历史快照）。常见于换镜像/滚动更新后旧 Pod 被替换。\n\n")
+	if obj := q.FetchResourceDefine(uid); obj != nil {
+		if detail, _ := diagnosis_svc.PodSnapshotDetail(obj); detail != "" {
+			result.WriteString("删除前快照:\n" + detail + "\n")
+		}
+	}
+	if chain := q.QueryDeletedOwnershipChain("Pod", name, namespace); chain != nil {
+		result.WriteString("\n历史归属链（图）:\n")
+		result.WriteString(diagnosis_svc.RenderOwnershipChain(chain))
+	}
+	if events := q.QueryResourceEvents(uid, 15); len(events) > 0 {
+		result.WriteString("\n事件（图，含历史）:\n")
+		result.WriteString(diagnosis_svc.RenderEvents(events))
+	}
+	result.WriteString("\n下一步（各查一次即可，勿重复）：历史日志用 get_pod_logs_es（按原 pod 名）；现存副本状态查上述 owner 工作负载。\n")
+	s.logger.Info("inspect_resource pod_deleted_graph", zap.String("pod", name), zap.String("namespace", namespace), zap.String("uid", uid))
 	return result.String(), nil
 }
 
@@ -1543,7 +1590,8 @@ func (s *Server) handleGetPodLogs(ctx context.Context, args map[string]string) (
 	if err != nil {
 		errMsg := err.Error()
 		if strings.Contains(errMsg, "not found") || strings.Contains(errMsg, "NotFound") {
-			return "", fmt.Errorf("未找到 Pod: %s/%s", ns, pod)
+			// 终态结论而非可重试错误：Pod 已删除时 live 日志必然不存在，引导 ES 历史日志
+			return fmt.Sprintf("Pod %s/%s 在 K8s API 中不存在（可能已删除/重建），live 日志无法获取。这是终态，请勿重试本工具；历史日志请用 get_pod_logs_es（按原 pod 名，查一次即可），Pod 历史状态用 inspect_resource（自动回退图历史）。", ns, pod), nil
 		}
 		if strings.Contains(errMsg, "forbidden") || strings.Contains(errMsg, "Forbidden") || strings.Contains(errMsg, "unknown reason") {
 			hint := ""

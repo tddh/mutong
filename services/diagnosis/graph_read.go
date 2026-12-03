@@ -34,24 +34,39 @@ var imagePullWaitingReasons = map[string]bool{
 func IsImagePullReason(reason string) bool { return imagePullWaitingReasons[reason] }
 
 // QueryOwnershipChain 沿 OwnedBy 边多跳上溯（最多 3 跳），返回归属链与可修复性判定。
-// 全部走图（is_deleted:false）；图查不到时返回空链，由调用方决定是否回退 API。
+// 存活路径：全部走图（is_deleted:false）；图查不到时返回空链，由调用方决定是否回退 API。
 func (q *TopologyQuerier) QueryOwnershipChain(kind, name, namespace string) *diagnosis.OwnershipChain {
+	return q.queryOwnershipChain(kind, name, namespace, false)
+}
+
+// QueryDeletedOwnershipChain 已删除资源的历史归属链：起点与每跳 child 允许 is_deleted=true，
+// owner 侧仍要求存活——活着的 owner 才是可修复目标；owner 也已删除则链到删除边界为止。
+// 与存活路径的关键区别：查不到链时绝不判「裸 Pod」（资源已删除，无链 ≠ 无控制器）。
+func (q *TopologyQuerier) QueryDeletedOwnershipChain(kind, name, namespace string) *diagnosis.OwnershipChain {
+	return q.queryOwnershipChain(kind, name, namespace, true)
+}
+
+func (q *TopologyQuerier) queryOwnershipChain(kind, name, namespace string, includeDeletedChild bool) *diagnosis.OwnershipChain {
 	sanitizer := ngql.NewSanitizer()
 	if kind == "" || name == "" {
 		return nil
 	}
-	props := fmt.Sprintf(`kind:%s, name:%s, is_deleted:false`,
-		sanitizer.QuoteString(kind), sanitizer.QuoteString(name))
-	if namespace != "" {
-		props += fmt.Sprintf(`, name_space:%s`, sanitizer.QuoteString(namespace))
+	// MATCH 模式属性只接受 key:value，IN 是 WHERE 谓词；已删除路径直接省略
+	// is_deleted 过滤（true/false 全覆盖），owner 侧仍限定存活
+	childFilter := "is_deleted:false"
+	if includeDeletedChild {
+		childFilter = ""
 	}
 	// 逐跳上溯：每跳取 controller_type=true 的 OwnedBy 边（一个资源可能有多个 owner，
 	// 如 Pod 同时被 RS 与 Node 引用，只有 controller 才是模板归属）
 	chain := &diagnosis.OwnershipChain{}
 	curKind, curName, curNS := kind, name, namespace
-	for hop := 0; hop < 3; hop++ {
-		cp := fmt.Sprintf(`kind:%s, name:%s, is_deleted:false`,
+	for range 3 {
+		cp := fmt.Sprintf(`kind:%s, name:%s`,
 			sanitizer.QuoteString(curKind), sanitizer.QuoteString(curName))
+		if childFilter != "" {
+			cp += ", " + childFilter
+		}
 		if curNS != "" {
 			cp += fmt.Sprintf(`, name_space:%s`, sanitizer.QuoteString(curNS))
 		}
@@ -88,7 +103,11 @@ func (q *TopologyQuerier) QueryOwnershipChain(kind, name, namespace string) *dia
 	}
 
 	if len(chain.Links) == 0 {
-		chain.Reason = "无控制器归属（裸 " + kind + "）：删除/重启后不会重建，需人工处理"
+		if includeDeletedChild {
+			chain.Reason = "资源已删除且图中无存活控制器链（owner 可能也已删除或链超出留存期）：不能据此判定为裸资源，现存副本请查同名工作负载"
+		} else {
+			chain.Reason = "无控制器归属（裸 " + kind + "）：删除/重启后不会重建，需人工处理"
+		}
 		return chain
 	}
 	chain.FinalOwner = chain.Links[len(chain.Links)-1]
@@ -111,6 +130,9 @@ func (q *TopologyQuerier) QueryOwnershipChain(kind, name, namespace string) *dia
 	default:
 		chain.Reason = fmt.Sprintf("owner 为 CRD %s/%s：通用工具改不了内部模板，需修改该 CR 的 spec（由 operator reconcile）。不生成执行计划，给人工建议",
 			chain.FinalOwner.Kind, chain.FinalOwner.Name)
+	}
+	if includeDeletedChild {
+		chain.Reason = "（历史归属链，资源已删除；修复动作只作用于存活 owner）" + chain.Reason
 	}
 	return chain
 }

@@ -470,6 +470,8 @@ func (c *DiagnosisController) streamLLMResponse(session *diagnosis_svc.ChatSessi
 
 ## 回答要求
 - 基于查询结果给出具体分析，不要泛泛而谈
+- 资源 NotFound 不是错误：inspect_resource 对已删除 Pod 会返回图历史（删除前快照/历史归属链/历史事件）或「图无记录」的终态结论，禁止对同一资源换参数、换工具反复查询；Pod 已删除 ≠ 裸 Pod
+- Pod 已删除时取证各查一次：历史日志 get_pod_logs_es（按原 pod 名），现存副本查其 owner 工作负载；ES 也无记录即取证结束，如实告知用户
 - 用中文回复`
 
 		if len(ctxInfo) > 0 {
@@ -882,6 +884,8 @@ func (c *DiagnosisController) askChat(ginCtx *gin.Context) {
 
 ## 回答要求
 - 基于查询结果给出具体分析，不要泛泛而谈
+- 资源 NotFound 不是错误：inspect_resource 对已删除 Pod 会返回图历史（删除前快照/历史归属链/历史事件）或「图无记录」的终态结论，禁止对同一资源换参数、换工具反复查询；Pod 已删除 ≠ 裸 Pod
+- Pod 已删除时取证各查一次：历史日志 get_pod_logs_es（按原 pod 名），现存副本查其 owner 工作负载；ES 也无记录即取证结束，如实告知用户
 - 用中文回复`
 
 	if req.Context.ResourceKind != "" && req.Context.ResourceName != "" {
@@ -1093,6 +1097,8 @@ func (c *DiagnosisController) askChatWithEino(ginCtx *gin.Context, req askChatRe
 
 ## 回答要求
 - 基于查询结果给出具体分析，不要泛泛而谈
+- 资源 NotFound 不是错误：inspect_resource 对已删除 Pod 会返回图历史（删除前快照/历史归属链/历史事件）或「图无记录」的终态结论，禁止对同一资源换参数、换工具反复查询；Pod 已删除 ≠ 裸 Pod
+- Pod 已删除时取证各查一次：历史日志 get_pod_logs_es（按原 pod 名），现存副本查其 owner 工作负载；ES 也无记录即取证结束，如实告知用户
 - 用中文回复`
 
 	if req.Context.ResourceKind != "" && req.Context.ResourceName != "" {

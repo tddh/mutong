@@ -115,7 +115,7 @@ body {
 /* Markdown 渲染 */
 .bubble table {
   border-collapse: collapse;
-  margin: 8px 0;
+  margin: 8px 0 12px;
   font-size: 13px;
   display: block;
   max-width: 100%;
@@ -131,31 +131,63 @@ body {
 .bubble th {
   background: var(--surface-sunken);
   font-weight: 600;
+  white-space: nowrap;
 }
 .bubble h1,
-.bubble h2,
-.bubble h3,
-.bubble h4 {
-  margin: 12px 0 6px;
+.bubble h2 {
+  margin: 14px 0 8px;
   font-size: 15px;
+  font-weight: 600;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-default);
+}
+.bubble h3 {
+  margin: 12px 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.bubble h4 {
+  margin: 10px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.bubble > :first-child {
+  margin-top: 0;
 }
 .bubble code {
   background: var(--surface-sunken);
   padding: 2px 5px;
   border-radius: 3px;
   font-size: 12px;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
 }
 .bubble pre {
   background: var(--surface-sunken);
-  padding: 10px;
+  padding: 10px 12px;
   border-radius: 6px;
-  overflow-x: auto;
+  overflow: auto;
   font-size: 12px;
+  max-height: 280px;
+  margin: 6px 0 12px;
+  border: 1px solid var(--border-default);
+}
+.bubble pre code {
+  background: none;
+  padding: 0;
+  overflow-wrap: normal;
 }
 .bubble ul,
 .bubble ol {
-  padding-left: 20px;
-  margin: 4px 0;
+  padding-left: 22px;
+  margin: 6px 0 10px;
+}
+.bubble li {
+  margin: 3px 0;
+}
+.bubble li > p {
+  margin: 0 0 4px;
 }
 .bubble hr {
   border: none;
@@ -169,7 +201,7 @@ body {
   border-left: 3px solid var(--border-strong);
   padding-left: 12px;
   color: var(--text-secondary);
-  margin: 8px 0;
+  margin: 8px 0 12px;
 }
 
 .diagnosis-layout {
@@ -377,7 +409,7 @@ body {
   padding: 10px 14px;
   border-radius: 12px;
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.65;
   position: relative;
 }
 
@@ -394,9 +426,21 @@ body {
   border-bottom-left-radius: 4px;
 }
 
+.message.assistant .message-content {
+  max-width: 100%;
+}
+
 .bubble p {
-  margin: 0;
+  margin: 0 0 8px;
+}
+
+/* 用户消息是纯文本插值，保留 Shift+Enter 换行；助手侧由 marked breaks 处理 */
+.message.user .bubble p {
   white-space: pre-wrap;
+}
+
+.bubble p:last-child {
+  margin-bottom: 0;
 }
 
 .streaming-cursor {

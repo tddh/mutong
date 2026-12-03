@@ -8,10 +8,28 @@ import './diagnosis.css'
 
 marked.use({ breaks: true, gfm: true })
 
+// 中文模型常输出无空格标题（##结论），CommonMark 不认；解析前规整为 "## 结论"。
+// 跳过围栏代码块，避免改动代码内容（如 shell 注释 #comment）。
+// 流式中未闭合围栏的尾部行可能暂被规整，闭合后自动还原，无害。
+function normalizeHeadings(text) {
+  let inFence = false
+  return text
+    .split('\n')
+    .map((line) => {
+      if (/^\s*(```|~~~)/.test(line)) {
+        inFence = !inFence
+        return line
+      }
+      // (?=[^\s#]) 防止 #{1,6} 回溯把规范标题 "## x" 改成 "# # x"
+      return inFence ? line : line.replace(/^([ \t]*)(#{1,6})(?=[^\s#])/, '$1$2 ')
+    })
+    .join('\n')
+}
+
 export function renderMarkdown(text) {
   if (!text) return ''
   // LLM and alert content are untrusted; never inject raw HTML into v-html.
-  return DOMPurify.sanitize(marked.parse(text))
+  return DOMPurify.sanitize(marked.parse(normalizeHeadings(text)))
 }
 
 function buildHistory(messages) {
@@ -295,7 +313,9 @@ export const App = {
                       ttftTimer = null
                     }
                   }
-                  if (event.content.trim()) {
+                  // 不能用 trim() 过滤：纯换行 chunk（"\n\n"）会被丢弃，
+                  // 导致段落/标题结构破坏，## 粘进上一行渲染成普通文本
+                  if (event.content) {
                     tokenBuffer.push(event.content)
                     if (!flushTimer) {
                       flushTimer = setTimeout(() => flushTokens(), 30)

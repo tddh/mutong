@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"testing"
+	"time"
 
 	diagModel "gitee.com/tddh/mutong/models/diagnosis"
 	ex "gitee.com/tddh/mutong/models/executor"
@@ -19,6 +20,12 @@ func (m *MockExecutor) Execute(_ context.Context, plan ex.ExecutionPlan) (*ex.Ex
 func (m *MockExecutor) GetAuditLogs(_ context.Context, _ map[string]string) ([]ex.AuditLog, error) {
 	return []ex.AuditLog{}, nil
 }
+
+func (m *MockExecutor) CountAuditLogs(_ context.Context, _ map[string]string) (int64, error) { return 0, nil }
+
+func (m *MockExecutor) HasPendingPlan(_ string, _ time.Time) (bool, error) { return false, nil }
+
+func (m *MockExecutor) CancelPendingPlans(_ string, _ time.Time) error { return nil }
 
 func (m *MockExecutor) RecordAudit(_ context.Context, _ ex.AuditLog) error { return nil }
 

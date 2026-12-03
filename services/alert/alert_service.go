@@ -521,7 +521,9 @@ func (s *AlertService) processSingleAlert(parentCtx context.Context, a *alert_mo
 
 	// 被抑制告警不进自动诊断（对齐 external 路径语义）：降噪目标下衍生告警
 	// 不应烧 LLM/诊断队列；人工仍可对被抑制告警手动 run_diagnosis。
-	if s.autoDiagnosisPipeline != nil && !suppression.IsSuppressed {
+	// 例外：resolved 必须进管道——它不触发诊断，只负责作废该周期的待审批计划；
+	// 被抑制的 resolved 若被挡在门外，旧计划会残留并仍可被审批执行。
+	if s.autoDiagnosisPipeline != nil && (!suppression.IsSuppressed || processed.Status == "resolved") {
 		go s.autoDiagnosisPipeline.OnAlertProcessed(parentCtx, processed)
 	}
 
@@ -652,7 +654,7 @@ func (s *AlertService) ProcessExternal(ctx context.Context, alert *alert_models.
 		s.aggregator.Add(processed)
 	}
 
-	if s.autoDiagnosisPipeline != nil && !suppression.IsSuppressed {
+	if s.autoDiagnosisPipeline != nil && (!suppression.IsSuppressed || processed.Status == "resolved") {
 		s.autoDiagnosisPipeline.OnAlertProcessed(ctx, processed)
 	}
 

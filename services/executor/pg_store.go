@@ -19,6 +19,12 @@ import (
 type AuditLogStore interface {
 	Save(log ex.AuditLog) error
 	List(filters map[string]string) ([]ex.AuditLog, error)
+	// Count 按过滤条件计数（状态页等只需总数的场景，避免全量拉取）
+	Count(filters map[string]string) (int64, error)
+	// HasPendingPlan 当前告警周期（startsAt 起）是否已有未审批的待审批记录
+	HasPendingPlan(fingerprint string, startsAt time.Time) (bool, error)
+	// CancelPendingPlans 告警恢复时作废该周期的待审批记录
+	CancelPendingPlans(fingerprint string, startsAt time.Time) error
 	GetByID(id string) (*ex.AuditLog, error)
 	// UpdateResult 按计划 ID 回写执行结果（执行后验证完成时更新消息与成功标志）
 	UpdateResult(planID string, success bool, message string) error
@@ -45,6 +51,18 @@ func (m *MemoryAuditLogStore) Save(log ex.AuditLog) error {
 
 func (m *MemoryAuditLogStore) List(filters map[string]string) ([]ex.AuditLog, error) {
 	return m.inner.List(filters)
+}
+
+func (m *MemoryAuditLogStore) Count(filters map[string]string) (int64, error) {
+	return m.inner.Count(filters)
+}
+
+func (m *MemoryAuditLogStore) HasPendingPlan(fingerprint string, startsAt time.Time) (bool, error) {
+	return m.inner.HasPendingPlan(fingerprint, startsAt)
+}
+
+func (m *MemoryAuditLogStore) CancelPendingPlans(fingerprint string, startsAt time.Time) error {
+	return m.inner.CancelPendingPlans(fingerprint, startsAt)
 }
 
 func (m *MemoryAuditLogStore) GetByID(id string) (*ex.AuditLog, error) {
@@ -257,6 +275,60 @@ func (s *PostgresAuditStore) List(filters map[string]string) ([]ex.AuditLog, err
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+// Count 走 count(*)，与 List 同过滤条件，不加载行数据
+func (s *PostgresAuditStore) Count(filters map[string]string) (int64, error) {
+	var n int64
+	q := s.db.Model(&auditLogModel{})
+	if v, ok := filters["action"]; ok {
+		q = q.Where("action = ?", v)
+	}
+	if v, ok := filters["namespace"]; ok {
+		q = q.Where("namespace = ?", v)
+	}
+	if v, ok := filters["fingerprint"]; ok {
+		q = q.Where("fingerprint = ?", v)
+	}
+	err := q.Count(&n).Error
+	return n, err
+}
+
+// HasPendingPlan 走 fingerprint 索引：当前周期内有未审批、未自动执行、未作废的记录即视为已有待审批计划。
+// 以 startsAt 划界：上一故障周期残留的 pending 不阻塞新周期（进程重启后内存状态丢失，靠此兜底）。
+func (s *PostgresAuditStore) HasPendingPlan(fingerprint string, startsAt time.Time) (bool, error) {
+	if fingerprint == "" {
+		return false, nil
+	}
+	q := s.db.Model(&auditLogModel{}).
+		Where("fingerprint = ? AND approved_by = '' AND auto_executed = false AND success = false", fingerprint).
+		Where("result NOT LIKE 'cancelled:%'")
+	if !startsAt.IsZero() {
+		q = q.Where("timestamp >= ?", startsAt)
+	}
+	var n int64
+	err := q.Limit(1).Count(&n).Error
+	return n > 0, err
+}
+
+// cancelledAuditPrefix 作废前缀；审批接口据此拒绝执行
+const cancelledAuditPrefix = "cancelled:"
+
+// CancelPendingPlans 作废该 fingerprint 在 startsAt 之后产生的待审批记录
+func (s *PostgresAuditStore) CancelPendingPlans(fingerprint string, startsAt time.Time) error {
+	if fingerprint == "" {
+		return nil
+	}
+	q := s.db.Model(&auditLogModel{}).
+		Where("fingerprint = ? AND approved_by = '' AND auto_executed = false AND success = false", fingerprint).
+		Where("result = ?", "pending approval (not auto-executed)")
+	if !startsAt.IsZero() {
+		q = q.Where("timestamp >= ?", startsAt)
+	}
+	return q.Updates(map[string]interface{}{
+		"result":  cancelledAuditPrefix + "alert resolved",
+		"success": false,
+	}).Error
 }
 
 func (s *PostgresAuditStore) GetByID(id string) (*ex.AuditLog, error) {

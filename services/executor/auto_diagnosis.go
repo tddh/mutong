@@ -32,6 +32,10 @@ type AutoDiagnosisPipeline struct {
 	pgStorage     *diagEngine.PostgresStorage
 	cacheTTL      time.Duration
 	deepDiagnoser DeepDiagnoseFunc
+	// cycleMu 串行化「告警恢复作废」与「落待审批计划」：resolved 到达后不得再有该周期的 pending 落库，
+	// 否则旧计划会残留并可被审批执行。resolvedFP 记录当前已恢复的 fingerprint。
+	cycleMu     sync.Mutex
+	resolvedFP  map[string]time.Time // fingerprint → 恢复时刻；超过 resolvedFlagTTL 自动清除
 }
 
 // DeepDiagnoseFunc 调工具 Agent 对告警做深度排查，返回更完整的诊断结果；
@@ -52,6 +56,7 @@ func NewAutoDiagnosisPipeline(logger interfaces.Logger, engine *diagEngine.Engin
 		executor:   executor,
 		alertQueue: make(chan *alert_models.ProcessedAlert, 100),
 		enabled:    enabled,
+		resolvedFP: make(map[string]time.Time),
 	}
 }
 
@@ -91,6 +96,38 @@ func (p *AutoDiagnosisPipeline) OnAlertProcessed(ctx context.Context, alert *ale
 		}
 	}
 }
+
+// markResolved 记录告警恢复并作废该周期的待审批计划（返回前完成，保证之后不再有该周期 pending 落库）
+func (p *AutoDiagnosisPipeline) markResolved(alert *alert_models.ProcessedAlert) {
+	// 全程持锁：与落 pending 串行，保证不会「先放行新周期落库，再被本函数误作废」
+	p.cycleMu.Lock()
+	defer p.cycleMu.Unlock()
+	now := time.Now()
+	// 顺带清理过期标记：恢复后不再复发的 fingerprint 不会永久累积
+	for fp, at := range p.resolvedFP {
+		if now.Sub(at) > resolvedFlagTTL {
+			delete(p.resolvedFP, fp)
+		}
+	}
+	p.resolvedFP[alert.Fingerprint] = now
+	if exec := p.getExecutor(); exec != nil {
+		if err := exec.CancelPendingPlans(alert.Fingerprint, alert.StartsAt); err != nil && p.logger != nil {
+			p.logger.Warn("Auto-diagnosis failed to cancel pending plans on resolve",
+				zap.String("fingerprint", alert.Fingerprint), zap.Error(err))
+		}
+	}
+}
+
+// markFiring 新故障周期开始：清除恢复标记
+func (p *AutoDiagnosisPipeline) markFiring(alert *alert_models.ProcessedAlert) {
+	p.cycleMu.Lock()
+	delete(p.resolvedFP, alert.Fingerprint)
+	p.cycleMu.Unlock()
+}
+
+// resolvedFlagTTL 恢复标记保留时长：只需覆盖在途诊断的最长时间（含 LLM 深度排查），
+// 之后靠 DB 的 startsAt 周期边界兜底。
+const resolvedFlagTTL = 30 * time.Minute
 
 // ShouldAutoDiagnose determines if the given alert should trigger auto-diagnosis
 func (p *AutoDiagnosisPipeline) ShouldAutoDiagnose(alert *alert_models.ProcessedAlert) bool {
@@ -160,7 +197,12 @@ func (p *AutoDiagnosisPipeline) processAlert(ctx context.Context, alert *alert_m
 	if alert == nil {
 		return
 	}
-	// Should we diagnose this alert?
+	// 告警恢复：作废该周期待审批计划，不进诊断（resolved 必须先于 ShouldAutoDiagnose 的 firing 门槛处理）
+	if alert.Status == "resolved" {
+		p.markResolved(alert)
+		return
+	}
+	p.markFiring(alert)
 	if !p.ShouldAutoDiagnose(alert) {
 		return
 	}
@@ -238,25 +280,34 @@ func (p *AutoDiagnosisPipeline) processAlert(ctx context.Context, alert *alert_m
 					p.logger.Warn("Auto-diagnosis cannot execute: executor not configured", zap.String("plan_id", plan.ID))
 				}
 			}
+	} else {
+		if exec != nil {
+			// AM 对持续 firing 的告警每 10s~4h 重发，每次重发都走到这里；
+			// 同一故障周期已有待审批计划时不重复落审计（2026-10-04 曾因此刷出 58.9 万条 pending 记录）。
+			// 与 markResolved 共用 cycleMu：诊断在途期间告警恢复，这里要么在作废前落库（随后被作废），
+			// 要么看到恢复标记直接放弃，不会产生「恢复后才落库」的孤儿计划。
+			p.cycleMu.Lock()
+			defer p.cycleMu.Unlock()
+			if shouldSkipPending(!p.resolvedFP[alert.Fingerprint].IsZero(), exec, alert) {
+				return
+			}
+			audit := ex.AuditLog{
+				ID:           generateAuditID(),
+				Plan:         *plan,
+				Result:       ex.ExecutionResult{Success: false, Message: "pending approval (not auto-executed)", Timestamp: time.Now()},
+				AutoExecuted: false,
+				ApprovedBy:   "",
+				Timestamp:    time.Now(),
+			}
+			if err := exec.RecordAudit(ctx, audit); err != nil && p.logger != nil {
+				p.logger.Warn("Auto-diagnosis failed to record pending plan", zap.String("plan_id", plan.ID), zap.Error(err))
+			}
 		} else {
-			if exec != nil {
-				audit := ex.AuditLog{
-					ID:           generateAuditID(),
-					Plan:         *plan,
-					Result:       ex.ExecutionResult{Success: false, Message: "pending approval (not auto-executed)", Timestamp: time.Now()},
-					AutoExecuted: false,
-					ApprovedBy:   "",
-					Timestamp:    time.Now(),
-				}
-				if err := exec.RecordAudit(ctx, audit); err != nil && p.logger != nil {
-					p.logger.Warn("Auto-diagnosis failed to record pending plan", zap.String("plan_id", plan.ID), zap.Error(err))
-				}
-			} else {
-				if p.logger != nil {
-					p.logger.Info("Auto-diagnosis produced remediation plan but manual approval required", zap.String("plan_id", plan.ID))
-				}
+			if p.logger != nil {
+				p.logger.Info("Auto-diagnosis produced remediation plan but manual approval required", zap.String("plan_id", plan.ID))
 			}
 		}
+	}
 	}()
 }
 
@@ -272,4 +323,14 @@ func maxRootCauseConfidence(res *diagnosisPkg.DiagnosisResult) float64 {
 		}
 	}
 	return m
+}
+
+// shouldSkipPending 落待审批计划前的判定：告警已恢复，或同一故障周期已有待审批计划。
+// 查重出错时保守放行（宁可多一条 pending 也不丢计划，由 HasPendingPlan 的索引查询保证低错误率）。
+func shouldSkipPending(resolved bool, exec interfaces.Executor, alert *alert_models.ProcessedAlert) bool {
+	if resolved {
+		return true
+	}
+	pending, err := exec.HasPendingPlan(alert.Fingerprint, alert.StartsAt)
+	return err == nil && pending
 }

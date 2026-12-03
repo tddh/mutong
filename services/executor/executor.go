@@ -88,10 +88,57 @@ func (m *memoryAuditStore) List(filters map[string]string) ([]ex.AuditLog, error
 	return out, nil
 }
 
-func (m *memoryAuditStore) Count() int {
+func (m *memoryAuditStore) Count(filters map[string]string) (int64, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return len(m.logs)
+	var n int64
+	for _, a := range m.logs {
+		if len(filters) == 0 || matchesAuditLog(a, filters) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// isPendingAudit 待审批判定：未审批、未自动执行、未成功、未作废
+func isPendingAudit(a ex.AuditLog) bool {
+	return a.ApprovedBy == "" && !a.AutoExecuted && !a.Result.Success &&
+		!strings.HasPrefix(a.Result.Message, cancelledAuditPrefix)
+}
+
+func (m *memoryAuditStore) HasPendingPlan(fingerprint string, startsAt time.Time) (bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, a := range m.logs {
+		if a.Plan.Fingerprint != fingerprint || !isPendingAudit(a) {
+			continue
+		}
+		if !startsAt.IsZero() && a.Timestamp.Before(startsAt) {
+			continue
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func (m *memoryAuditStore) CancelPendingPlans(fingerprint string, startsAt time.Time) error {
+	if fingerprint == "" {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.logs {
+		a := &m.logs[i]
+		if a.Plan.Fingerprint != fingerprint || !isPendingAudit(*a) {
+			continue
+		}
+		if !startsAt.IsZero() && a.Timestamp.Before(startsAt) {
+			continue
+		}
+		a.Result.Message = cancelledAuditPrefix + "alert resolved"
+		a.Result.Success = false
+	}
+	return nil
 }
 
 func (m *memoryAuditStore) UpdateResult(planID string, success bool, message string) error {
@@ -440,6 +487,21 @@ func (e *K8sExecutor) SetAutoMode(auto bool) {
 
 func (e *K8sExecutor) GetAuditLogs(ctx context.Context, filters map[string]string) ([]ex.AuditLog, error) {
 	return e.auditStore.List(filters)
+}
+
+// CountAuditLogs 按过滤条件计数（不加载行）
+func (e *K8sExecutor) CountAuditLogs(ctx context.Context, filters map[string]string) (int64, error) {
+	return e.auditStore.Count(filters)
+}
+
+// HasPendingPlan 当前告警周期是否已有待审批计划
+func (e *K8sExecutor) HasPendingPlan(fingerprint string, startsAt time.Time) (bool, error) {
+	return e.auditStore.HasPendingPlan(fingerprint, startsAt)
+}
+
+// CancelPendingPlans 作废该周期的待审批计划
+func (e *K8sExecutor) CancelPendingPlans(fingerprint string, startsAt time.Time) error {
+	return e.auditStore.CancelPendingPlans(fingerprint, startsAt)
 }
 
 // GetAuditLogByID 按审计记录 ID 查询单条记录

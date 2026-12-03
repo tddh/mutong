@@ -126,6 +126,11 @@ func (c *ExecutorController) approveAudit(ctx *gin.Context) {
 		ctx.JSON(http.StatusConflict, gin.H{"error": "该计划已执行成功，无需审批"})
 		return
 	}
+	// 告警已恢复时待审批计划被作废（cancelled: 前缀）：基于过期上下文，不得再执行
+	if strings.HasPrefix(auditLog.Result.Message, "cancelled:") {
+		ctx.JSON(http.StatusConflict, gin.H{"error": "该计划已作废（告警已恢复），不可审批执行"})
+		return
+	}
 	if auditLog.ApprovedBy != "" {
 		ctx.JSON(http.StatusConflict, gin.H{"error": "该计划已被审批: " + auditLog.ApprovedBy})
 		return
@@ -183,11 +188,11 @@ func (c *ExecutorController) status(ctx *gin.Context) {
 		}
 	}
 	autoMode := c.exec.IsAutoMode()
-	logs, _ := c.exec.GetAuditLogs(ctx.Request.Context(), map[string]string{})
+	count, _ := c.exec.CountAuditLogs(ctx.Request.Context(), map[string]string{})
 	ctx.JSON(http.StatusOK, gin.H{
 		"enabled":       enabled,
 		"autoMode":      autoMode,
-		"auditLogCount": len(logs),
+		"auditLogCount": count,
 		"auditLogType":  auditLogType,
 	})
 }

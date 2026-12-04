@@ -12,6 +12,9 @@
 - 告警详情修复状态徽章（`view/src/utils/remediation-status.js`）：只读聚合执行审计派生（待审批/已验证/就绪待确认/失败），不改告警状态机
 - 复盘向量检索链补全：混合检索新增语义召回路（诊断管道以 alertname+summary 转向量检索，新告警无复盘源向量也能命中历史案例）；可选 rerank 精排（`diagnosis.llm.rerank`，DashScope 原生 text-rerank API，未启用/失败自动退化融合排序）；启动后 `BackfillEmbeddings` 异步补齐存量空向量
 - 抑制计数按 fingerprint 去重（`AlertService.markSuppressed`）：AM 重发同一被抑制告警只计一次/落一条审计，恢复后再抑制计新事件；指标 series 启动预发布（gauge 从存储读真实值、counter 0 增量预创建），重启后无事件期间面板不再 No data
+- 监控 P1 埋点（对标 Keep/HolmesGPT/Robusta/Alertmanager，方案见 `docs/metrics-p1-implementation-plan.md`）：`alerts_processed_total` 与 `alerts_process_errors_total{stage}`（处理完成/降级失败面，stage 封闭枚举）；`webhook_invalid_total{reason}`（IP 白名单/签名/重放/超限/解析/外部鉴权六类拒绝计数，controllers 拒绝分支接线）；界面 AI 对话 `diagnosis_total{path="chat"}` + `diagnosis_duration_seconds{path="chat"}`（HTTP 与 eino 两条 provider 分支出口 defer，不记 confidence 防污染直方图）；`topology_sync_errors_total` / `topology_sync_duration_seconds`（ForceSyncResources 每轮口径）；`executor_pending_plans` gauge（AuditLogStore 新增 CountPending，memory/PG 双实现，30s 刷新，启动即 0）。全部 CounterVec 封闭枚举启动预创建零值序列；新增 8 个单测用例
+- 监控 P0 配置（零代码）：vmagent 抓取 target 修正为 `10.225.14.82:8888`；vmalert 规则 4→7（新增 MutongHighMemory / MutongGoroutineLeak / MutongEnrichmentDegraded 自监控规则，`deploy/logging/vmalert-rules.yaml`）；Grafana 看板 v5（25 面板）新增告警流水线 row 4 面板与拓扑同步失败/耗时面板，内存面板加 2GiB 阈值线
+- 历史待审批残留清理（2026-12-04，数据运维）：`executor_pending_plans` 上线即 1413，核查确认全部产生于 12-03 去重/作废机制上线前（09-01~12-01，对应告警均已恢复或无告警行）；事务内批量置 `cancelled:historical pending cleanup 20261204` 前缀作废（UPDATE 1413，未删行），DB/metrics/VM 三方对账归零，原值备份可回滚
 
 ### Fixed
 
@@ -205,7 +208,7 @@
 - 巡检历史前端页面（列表/详情/对比/趋势分析）
 - 指标覆盖率扩展：StatefulSet/DaemonSet/Service 全链路指标支持
 - Swagger API 文档生成（swaggo 集成，`just swagger`）
-- LLM Token 追踪：TokenTrackingChatModel 包装器，记录每次 LLM 调用 token + 日志 + Prometheus
+- LLM Token 追踪：TokenTrackingChatModel 包装器，记录每次 LLM 调用 token + 日志（仅 eino 路径；Prometheus 出口未实现，见监控 P2 规划）
 - 配置启动校验（必填字段 validate）
 - 拓扑页侧边栏资源类型筛选控件
 - 健康检查增加 NebulaGraph 连通性（SHOW SPACES）

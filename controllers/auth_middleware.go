@@ -12,6 +12,7 @@ import (
 
 	"gitee.com/tddh/mutong/models"
 	"gitee.com/tddh/mutong/services/auth"
+	alertsvc "gitee.com/tddh/mutong/services/alert"
 	"github.com/gin-gonic/gin"
 	"github.com/ory/fosite"
 	"go.uber.org/zap"
@@ -31,6 +32,7 @@ func AuthMiddleware(logger *zap.Logger) gin.HandlerFunc {
 				if !isTrustedIP(remoteIP, webhookIPs) {
 					logger.Warn("Webhook from untrusted IP",
 						zap.String("remote_addr", remoteIP))
+					alertsvc.RecordWebhookInvalid("untrusted_ip")
 					ctx.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden: untrusted source"})
 					return
 				}

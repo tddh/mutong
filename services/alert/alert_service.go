@@ -399,6 +399,7 @@ func (s *AlertService) Process(ctx context.Context, payload *alert_models.Webhoo
 						zap.Int("index", idx),
 						zap.String("fingerprint", alert.Fingerprint),
 						zap.Any("panic", r))
+					s.metrics.RecordProcessError("panic")
 					results <- singleAlertResult{
 						index: idx,
 						alert: &alert_models.ProcessedAlert{
@@ -463,6 +464,7 @@ func (s *AlertService) processSingleAlert(parentCtx context.Context, a *alert_mo
 			Namespace:    a.Labels["namespace"],
 		}
 		s.metrics.RecordEnrichmentDegraded(a.Fingerprint)
+		s.metrics.RecordProcessError("enrich")
 	}
 
 	suppression, err := s.suppressor.CheckSuppression(parentCtx, enriched)
@@ -470,6 +472,7 @@ func (s *AlertService) processSingleAlert(parentCtx context.Context, a *alert_mo
 		s.logger.Error("Failed to check suppression",
 			zap.String("fingerprint", a.Fingerprint),
 			zap.Error(err))
+		s.metrics.RecordProcessError("suppress")
 		suppression = &alert_models.SuppressionResult{IsSuppressed: false}
 	}
 
@@ -485,6 +488,7 @@ func (s *AlertService) processSingleAlert(parentCtx context.Context, a *alert_mo
 		s.logger.Error("Failed to route alert",
 			zap.String("fingerprint", a.Fingerprint),
 			zap.Error(err))
+		s.metrics.RecordProcessError("route")
 		routing = &alert_models.RoutingResult{Receiver: "default"}
 	}
 
@@ -498,6 +502,7 @@ func (s *AlertService) processSingleAlert(parentCtx context.Context, a *alert_mo
 		s.logger.Error("Failed to save alert",
 			zap.String("fingerprint", a.Fingerprint),
 			zap.Error(err))
+		s.metrics.RecordProcessError("save")
 	}
 
 	// 聚合只收纳未被抑制的 firing 告警：被抑制/已恢复告警进入分组会把降噪掉的噪声重新带回通知
@@ -510,6 +515,7 @@ func (s *AlertService) processSingleAlert(parentCtx context.Context, a *alert_mo
 			s.logger.Error("Failed to notify alert",
 				zap.String("fingerprint", a.Fingerprint),
 				zap.Error(err))
+			s.metrics.RecordProcessError("notify")
 		} else {
 			s.metrics.RecordNotified(routing.NotifyChannel)
 		}
@@ -528,6 +534,7 @@ func (s *AlertService) processSingleAlert(parentCtx context.Context, a *alert_mo
 	}
 
 	s.metrics.RecordProcessingDuration(start, suppression.IsSuppressed)
+	s.metrics.RecordProcessed()
 
 	if s.db != nil {
 		go func() {
@@ -606,6 +613,7 @@ func (s *AlertService) ProcessExternal(ctx context.Context, alert *alert_models.
 		result, err := s.suppressor.CheckSuppression(ctx, enriched)
 		if err != nil {
 			s.logger.Warn("External alert suppression check failed", zap.Error(err))
+			s.metrics.RecordProcessError("suppress")
 		}
 		suppression = *result
 	}
@@ -615,6 +623,7 @@ func (s *AlertService) ProcessExternal(ctx context.Context, alert *alert_models.
 		result, err := s.router.Route(ctx, enriched)
 		if err != nil {
 			s.logger.Warn("External alert routing failed", zap.Error(err))
+			s.metrics.RecordProcessError("route")
 		}
 		routing = *result
 	}
@@ -629,6 +638,7 @@ func (s *AlertService) ProcessExternal(ctx context.Context, alert *alert_models.
 	if s.storage != nil {
 		if err := s.storage.Save(ctx, processed); err != nil {
 			s.logger.Error("Failed to save external alert", zap.Error(err))
+			s.metrics.RecordProcessError("save")
 		}
 	}
 
@@ -637,6 +647,7 @@ func (s *AlertService) ProcessExternal(ctx context.Context, alert *alert_models.
 	if !suppression.IsSuppressed && s.notifier != nil {
 		if err := s.notifier.Notify(ctx, processed); err != nil {
 			s.logger.Error("Failed to notify external alert", zap.Error(err))
+			s.metrics.RecordProcessError("notify")
 		} else {
 			s.metrics.RecordNotified(alert.Status)
 		}
@@ -657,6 +668,7 @@ func (s *AlertService) ProcessExternal(ctx context.Context, alert *alert_models.
 	if s.autoDiagnosisPipeline != nil && (!suppression.IsSuppressed || processed.Status == "resolved") {
 		s.autoDiagnosisPipeline.OnAlertProcessed(ctx, processed)
 	}
+	s.metrics.RecordProcessed()
 
 	s.logger.Info("External alert processed successfully",
 		zap.String("source", source.Name),

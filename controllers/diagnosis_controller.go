@@ -915,6 +915,8 @@ func (c *DiagnosisController) askChat(ginCtx *gin.Context) {
 	defer outerCancel()
 
 	toolsUsed := make(map[string]gin.H)
+	chatStart := time.Now()
+	defer func() { diagnosis_svc.RecordChatCompletion(time.Since(chatStart)) }()
 
 	for round := 0; round < 5; round++ {
 		var roundMu sync.Mutex
@@ -1189,6 +1191,7 @@ func (c *DiagnosisController) askChatWithEino(ginCtx *gin.Context, req askChatRe
 
 	toolCallCount := 0
 	startTime := time.Now()
+	defer func() { diagnosis_svc.RecordChatCompletion(time.Since(startTime)) }()
 	var assistantText strings.Builder
 
 	// 保活：首步 LLM 可能静默 1 分钟以上，前端有 15s 首 token / 60s 空闲超时会误断连。

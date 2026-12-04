@@ -8,7 +8,7 @@ scrape_configs:
   - job_name: 'mutong'
     metrics_path: /metrics
     static_configs:
-      - targets: ['127.0.0.1:8888']
+      - targets: ['10.225.14.82:8888']
         labels:
           instance: 'mutong-tf001'
           service: 'mutong'

@@ -1,22 +1,34 @@
 {
   "uid": "mutong-self",
   "title": "Mutong 自身监控",
-  "tags": ["mutong", "aiops"],
+  "tags": [
+    "mutong",
+    "aiops"
+  ],
   "timezone": "browser",
   "schemaVersion": 39,
   "editable": true,
   "refresh": "1m",
-  "time": { "from": "now-6h", "to": "now" },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
   "templating": {
     "list": [
       {
         "name": "instance",
         "type": "query",
-        "datasource": { "type": "prometheus", "uid": "af34eydtozbb4c" },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "af34eydtozbb4c"
+        },
         "query": "label_values(up{job=\"mutong\"}, instance)",
         "refresh": 1,
         "includeAll": false,
-        "current": { "text": "mutong-tf001", "value": "mutong-tf001" }
+        "current": {
+          "text": "mutong-tf001",
+          "value": "mutong-tf001"
+        }
       }
     ]
   },
@@ -25,7 +37,12 @@
       "id": 1,
       "type": "row",
       "title": "存活与资源",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
       "collapsed": false,
       "panels": []
     },
@@ -33,99 +50,695 @@
       "id": 2,
       "type": "stat",
       "title": "存活",
-      "datasource": { "type": "prometheus", "uid": "af34eydtozbb4c" },
-      "gridPos": { "h": 4, "w": 3, "x": 0, "y": 1 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 0,
+        "y": 1
+      },
       "targets": [
-        { "refId": "A", "expr": "up{job=\"mutong\",instance=~\"$instance\"}", "instant": true }
+        {
+          "refId": "A",
+          "expr": "up{job=\"mutong\",instance=~\"$instance\"}",
+          "instant": true
+        }
       ],
       "fieldConfig": {
         "defaults": {
           "mappings": [
-            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "DOWN",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "UP",
+                  "color": "green"
+                }
+              }
+            }
           ],
-          "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "green", "value": 1 } ] }
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
         },
         "overrides": []
       },
-      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } }
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
     {
       "id": 3,
       "type": "stat",
       "title": "活跃告警",
-      "datasource": { "type": "prometheus", "uid": "af34eydtozbb4c" },
-      "gridPos": { "h": 4, "w": 3, "x": 3, "y": 1 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 3,
+        "y": 1
+      },
       "targets": [
-        { "refId": "A", "expr": "sum(alerts_active{instance=~\"$instance\",status=\"firing\"})", "instant": true }
+        {
+          "refId": "A",
+          "expr": "sum(alerts_active{instance=~\"$instance\",status=\"firing\"})",
+          "instant": true
+        }
       ],
       "fieldConfig": {
         "defaults": {
-          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "yellow", "value": 1 }, { "color": "red", "value": 20 } ] }
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 20
+              }
+            ]
+          }
         },
         "overrides": []
       },
-      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } }
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
     {
       "id": 4,
       "type": "stat",
       "title": "富化降级速率 (/min)",
-      "datasource": { "type": "prometheus", "uid": "af34eydtozbb4c" },
-      "gridPos": { "h": 4, "w": 3, "x": 6, "y": 1 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 6,
+        "y": 1
+      },
       "targets": [
-        { "refId": "A", "expr": "sum(rate(alert_enrichment_degraded_total{instance=~\"$instance\"}[10m])) * 60", "instant": true }
+        {
+          "refId": "A",
+          "expr": "sum(rate(alert_enrichment_degraded_total{instance=~\"$instance\"}[10m])) * 60",
+          "instant": true
+        }
       ],
       "fieldConfig": {
         "defaults": {
           "decimals": 2,
-          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "yellow", "value": 1 } ] }
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              }
+            ]
+          }
         },
         "overrides": []
       },
-      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } }
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
     {
       "id": 5,
       "type": "stat",
       "title": "Goroutines",
-      "datasource": { "type": "prometheus", "uid": "af34eydtozbb4c" },
-      "gridPos": { "h": 4, "w": 3, "x": 9, "y": 1 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 9,
+        "y": 1
+      },
       "targets": [
-        { "refId": "A", "expr": "go_goroutines{job=\"mutong\",instance=~\"$instance\"}", "instant": true }
+        {
+          "refId": "A",
+          "expr": "go_goroutines{job=\"mutong\",instance=~\"$instance\"}",
+          "instant": true
+        }
       ],
-      "fieldConfig": { "defaults": { "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "yellow", "value": 2000 } ] } }, "overrides": [] },
-      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } }
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 2000
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
     {
       "id": 6,
       "type": "timeseries",
       "title": "内存 (heap in use / RSS)",
-      "datasource": { "type": "prometheus", "uid": "af34eydtozbb4c" },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 1 },
+      "description": "红色阈值 2GiB 与 vmalert 规则 MutongHighMemory（for 10m）同值。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 12,
+        "y": 1
+      },
       "targets": [
-        { "refId": "A", "expr": "go_memstats_heap_inuse_bytes{job=\"mutong\",instance=~\"$instance\"}", "legendFormat": "heap in use" },
-        { "refId": "B", "expr": "process_resident_memory_bytes{job=\"mutong\",instance=~\"$instance\"}", "legendFormat": "RSS" }
+        {
+          "refId": "A",
+          "expr": "go_memstats_heap_inuse_bytes{job=\"mutong\",instance=~\"$instance\"}",
+          "legendFormat": "heap in use"
+        },
+        {
+          "refId": "B",
+          "expr": "process_resident_memory_bytes{job=\"mutong\",instance=~\"$instance\"}",
+          "legendFormat": "RSS"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "bytes", "custom": { "fillOpacity": 10 } }, "overrides": [] },
-      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "fillOpacity": 10,
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 2147483648
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     },
     {
       "id": 7,
       "type": "timeseries",
       "title": "GC 暂停 (rate)",
-      "datasource": { "type": "prometheus", "uid": "af34eydtozbb4c" },
-      "gridPos": { "h": 4, "w": 12, "x": 0, "y": 5 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
       "targets": [
-        { "refId": "A", "expr": "rate(go_gc_duration_seconds_sum{job=\"mutong\",instance=~\"$instance\"}[5m])", "legendFormat": "gc seconds/s" }
+        {
+          "refId": "A",
+          "expr": "rate(go_gc_duration_seconds_sum{job=\"mutong\",instance=~\"$instance\"}[5m])",
+          "legendFormat": "gc seconds/s"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "s", "custom": { "fillOpacity": 10 } }, "overrides": [] },
-      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 16,
+      "type": "row",
+      "title": "告警流水线",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "告警接收速率 (按 status)",
+      "description": "alerts_received_total 按 webhook 入站状态计数；进程重启后归零属正常。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(alerts_received_total{instance=~\"$instance\"}[10m])) by (status) * 60",
+          "legendFormat": "{{status}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqpm",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "告警抑制速率 (按 reason)",
+      "description": "alerts_suppressed_total{reason}，与 inhibition_records 去重/抑制口径一致。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 6,
+        "y": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(alerts_suppressed_total{instance=~\"$instance\"}[10m])) by (reason) * 60",
+          "legendFormat": "{{reason}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqpm",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "告警处理耗时 (p50/p90 按 suppressed)",
+      "description": "alert_processing_duration_seconds 为 HistogramVec（惰性序列）：重启后无告警事件期间 No data 属预期，首个事件后出数。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum(rate(alert_processing_duration_seconds_bucket{instance=~\"$instance\"}[10m])) by (le, suppressed))",
+          "legendFormat": "p50 {{suppressed}}"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.9, sum(rate(alert_processing_duration_seconds_bucket{instance=~\"$instance\"}[10m])) by (le, suppressed))",
+          "legendFormat": "p90 {{suppressed}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "告警批处理延迟 (p50/p90)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum(rate(alert_batch_processing_latency_seconds_bucket{instance=~\"$instance\"}[10m])) by (le))",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.9, sum(rate(alert_batch_processing_latency_seconds_bucket{instance=~\"$instance\"}[10m])) by (le))",
+          "legendFormat": "p90"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "处理完成 vs 失败",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "description": "P1 新指标。errors 为「降级继续」的阶段失败（enrich/suppress/route/save/notify/panic），非处理中断；processed 与 received 差额=panic 丢弃。",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 18
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(alerts_processed_total{instance=~\"$instance\"}[10m])) * 60",
+          "legendFormat": "processed"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(alerts_process_errors_total{instance=~\"$instance\"}[10m])) by (stage) * 60",
+          "legendFormat": "{{stage}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Webhook 非法请求",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "description": "P1 新指标。六类拒绝：untrusted_ip/bad_signature/replay/body_too_large/bad_payload/external_unauthorized。",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 6,
+        "y": 18
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(webhook_invalid_total{instance=~\"$instance\"}[10m])) by (reason) * 60",
+          "legendFormat": "{{reason}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "stat",
+      "title": "待审批计划",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "description": "P1 新指标 executor_pending_plans：当前待人工审批的执行计划数（30s 刷新）。",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 18
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "executor_pending_plans{instance=~\"$instance\"}",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "告警接收 vs 处理完成 (累计差额)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "description": "差额=panic 丢弃条数（进程生命周期口径）；持续增大说明 worker panic，需查日志。",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 18
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(alerts_received_total{instance=~\"$instance\"}) - sum(alerts_processed_total{instance=~\"$instance\"})",
+          "legendFormat": "received-processed"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     },
     {
       "id": 8,
       "type": "row",
       "title": "诊断",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 9 },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 26
+      },
       "collapsed": false,
       "panels": []
     },
@@ -133,46 +746,186 @@
       "id": 9,
       "type": "timeseries",
       "title": "诊断速率 (按 path)",
-      "description": "来自告警驱动的自动诊断引擎 (engine.go)。界面 AI 对话路径暂无埋点，此图不含对话量。",
-      "datasource": { "type": "prometheus", "uid": "af34eydtozbb4c" },
-      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 10 },
+      "description": "告警驱动引擎（llm/rule）+ 界面 AI 对话（chat，P1 已埋点，两条 provider 分支均覆盖）。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 27
+      },
       "targets": [
-        { "refId": "A", "expr": "sum(rate(diagnosis_total{instance=~\"$instance\"}[10m])) by (path) * 60", "legendFormat": "{{path}}" }
+        {
+          "refId": "A",
+          "expr": "sum(rate(diagnosis_total{instance=~\"$instance\"}[10m])) by (path) * 60",
+          "legendFormat": "{{path}}"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "reqpm", "custom": { "fillOpacity": 10 } }, "overrides": [] },
-      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqpm",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     },
     {
       "id": 10,
       "type": "timeseries",
-      "title": "LLM 降级速率 (success/failed)",
-      "description": "llm_fallback_total 仅在自动诊断引擎触发；界面 AI 对话暂无埋点。",
-      "datasource": { "type": "prometheus", "uid": "af34eydtozbb4c" },
-      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 10 },
+      "title": "LLM 调用结果速率 (success/failed)",
+      "description": "llm_fallback_total 实际计自动诊断引擎的 LLM 调用成败（成功也计 success），并非仅降级；指标名保留以延续历史序列。界面 AI 对话暂无埋点。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 6,
+        "y": 27
+      },
       "targets": [
-        { "refId": "A", "expr": "sum(rate(llm_fallback_total{instance=~\"$instance\"}[10m])) by (result) * 60", "legendFormat": "{{result}}" }
+        {
+          "refId": "A",
+          "expr": "sum(rate(llm_fallback_total{instance=~\"$instance\"}[10m])) by (result) * 60",
+          "legendFormat": "{{result}}"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "reqpm", "custom": { "fillOpacity": 10 } }, "overrides": [] },
-      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqpm",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     },
     {
       "id": 11,
       "type": "timeseries",
       "title": "诊断置信度分布 (histogram 分位)",
-      "datasource": { "type": "prometheus", "uid": "af34eydtozbb4c" },
-      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 10 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 27
+      },
       "targets": [
-        { "refId": "A", "expr": "histogram_quantile(0.5, sum(rate(diagnosis_confidence_bucket{instance=~\"$instance\"}[30m])) by (le))", "legendFormat": "p50" },
-        { "refId": "B", "expr": "histogram_quantile(0.9, sum(rate(diagnosis_confidence_bucket{instance=~\"$instance\"}[30m])) by (le))", "legendFormat": "p90" }
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum(rate(diagnosis_confidence_bucket{instance=~\"$instance\"}[30m])) by (le))",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.9, sum(rate(diagnosis_confidence_bucket{instance=~\"$instance\"}[30m])) by (le))",
+          "legendFormat": "p90"
+        }
       ],
-      "fieldConfig": { "defaults": { "min": 0, "max": 1, "custom": { "fillOpacity": 10 } }, "overrides": [] },
-      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "诊断耗时 (p50/p90 按 path)",
+      "description": "diagnosis_duration_seconds 为 HistogramVec（惰性序列）：重启后无诊断事件期间 No data 属预期，首个事件后出数。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 27
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum(rate(diagnosis_duration_seconds_bucket{instance=~\"$instance\"}[30m])) by (le, path))",
+          "legendFormat": "p50 {{path}}"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.9, sum(rate(diagnosis_duration_seconds_bucket{instance=~\"$instance\"}[30m])) by (le, path))",
+          "legendFormat": "p90 {{path}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     },
     {
       "id": 12,
       "type": "row",
       "title": "拓扑与缓存",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 18 },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 35
+      },
       "collapsed": false,
       "panels": []
     },
@@ -180,40 +933,137 @@
       "id": 13,
       "type": "timeseries",
       "title": "拓扑快照规模 (均值)",
-      "datasource": { "type": "prometheus", "uid": "af34eydtozbb4c" },
-      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 19 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 36
+      },
       "targets": [
-        { "refId": "A", "expr": "rate(topology_nodes_count_sum{instance=~\"$instance\"}[30m]) / rate(topology_nodes_count_count{instance=~\"$instance\"}[30m])", "legendFormat": "nodes 均值" },
-        { "refId": "B", "expr": "rate(topology_edges_count_sum{instance=~\"$instance\"}[30m]) / rate(topology_edges_count_count{instance=~\"$instance\"}[30m])", "legendFormat": "edges 均值" }
+        {
+          "refId": "A",
+          "expr": "rate(topology_nodes_count_sum{instance=~\"$instance\"}[30m]) / rate(topology_nodes_count_count{instance=~\"$instance\"}[30m])",
+          "legendFormat": "nodes 均值"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(topology_edges_count_sum{instance=~\"$instance\"}[30m]) / rate(topology_edges_count_count{instance=~\"$instance\"}[30m])",
+          "legendFormat": "edges 均值"
+        }
       ],
-      "fieldConfig": { "defaults": { "custom": { "fillOpacity": 10 } }, "overrides": [] },
-      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     },
     {
       "id": 14,
       "type": "timeseries",
       "title": "拓扑缓存命中率",
-      "datasource": { "type": "prometheus", "uid": "af34eydtozbb4c" },
-      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 19 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 36
+      },
       "targets": [
-        { "refId": "A", "expr": "rate(topology_cache_hits_total{instance=~\"$instance\"}[10m]) / (rate(topology_cache_hits_total{instance=~\"$instance\"}[10m]) + rate(topology_cache_misses_total{instance=~\"$instance\"}[10m]))", "legendFormat": "topology" },
-        { "refId": "B", "expr": "rate(mcp_topology_cache_hits_total{instance=~\"$instance\"}[10m]) / (rate(mcp_topology_cache_hits_total{instance=~\"$instance\"}[10m]) + rate(mcp_topology_cache_misses_total{instance=~\"$instance\"}[10m]))", "legendFormat": "mcp topology" }
+        {
+          "refId": "A",
+          "expr": "rate(topology_cache_hits_total{instance=~\"$instance\"}[10m]) / (rate(topology_cache_hits_total{instance=~\"$instance\"}[10m]) + rate(topology_cache_misses_total{instance=~\"$instance\"}[10m]))",
+          "legendFormat": "topology"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(mcp_topology_cache_hits_total{instance=~\"$instance\"}[10m]) / (rate(mcp_topology_cache_hits_total{instance=~\"$instance\"}[10m]) + rate(mcp_topology_cache_misses_total{instance=~\"$instance\"}[10m]))",
+          "legendFormat": "mcp topology"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "custom": { "fillOpacity": 10 } }, "overrides": [] },
-      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     },
     {
-      "id": 15,
+      "id": 25,
       "type": "timeseries",
-      "title": "告警批处理延迟 (p50/p90)",
-      "datasource": { "type": "prometheus", "uid": "af34eydtozbb4c" },
-      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 19 },
+      "title": "拓扑同步失败 / 耗时",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "description": "P1 新指标。ForceSyncResources 每轮口径；informer 未就绪的启动中止不计 errors；单条写边失败不在此指标（P2 另立）。",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 44
+      },
       "targets": [
-        { "refId": "A", "expr": "histogram_quantile(0.5, sum(rate(alert_batch_processing_latency_seconds_bucket{instance=~\"$instance\"}[10m])) by (le))", "legendFormat": "p50" },
-        { "refId": "B", "expr": "histogram_quantile(0.9, sum(rate(alert_batch_processing_latency_seconds_bucket{instance=~\"$instance\"}[10m])) by (le))", "legendFormat": "p90" }
+        {
+          "refId": "A",
+          "expr": "rate(topology_sync_errors_total{instance=~\"$instance\"}[10m]) * 60",
+          "legendFormat": "sync errors/min"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.9, sum(rate(topology_sync_duration_seconds_bucket{instance=~\"$instance\"}[30m])) by (le))",
+          "legendFormat": "sync p90 (s)"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "s", "custom": { "fillOpacity": 10 } }, "overrides": [] },
-      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     }
   ]
 }

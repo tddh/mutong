@@ -21,6 +21,8 @@ type AuditLogStore interface {
 	List(filters map[string]string) ([]ex.AuditLog, error)
 	// Count 按过滤条件计数（状态页等只需总数的场景，避免全量拉取）
 	Count(filters map[string]string) (int64, error)
+	// CountPending 当前待审批计划总数（未审批、未自动执行、未成功、未作废），供监控 gauge
+	CountPending() (int64, error)
 	// HasPendingPlan 当前告警周期（startsAt 起）是否已有未审批的待审批记录
 	HasPendingPlan(fingerprint string, startsAt time.Time) (bool, error)
 	// CancelPendingPlans 告警恢复时作废该周期的待审批记录
@@ -55,6 +57,10 @@ func (m *MemoryAuditLogStore) List(filters map[string]string) ([]ex.AuditLog, er
 
 func (m *MemoryAuditLogStore) Count(filters map[string]string) (int64, error) {
 	return m.inner.Count(filters)
+}
+
+func (m *MemoryAuditLogStore) CountPending() (int64, error) {
+	return m.inner.CountPending()
 }
 
 func (m *MemoryAuditLogStore) HasPendingPlan(fingerprint string, startsAt time.Time) (bool, error) {
@@ -291,6 +297,17 @@ func (s *PostgresAuditStore) Count(filters map[string]string) (int64, error) {
 		q = q.Where("fingerprint = ?", v)
 	}
 	err := q.Count(&n).Error
+	return n, err
+}
+
+// CountPending 与 HasPendingPlan 同口径（不限 fingerprint/周期）：
+// 未审批、未自动执行、未成功、未作废的记录总数。
+func (s *PostgresAuditStore) CountPending() (int64, error) {
+	var n int64
+	err := s.db.Model(&auditLogModel{}).
+		Where("approved_by = '' AND auto_executed = false AND success = false").
+		Where("result NOT LIKE 'cancelled:%'").
+		Count(&n).Error
 	return n, err
 }
 

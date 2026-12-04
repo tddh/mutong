@@ -17,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
+	alertsvc "gitee.com/tddh/mutong/services/alert"
 )
 
 const (
@@ -116,6 +117,7 @@ func (v *WebhookVerifier) VerifySignature(ctx *gin.Context) bool {
 		if errors.As(err, &tooLarge) {
 			v.logger.Warn("Webhook body exceeds size limit",
 				zap.Int64("limit", tooLarge.Limit), zap.String("remote", ctx.ClientIP()))
+			alertsvc.RecordWebhookInvalid("body_too_large")
 			ctx.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "webhook body too large"})
 			return false
 		}
@@ -134,6 +136,8 @@ func (v *WebhookVerifier) VerifySignature(ctx *gin.Context) bool {
 
 	if v.isReplay(signature) {
 		v.logger.Warn("Webhook signature replayed", zap.String("remote", ctx.ClientIP()))
+		alertsvc.RecordWebhookInvalid("replay")
+		ctx.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "webhook signature replayed"})
 		return false
 	}
 
@@ -151,6 +155,8 @@ func (v *WebhookVerifier) verifyExternal(ctx *gin.Context) bool {
 			return true
 		}
 		v.logger.Warn("External alert token invalid", zap.String("remote", ctx.ClientIP()))
+		alertsvc.RecordWebhookInvalid("external_unauthorized")
+		ctx.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid external alert token"})
 		return false
 	}
 
@@ -161,6 +167,8 @@ func (v *WebhookVerifier) verifyExternal(ctx *gin.Context) bool {
 
 	v.logger.Warn("External alert rejected: neither MUTONG_EXTERNAL_ALERT_TOKEN nor MUTONG_WEBHOOK_TRUSTED_IPS is configured",
 		zap.String("remote", ctx.ClientIP()))
+	alertsvc.RecordWebhookInvalid("external_unauthorized")
+	ctx.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "external alert intake not configured"})
 	return false
 }
 
@@ -199,6 +207,9 @@ func WebhookSignatureMiddleware(logger *zap.Logger) gin.HandlerFunc {
 			// VerifySignature may already have written a specific status
 			// (e.g. 413 for an oversized body); do not overwrite it.
 			if !ctx.IsAborted() {
+				// 未 Abort 的拒绝只剩签名类（缺头/时间戳/hmac/未配密钥）；
+				// replay/external/413 已在 verifier 内就地 Abort 并计各自 reason，不会走到这里。
+				alertsvc.RecordWebhookInvalid("bad_signature")
 				ctx.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 					"error": "invalid webhook signature",
 				})

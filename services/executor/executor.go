@@ -100,6 +100,18 @@ func (m *memoryAuditStore) Count(filters map[string]string) (int64, error) {
 	return n, nil
 }
 
+func (m *memoryAuditStore) CountPending() (int64, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var n int64
+	for _, a := range m.logs {
+		if isPendingAudit(a) {
+			n++
+		}
+	}
+	return n, nil
+}
+
 // isPendingAudit 待审批判定：未审批、未自动执行、未成功、未作废
 func isPendingAudit(a ex.AuditLog) bool {
 	return a.ApprovedBy == "" && !a.AutoExecuted && !a.Result.Success &&
@@ -244,6 +256,7 @@ func NewK8sExecutor(logger interfaces.Logger, k8sClient *kubernetes.Clientset, c
 	}
 
 	go e.cleanCoolDowns(10*time.Minute, 10*time.Minute)
+	go e.publishPendingPlans(30 * time.Second)
 
 	return e
 }

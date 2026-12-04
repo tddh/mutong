@@ -1,0 +1,102 @@
+# 仅针对 tddh 测试集群：cluster="dg-one" + 来源 job/instance 双保险
+# 来源钉死为 7 台节点 30080 上的 kube-state-metrics，避免他人复用同名 cluster 标签时串数据
+groups:
+  - name: dg-one-kubernetes
+    interval: 1m
+    rules:
+      - alert: KubePodNotReady
+        expr: |
+          max by (namespace, pod, cluster) (
+            kube_pod_status_phase{
+              cluster="dg-one",
+              job="k8s-kube-state-metrics",
+              instance=~"10\\.225\\.14\\.(28|29|30|31|100|101|102):30080",
+              phase=~"Pending|Unknown|Failed"
+            } == 1
+          )
+        for: 2m
+        labels:
+          severity: warning
+          source: vmalert
+          cluster: dg-one
+        annotations:
+          summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} 未就绪"
+          description: "处于 {{ $labels.phase }} 状态超过 2 分钟"
+
+      - alert: KubePodCrashLooping
+        expr: |
+          max by (namespace, pod, container, cluster) (
+            increase(kube_pod_container_status_restarts_total{
+              cluster="dg-one",
+              job="k8s-kube-state-metrics",
+              instance=~"10\\.225\\.14\\.(28|29|30|31|100|101|102):30080"
+            }[5m])
+          ) > 0
+        for: 1m
+        labels:
+          severity: warning
+          source: vmalert
+          cluster: dg-one
+        annotations:
+          summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} 容器重启"
+          description: "容器 {{ $labels.container }} 近 5 分钟发生重启"
+
+      - alert: KubeNodeNotReady
+        expr: |
+          max by (node, cluster) (
+            kube_node_status_condition{
+              cluster="dg-one",
+              job="k8s-kube-state-metrics",
+              instance=~"10\\.225\\.14\\.(28|29|30|31|100|101|102):30080",
+              condition="Ready",
+              status="true"
+            } == 0
+          )
+        for: 2m
+        labels:
+          severity: critical
+          source: vmalert
+          cluster: dg-one
+        annotations:
+          summary: "节点 {{ $labels.node }} 未就绪"
+
+      - alert: MutongDown
+        expr: up{job="mutong", instance="mutong-tf001"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          source: vmalert
+          cluster: dg-one
+        annotations:
+          summary: "Mutong 自身不可达（tf001）"
+
+      - alert: MutongHighMemory
+        expr: process_resident_memory_bytes{job="mutong", instance="mutong-tf001"} > 2147483648
+        for: 10m
+        labels:
+          severity: warning
+          source: vmalert
+          cluster: dg-one
+        annotations:
+          summary: "Mutong RSS 超过 2GiB（tf001）"
+          description: "进程常驻内存持续 10 分钟超过 2GiB；历史峰值 2.2G，宿主有 OOM 史，nohup 启动不自动拉起"
+
+      - alert: MutongGoroutineLeak
+        expr: go_goroutines{job="mutong", instance="mutong-tf001"} > 3000
+        for: 30m
+        labels:
+          severity: warning
+          source: vmalert
+          cluster: dg-one
+        annotations:
+          summary: "Mutong goroutine 数持续超过 3000（基线 ~1485）"
+
+      - alert: MutongEnrichmentDegraded
+        expr: rate(alert_enrichment_degraded_total{job="mutong", instance="mutong-tf001"}[10m]) * 60 > 1
+        for: 15m
+        labels:
+          severity: warning
+          source: vmalert
+          cluster: dg-one
+        annotations:
+          summary: "Mutong 富化降级速率持续 >1/min（Nebula 超时/错误）"

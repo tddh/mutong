@@ -124,6 +124,22 @@ AlertService.Process → processSingleAlert（并发处理每条告警）
 **指标 series 启动预发布**：Prometheus GaugeVec/CounterVec 惰性创建 series，重启后无新事件期间
 `/metrics` 会缺 series（面板 No data 而非 0）。`StartStatsSync` 启动即从存储发布 `alerts_active`
 gauge，`loadStatsFromDB` 以 0 增量预创建 received/suppressed/notified counter series。
+P1 新增指标（2026-12-04）：`alerts_processed_total`（走完处理的告警数，含降级继续；与 received 差额=panic 丢弃）、
+`alerts_process_errors_total{stage}`（stage=enrich/suppress/route/save/notify/panic，计「降级继续」的阶段失败，非中断）、
+`webhook_invalid_total{reason}`（reason=untrusted_ip/bad_signature/replay/body_too_large/bad_payload/external_unauthorized，
+controllers 拒绝分支经 `alert.RecordWebhookInvalid` 计数）、`diagnosis_total{path="chat"}` 与
+`diagnosis_duration_seconds{path="chat"}`（界面 AI 对话完成埋点，两条 provider 分支都覆盖；不记 confidence）、
+`topology_sync_errors_total` / `topology_sync_duration_seconds`（ForceSyncResources 每轮口径，不计单条写边失败；informer 未就绪的启动中止只记日志不计 errors），
+`executor_pending_plans`（待审批计划 gauge，30s 从审计存储 CountPending 刷新，启动即 0）。
+以上 CounterVec 封闭枚举全部启动预创建零值序列。
+**自身监控采集与告警链路（P0，2026-12-04）**：vmagent（tf001，`deploy/logging/vmagent-mutong-scrape.yaml`）
+抓取 `10.225.14.82:8888/metrics` 写入 VictoriaMetrics（dg-one）；vmalert 规则文件
+`deploy/logging/vmalert-rules.yaml` 共 7 条（K8s 4 条 + Mutong 自监控 3 条：MutongHighMemory
+RSS>2GiB 10m / MutongGoroutineLeak >3000 30m / MutongEnrichmentDegraded 降级率>1/min 15m），
+经 dg-one 规则 ConfigMap 挂载；**patch ConfigMap 后必须 `POST /-/reload` 才生效**（未配
+configCheckInterval），再读 `/api/v1/rules` 核对条数。Grafana 看板 `mutong-self`（v5，25 面板）
+含告警流水线 row（处理完成 vs 失败、Webhook 非法拒绝、待审批 stat、接收-处理累计差额）
+与拓扑同步失败/耗时面板。
 统计持久化：`alert_stats`/`diagnosis_stats` 表每 10s UPSERT 内存计数、启动时恢复；诊断计数互斥口径
 （llmCalls 仅 LLM 成功分支计，llmCalls+ruleOnlyCalls==totalDiagnoses）。
 聚合器按 routing.aggregation（groupBy/groupWait/groupInterval）构造并随服务启动，
@@ -147,7 +163,7 @@ AutoDiagnosisPipeline（executor.enabled 且 AlertService 就绪时装配）
    落 pending 与 CancelPendingPlans 共用 cycleMu 串行：不产生「恢复后才落库」的孤儿计划
 ```
 
-**待审批计划去重与生命周期**（`services/executor/auto_diagnosis.go`、`pg_store.go`）：Alertmanager 对持续 firing 的告警按 group_interval 重发，每次重发都会触发自动诊断；若每次都落一条「待审批」审计，长燃告警一天可刷出数十万条（2026-10-04 一次刷出 58.9 万条，占审计表 99.7%）。去重以**告警周期**划界：`HasPendingPlan(fingerprint, StartsAt)` 只认 `timestamp >= StartsAt` 的未审批、未自动执行、未作废记录——同周期已有 pending 不重复落库；审批后或告警恢复后新周期（新 StartsAt）可再生成。告警 resolved 时 `CancelPendingPlans` 把该周期 pending 标记为 `cancelled:`，审批接口对作废记录返回 409，**基于过期上下文的计划不得再执行**。恢复标记保留 30 分钟（覆盖在途诊断最长时长），之后靠 DB 的 StartsAt 边界兜底。
+**待审批计划去重与生命周期**（`services/executor/auto_diagnosis.go`、`pg_store.go`）：Alertmanager 对持续 firing 的告警按 group_interval 重发，每次重发都会触发自动诊断；若每次都落一条「待审批」审计，长燃告警一天可刷出数十万条（2026-10-04 一次刷出 58.9 万条，占审计表 99.7%）。去重以**告警周期**划界：`HasPendingPlan(fingerprint, StartsAt)` 只认 `timestamp >= StartsAt` 的未审批、未自动执行、未作废记录——同周期已有 pending 不重复落库；审批后或告警恢复后新周期（新 StartsAt）可再生成。告警 resolved 时 `CancelPendingPlans` 把该周期 pending 标记为 `cancelled:`，审批接口对作废记录返回 409，**基于过期上下文的计划不得再执行**。恢复标记保留 30 分钟（覆盖在途诊断最长时长），之后靠 DB 的 StartsAt 边界兜底。该机制 2026-12-03 上线；此前产生的历史 pending 残留（09-01~12-01 共 1413 条，对应告警均已恢复或不存在）于 2026-12-04 经只读核查后批量置 `cancelled:` 前缀作废（未删行，原值备份可回滚），`executor_pending_plans` 归零。
 
 **诊断引擎双路径**（`services/diagnosis/engine.go`）：先跑规则根因分析（`analyzeRootCause`，按 Pod/Node/Deployment/Service 分支）+ `ContextCollector` 并行采集（拓扑、指标、日志、关联告警、知识库/向量检索，信号量默认 4）；加权置信度低于 `diagnosis.confidenceThreshold` 且配置了 LLM 时，走 Eino ReAct Agent（失败回退 HTTP provider，再失败回退纯规则路径）。Agent 由 `NewDiagnosisController.wireDiagnosisAgent` 在控制器构造时注入引擎（`WithEinoAgent`），携带 MCP 工具快照（构造时刻的只读工具集；后续注入的执行类/外部搜索工具不进入自动诊断 Agent），按需查询指标/日志/相似案例；并发槽位上限 2，饱和时回落单次 `Generate`。LLM 返回的 `auto_fixable` 在引擎侧代码强制为 false（`engine.go` LLM 分支），自动执行授权只来自规则/知识库侧标记 + 执行器配置门禁。
 

@@ -12,6 +12,7 @@ import (
 
 	alert_interfaces "gitee.com/tddh/mutong/interfaces/alert"
 	alert_models "gitee.com/tddh/mutong/models/alert"
+	alertsvc "gitee.com/tddh/mutong/services/alert"
 )
 
 // AlertController 告警控制器
@@ -41,6 +42,7 @@ func (c *AlertController) HandleWebhook(ctx *gin.Context) {
 	var payload alert_models.WebhookPayload
 	if err := ctx.ShouldBindJSON(&payload); err != nil {
 		c.logger.Error("Failed to parse webhook payload", zap.Error(err))
+		alertsvc.RecordWebhookInvalid("bad_payload")
 		ctx.JSON(http.StatusBadRequest, gin.H{
 			"error": "Invalid payload format",
 		})
@@ -163,6 +165,7 @@ func (c *AlertController) HandleExternalWebhook(ctx *gin.Context) {
 		c.logger.Error("Failed to parse external alert payload",
 			zap.String("source", sourceName),
 			zap.Error(err))
+		alertsvc.RecordWebhookInvalid("bad_payload")
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "Invalid JSON payload"})
 		return
 	}

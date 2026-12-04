@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gitee.com/tddh/mutong/models"
+	diagnosis_svc "gitee.com/tddh/mutong/services/diagnosis"
 	"github.com/valyala/fastjson"
 	"github.com/vesoft-inc/nebula-go/v3/nebula"
 	"go.uber.org/zap"
@@ -323,12 +324,15 @@ func (d *K8sResoureService) cleanupAllOutgoingEdgesWithExclusions(uid string, ex
 // ForceSyncResources compares live K8s state with Nebula and marks deleted resources
 func (d *K8sResoureService) ForceSyncResources() {
 	d.logger.Info("Force sync started")
+	syncStart := time.Now()
+	defer func() { diagnosis_svc.RecordTopologySyncDuration(time.Since(syncStart)) }()
 
 	// 1. Get all UIDs from Nebula with is_deleted: false
 	query := `LOOKUP ON K8sResource WHERE K8sResource.is_deleted == false YIELD K8sResource.uid AS uid`
 	resultSet, err := d.graphDB.Execute(query)
 	if err != nil || resultSet == nil {
 		d.logger.Error("Failed to query Nebula for sync", zap.Error(err))
+		diagnosis_svc.RecordTopologySyncError()
 		return
 	}
 
@@ -411,6 +415,7 @@ func (d *K8sResoureService) ForceSyncResources() {
 	// 任一 GVR List 失败时跳过标删：否则该类型活资源会被误判为孤儿
 	if listFailed {
 		d.logger.Warn("Force sync: GVR list failures detected, skipping delete marking to avoid false positives")
+		diagnosis_svc.RecordTopologySyncError()
 		return
 	}
 

@@ -39,45 +39,53 @@ func validateWorkloadKind(kind string) error {
 	return fmt.Errorf("kind=%s 不支持在线修改 podTemplate：Job 需删除重建、CronJob 需改 jobTemplate、CRD 需修改 CR spec、静态 Pod 需改节点清单，请人工处理", kind)
 }
 
-// workloadTemplate 读取工作负载的 podTemplate 与 resourceVersion（统一三种 kind）。
-func (e *K8sExecutor) workloadTemplate(ctx context.Context, kind, ns, name string) (*corev1.PodTemplateSpec, string, error) {
+// workloadTemplate 读取工作负载的 podTemplate、resourceVersion 与 generation（统一三种 kind）。
+func (e *K8sExecutor) workloadTemplate(ctx context.Context, kind, ns, name string) (*corev1.PodTemplateSpec, string, int64, error) {
 	switch kind {
 	case "StatefulSet":
 		sts, err := e.k8sClient.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
-			return nil, "", fmt.Errorf("get StatefulSet: %w", err)
+			return nil, "", 0, fmt.Errorf("get StatefulSet: %w", err)
 		}
-		return &sts.Spec.Template, sts.ResourceVersion, nil
+		return &sts.Spec.Template, sts.ResourceVersion, sts.Generation, nil
 	case "DaemonSet":
 		ds, err := e.k8sClient.AppsV1().DaemonSets(ns).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
-			return nil, "", fmt.Errorf("get DaemonSet: %w", err)
+			return nil, "", 0, fmt.Errorf("get DaemonSet: %w", err)
 		}
-		return &ds.Spec.Template, ds.ResourceVersion, nil
+		return &ds.Spec.Template, ds.ResourceVersion, ds.Generation, nil
 	default:
 		dep, err := e.k8sClient.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
-			return nil, "", fmt.Errorf("get Deployment: %w", err)
+			return nil, "", 0, fmt.Errorf("get Deployment: %w", err)
 		}
-		return &dep.Spec.Template, dep.ResourceVersion, nil
+		return &dep.Spec.Template, dep.ResourceVersion, dep.Generation, nil
 	}
 }
 
-// checkExpectedResourceVersion 执行前一致性复核：提案携带的 resourceVersion（来自图快照）
-// 与 API 实时值不一致时拒绝执行，防止基于陈旧拓扑误改已被他人变更的对象。
-// 提案未携带 rv（历史计划/规则路径）时跳过复核。
+// checkExpectedResourceVersion 执行前一致性复核。
+// 优先比较 metadata.generation（仅 spec 变化才递增）；旧提案无 generation 时才回退 resourceVersion。
+// resourceVersion 会因 controller 写 status 而递增，不能单独作为 spec 变更判据。
 func (e *K8sExecutor) checkExpectedResourceVersion(ctx context.Context, plan ex.ExecutionPlan) error {
-	if plan.ExpectedResourceVersion == "" {
+	if plan.ExpectedGeneration <= 0 && plan.ExpectedResourceVersion == "" {
 		return nil
 	}
 	ns := plan.Namespace
 	if ns == "" && e.cfg != nil {
 		ns = e.cfg.GetExecutorConf().DefaultNamespace
 	}
-	_, liveRV, err := e.workloadTemplate(ctx, planKind(plan), ns, plan.ResourceName)
+	_, liveRV, liveGen, err := e.workloadTemplate(ctx, planKind(plan), ns, plan.ResourceName)
 	if err != nil {
 		return fmt.Errorf("执行前复核失败: %w", err)
 	}
+	if plan.ExpectedGeneration > 0 {
+		if liveGen != plan.ExpectedGeneration {
+			return fmt.Errorf("目标 %s/%s 已变更（提案时 generation=%d，当前=%d），拒绝执行；请重新诊断后再提议",
+				planKind(plan), plan.ResourceName, plan.ExpectedGeneration, liveGen)
+		}
+		return nil
+	}
+	// 兼容旧提案：仅有 resourceVersion 时沿用原严格比较。
 	if liveRV != plan.ExpectedResourceVersion {
 		return fmt.Errorf("目标 %s/%s 已变更（提案时 resourceVersion=%s，当前=%s），拒绝执行；请重新诊断后再提议",
 			planKind(plan), plan.ResourceName, plan.ExpectedResourceVersion, liveRV)

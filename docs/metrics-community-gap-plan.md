@@ -1,19 +1,20 @@
 # Mutong 监控指标：社区对标与补齐规划
 
-> 2026-12-04 起草，**未实施、未动代码**。社区依据全部经 `gh api` 读取主干源码/官方文档实证（非 README 自称）。
-> 每项标注落地性：✅ 可直接落地 / 🔶 仅借鉴 / ❌ 不采纳，附理由。实施需用户逐项批准。
+> 2026-12-04 起草。社区依据全部经 `gh api` 读取主干源码/官方文档实证（非 README 自称）。
+> P0/P1/P2/P3 已实施；G9 通知失败计数仍待通知功能启用。每项标注落地性：✅ 可直接落地 / 🔶 仅借鉴 / ❌ 不采纳，附理由。
 
 ## 1. 现状基线（已实测）
 
-mutong `/metrics` 现有 17 个自定义业务指标（`services/alert/metrics.go` 9 个、`services/diagnosis/metrics.go` 6 个、`services/mcp/server.go` 2 个）+ Go runtime/进程指标。
-抓取链路健康：tf001 vmagent-mutong（30s）→ vminsert 租户 0，`up{job="mutong"}=1`；Grafana 看板 `mutong-self` 15 面板。
+起草时基线：mutong `/metrics` 有 17 个自定义业务指标（`services/alert/metrics.go` 9 个、`services/diagnosis/metrics.go` 6 个、`services/mcp/server.go` 2 个）+ Go runtime/进程指标；Grafana 看板 `mutong-self` 15 面板。
+当前 P0-P3 已在此基线上补齐，仓库看板扩至 35 面板；线上部署状态见 `docs/PROJECT_ARCHITECTURE.md`。抓取链路：tf001 vmagent-mutong（30s）→ vminsert 租户 0，`up{job="mutong"}=1`。
 
-已知短板（本会话审查确认）：
-- 界面 AI 对话路径（`chat_session.go`）完全无埋点，诊断组面板只覆盖告警驱动引擎
-- LLM token 用量只有日志与内存累计，无 Prometheus 出口
-- 无执行器（executor）域指标：审批/执行/拒绝不可观测
-- 看板缺 `alerts_received_total`、`alerts_suppressed_total`、`diagnosis_duration_seconds` 三个已暴露指标的面板
-- vmalert 自监控仅 MutongDown 一条
+起草时已知短板及当前状态：
+- 界面 AI 对话路径无埋点 → P1 已补 `path="chat"` 计数与耗时
+- LLM token 只有日志与内存累计 → P2 已补真实 usage Prometheus 出口
+- 执行器域不可观测 → P1/P3 已补待审批 gauge、执行结果与同步派发耗时
+- 看板缺接收/抑制/诊断耗时面板 → P0/P1 已补；P2/P3 面板已上线（线上 v6，35 面板）
+- vmalert 自监控仅 MutongDown → P0 已补 3 条规则
+- 通知失败独立计数仍缺 → G9 待通知功能启用后实施
 
 ## 2. 社区同类工具指标实证
 
@@ -89,13 +90,13 @@ mutong `/metrics` 现有 17 个自定义业务指标（`services/alert/metrics.g
 
 | # | 缺口 | 社区依据 | 落地性 | 理由 |
 |---|---|---|---|---|
-| G1 | 对话路径诊断埋点（path="chat"） | HolmesGPT investigation.count 不分入口 | ✅ | 此前已出方案待批；~5-10 行，复用 RecordDiagnosis |
-| G2 | LLM token Prometheus 出口 | HolmesGPT gen_ai.client.token.usage；Keep 无 | ✅ | `TokenTrackingChatModel`（config.go:1154 已包装 eino provider）已有 atomic 累计，Generate 内加 CounterVec 即可；**注意 Stream 路径未计数**（eino_model_wrapper.go:55-57 直接透传），对话主路径若走 Stream 需先补流式聚合，工作量上升，实施前需确认对话调用形态 |
-| G3 | 单次 LLM 调用延迟 + 迭代轮数 | HolmesGPT operation.duration / investigation.iterations | ✅ | Generate 内 Histogram 一行；迭代轮数在 eino_agent 循环处计数 |
-| G4 | 工具调用量/延迟/失败（tool_name） | HolmesGPT tool.call.*；Robusta playbooks source | ✅ | mutong 诊断工具与 MCP 工具执行入口集中，埋点位置明确 |
-| G5 | 执行器域：执行量/状态/失败类型/耗时 | Keep workflows_*；Robusta playbooks_* | ✅ | executor 已有审计落库，但审计是事后查询，指标供实时告警；标签取 action/kind/result，**不带 pod 名等高基数标签**（Keep 的 workflow_id 标签在 mutong 场景会爆炸，仅借鉴域划分不照抄标签） |
-| G6 | 待审批队列深度 gauge | Keep queue_size；Robusta queue_size | ✅ | 审批积压是 mutong 人工闭环的核心风险，一条 GaugeVec(status) 即可 |
-| G7 | 告警处理完成量/失败量 | Keep events_processed/error_total | ✅ | received 与 processed 差额=抑制+失败，当前失败不可见 |
+| G1 | 对话路径诊断埋点（path="chat"） | HolmesGPT investigation.count 不分入口 | ✅ | 已实施：`RecordChatCompletion` 只记 total/duration，不污染置信度直方图 |
+| G2 | LLM token Prometheus 出口 | HolmesGPT gen_ai.client.token.usage；Keep 无 | ✅ | 已实施：Eino Generate/Stream 与 HTTP provider 均只累加真实 usage；只要服务端已返回 usage 就记录，无论最终成败；无 usage 不估算 |
+| G3 | 单次 LLM 调用延迟 + 迭代轮数 | HolmesGPT operation.duration / investigation.iterations | ✅ | 已实施：调用全流耗时含失败；Agent 轮数含重试、每次运行 Observe 一次 |
+| G4 | 工具调用量/延迟/失败（tool_name） | HolmesGPT tool.call.*；Robusta playbooks source | ✅ | 已实施：覆盖两个工具入口；tool 仅取已注册名，未知统一为 `unknown` |
+| G5 | 执行器域：执行量/状态/失败类型/耗时 | Keep workflows_*；Robusta playbooks_* | ✅ | 已实施：action/kind/result 全部白名单归一，只计同步派发段，不带对象名标签 |
+| G6 | 待审批队列深度 gauge | Keep queue_size；Robusta queue_size | ✅ | 已实施：无标签 Gauge，只报当前 pending 数；approved/rejected 是历史累计，不混入当前状态 |
+| G7 | 告警处理完成量/失败量 | Keep events_processed/error_total | ✅ | 已实施：被抑制告警也计 processed；received 与 processed 差额=panic 丢弃；阶段失败由 errors{stage} 单独观察 |
 | G8 | webhook 非法 payload 计数 | Alertmanager alerts_invalid_total | ✅ | 403/400 排查本次靠翻日志，有指标可直接告警 |
 | G9 | 通知失败计数 | Alertmanager notifications_failed_total | 🔶 | mutong 通知路径未启用（notified_total 恒 0、channel=""），先启用通知再补失败计数，顺序不能反 |
 | G10 | 拓扑同步失败/耗时 | Robusta discovery_* | ✅ | 本次日志实测重启窗口大量 `Session pool has been closed` 写边失败，无指标不可告警 |
@@ -105,9 +106,9 @@ mutong `/metrics` 现有 17 个自定义业务指标（`services/alert/metrics.g
 | G14 | analyzer_errors 按对象 gauge | K8sGPT | ❌ | 对象级高基数；巡检结果已落库，走 API 查询 |
 | G15 | 通知请求级重试指标 | Alertmanager notification_requests_* | ❌ | mutong 无通知重试机制，指标无宿主 |
 
-## 4. 分期规划（全部待批，未实施）
+## 4. 分期规划（P0-P3 已实施；G9 待通知启用）
 
-### P0 看板与规则补齐（零代码，改 JSON/YAML + Grafana API）
+### P0 看板与规则补齐（已实施；零代码，改 JSON/YAML + Grafana API）
 1. 看板加 3 面板：告警接收/抑制速率（alerts_received_total、alerts_suppressed_total by reason）、诊断耗时 p50/p90（diagnosis_duration_seconds by path）
 2. vmalert 增自监控规则（dg-one 那套 CM，与仓库 deploy/logging/vmalert-rules.yaml 同步）：
    - MutongHighMemory：process_resident_memory_bytes > 2GiB for 10m（warning；历史峰值 2.2G、宿主有 OOM 史）
@@ -116,24 +117,24 @@ mutong `/metrics` 现有 17 个自定义业务指标（`services/alert/metrics.g
 3. 仓库 deploy/logging/vmagent-mutong-scrape.yaml target 对齐线上（127.0.0.1→10.225.14.82，一行）
 4. `llm_fallback_total` 面板改名「LLM 调用结果速率」消除语义误导（不改指标名，避免断历史序列）
 
-### P1 埋点补齐第一批（小改动，复用现有 metrics 结构）
+### P1 埋点补齐第一批（已实施；小改动，复用现有 metrics 结构）
 - G1 chat 路径埋点（沿用已出方案）
-- G7 alerts_processed_total / alerts_process_errors_total
+- G7 alerts_processed_total / alerts_process_errors_total{stage}
 - G8 webhook_invalid_total{reason}
 - G10 topology_sync_errors_total / topology_sync_duration_seconds
-- G6 executor_pending_plans gauge（按 status）
+- G6 executor_pending_plans gauge（无标签；只报当前待审批数）
 验收：新指标在 /metrics 出现且 VM 可查；对应看板面板有数据；单测覆盖计数路径。
 
-### P2 LLM 与工具层（中等改动）
-- G2 token CounterVec（先确认 Stream 路径形态再定工作量）
-- G3 llm_call_duration_seconds histogram + agent_iterations histogram
-- G4 tool_calls_total{tool,result} / tool_call_duration_seconds{tool}
-验收：对话与告警诊断两条路径都出数；token 与日志累计值对账一致。
+### P2 LLM 与工具层（已实施）
+- G2 `llm_tokens_total{token_type="input"|"output"}`：Eino Generate/Stream 与 HTTP provider 均只累加真实 usage；只要服务端已返回 usage 就记录，无论最终成败；无 usage 不估算。
+- G3 `llm_call_duration_seconds`（单次调用全流耗时，含失败）+ `agent_iterations`（一次 Agent 运行内模型调用轮数，含重试）。
+- G4 `tool_calls_total{tool,result}` / `tool_call_duration_seconds{tool}`：覆盖 MCP `ExecuteTool` 与 Eino `MCPToolAdapter`；tool 仅取已注册名，未知统一为 `unknown`。
+验收：对话与告警诊断两条路径都出数；token 与真实 usage 对账一致；工具标签不出现外部原值。
 
-### P3 执行器域（与 bridge 治理规划衔接）
-- G5 executor_executions_total{action,kind,result} / executor_execution_duration_seconds{action}
-- 依赖：executor 状态接口与审计治理（docs/bridge-governance-alert-remediation-plan.md）先行，避免在待重构路径上埋点
-- G9 通知失败计数排在通知功能启用之后
+### P3 执行器域（已实施）
+- G5 `executor_executions_total{action,kind,result}` / `executor_execution_duration_seconds{action}`：只计 `K8sExecutor.Execute` 同步派发段，异步 verification 不计入；`RecordAudit` 仅落待审批提案，不计 executions。
+- action 归一为 13 个已知动作 + `unknown`；kind 按实际作用对象映射到封闭集合；result=`success|failed|pending|rejected`。
+- G9 通知失败计数仍排在通知功能启用之后：现有 `alerts_process_errors_total{stage="notify"}` 已覆盖主通道失败出口，但通知未启用且 channel 口径未统一。
 
 ### 明确不做
 G11-G15（理由见 §3）；拓扑 bucket 扩容（现面板用 sum/count 均值，不受 bucket 封顶影响，仅将来做分位数时再议）；monitoring ns 双链路收编另案（见本会话审查 P1-1，不混入本规划）。

@@ -70,7 +70,7 @@
 | `view/` | 前端（Vue 3 ESM + Vite 多页，无 SFC） | `src/components/nav.config.js`（导航单一真源）、`vite.config.js`（17 个 HTML 入口） |
 | `scripts/` | 运维脚本 | `schema.ngql`（Nebula DDL）、`init_postgres.sh`、`init_es_template.sh`、`update_nebula.sh`、`smoke_test.sh` |
 | `deploy/` | 部署配套 | Beyla / OTel Collector Helm values、`entrypoint.sh`、`Dockerfile`、`grafana/mutong-dashboard.json`（Mutong 自身监控看板，uid `mutong-self`） |
-| `docs/` | 设计与规划文档 | 本文、`ngql.md`、`mutongctl-usage.md`、`TODO.md`、`remediation-plan.md`、`business-topology-plan.md`、`external-search-plan.md`、`graph-first-remediation-plan.md`（读图写 API 修复工具链）、`evolution.md` |
+| `docs/` | 设计与规划文档 | 本文、`ngql.md`、`mutongctl-usage.md`、`TODO.md`、`remediation-plan.md`、`business-topology-plan.md`、`external-search-plan.md`、`graph-first-remediation-plan.md`（读图写 API 修复工具链）、`openviking-shared-memory-plan.md`（OpenViking 记忆单向共享）、`evolution.md` |
 
 ---
 
@@ -132,14 +132,29 @@ controllers 拒绝分支经 `alert.RecordWebhookInvalid` 计数）、`diagnosis_
 `topology_sync_errors_total` / `topology_sync_duration_seconds`（ForceSyncResources 每轮口径，不计单条写边失败；informer 未就绪的启动中止只记日志不计 errors），
 `executor_pending_plans`（待审批计划 gauge，30s 从审计存储 CountPending 刷新，启动即 0）。
 以上 CounterVec 封闭枚举全部启动预创建零值序列。
+P2 LLM 与工具指标（2026-12-04）：`llm_calls_total{origin,result}`（origin=chat/diagnosis/postmortem/other，result=success/error，
+Eino `TokenTrackingChatModel` 与 HTTP provider 各调用出口统一埋点，覆盖界面对话、自动诊断与复盘；启动预创建 8 条零值序列）、
+`llm_tokens_total{token_type}`（input/output，只累加响应真实 usage，
+Eino Generate/Stream 与 HTTP provider 均覆盖；只要服务端已返回 usage 就记录，无论最终成败；无 usage 不估算）、
+`llm_call_duration_seconds`（单次模型调用全流耗时，含失败）、`agent_iterations`（一次 Agent 运行内模型
+调用轮数，含重试，每次运行 Observe 一次）、`tool_calls_total{tool,result}` 与
+`tool_call_duration_seconds{tool}`（覆盖 MCP `ExecuteTool` 与 Eino `MCPToolAdapter` 两个互不重叠入口；
+tool 仅取已注册名，未知统一为 `unknown`，外部原值不进 label）。按实际注册工具名预创建零值 series。
+P3 执行器指标（2026-12-04）：`executor_executions_total{action,kind,result}` 与
+`executor_execution_duration_seconds{action}`。只统计 `K8sExecutor.Execute` 同步派发段，异步 verification
+不计入；`RecordAudit` 仅落待审批提案、不计 executions。action 归一为 13 个已知动作 + `unknown`；kind 按
+实际作用对象映射到 `{Pod,Deployment,StatefulSet,DaemonSet,ConfigMap,Secret,none,other}`；
+result=`success|failed|pending|rejected`。启动预创建 92 条 executions 零值 series 与 14 个 duration child。P2/P3 已于 2026-12-04 部署 tf001（PID 3524151）。
+G9 通知失败计数未实施：通知链路未启用，既有 `alerts_process_errors_total{stage="notify"}` 已覆盖主通道失败出口。
 **自身监控采集与告警链路（P0，2026-12-04）**：vmagent（tf001，`deploy/logging/vmagent-mutong-scrape.yaml`）
 抓取 `10.225.14.82:8888/metrics` 写入 VictoriaMetrics（dg-one）；vmalert 规则文件
 `deploy/logging/vmalert-rules.yaml` 共 7 条（K8s 4 条 + Mutong 自监控 3 条：MutongHighMemory
 RSS>2GiB 10m / MutongGoroutineLeak >3000 30m / MutongEnrichmentDegraded 降级率>1/min 15m），
 经 dg-one 规则 ConfigMap 挂载；**patch ConfigMap 后必须 `POST /-/reload` 才生效**（未配
-configCheckInterval），再读 `/api/v1/rules` 核对条数。Grafana 看板 `mutong-self`（v5，25 面板）
-含告警流水线 row（处理完成 vs 失败、Webhook 非法拒绝、待审批 stat、接收-处理累计差额）
-与拓扑同步失败/耗时面板。
+configCheckInterval），再读 `/api/v1/rules` 核对条数。Grafana 看板 `mutong-self` 线上 v6（35 面板，
+含新增 P2「LLM 与工具」6 面板、P3「执行器」2 面板）。
+v6 含告警流水线 row（处理完成 vs 失败、Webhook 非法拒绝、待审批 stat、接收-处理累计差额）、
+LLM/工具 row、执行器 row 与拓扑同步失败/耗时面板。
 统计持久化：`alert_stats`/`diagnosis_stats` 表每 10s UPSERT 内存计数、启动时恢复；诊断计数互斥口径
 （llmCalls 仅 LLM 成功分支计，llmCalls+ruleOnlyCalls==totalDiagnoses）。
 聚合器按 routing.aggregation（groupBy/groupWait/groupInterval）构造并随服务启动，
@@ -184,7 +199,7 @@ AutoDiagnosisPipeline（executor.enabled 且 AlertService 就绪时装配）
 - HTTP 侧二次门禁：`/api/v1/executor/execute|toggle|diagnose-and-execute|audit/:id/approve` 均要求 `X-Admin-Key`（`MUTONG_ADMIN_KEY`，常量时间比较）；未配置该密钥时要求 `admin` 角色（`controllers/executor_controller.go`）。
 - MCP 执行类工具分两组（`services/mcp/exec_tools.go`、`workload_tools.go`）：安全组 `restart_pod_safe`/`rollout_restart`/`rollout_restart_workload`/`scale_deployment` 走 autoMode+审批门禁；提案组 `update_deployment_image`/`update_workload_image`/`adjust_resource_limits`/`delete_pod`/`rollout_undo` **只生成待审批记录，任何情况下不自动执行**，且强制携带告警指纹。
 	- 泛化写工具 `update_workload_image`/`rollout_restart_workload` 接受 `kind` ∈ {Deployment, StatefulSet, DaemonSet}；其余 kind（Job/CronJob/CRD/Node/裸 Pod）在工具契约层拒绝并给出人工处置指引，不产生必然失败的计划。StatefulSet 改镜像只动 `spec.template`，**绝不触碰 `volumeClaimTemplates`**；滚动重启对 StatefulSet 按逆序逐 Pod 重建并等待就绪。
-	- `ExecutionPlan` 新增 `Kind`（目标工作负载类型，空值兼容历史按 Deployment）与 `ExpectedResourceVersion`（**提案时刻 API 实时 rv**，非图快照——图异步滞后且提案→审批间隔控制器 reconcile 会 bump rv，用图 rv 会误杀合法审批）；执行前与 API 实时 rv 复核，不一致拒绝执行（防陈旧误改），rv 为空时跳过复核。`rollout_undo` 仍仅支持 Deployment（STS/DS 回滚涉存储模板风险，二期）。
+	- `ExecutionPlan` 新增 `Kind`（目标工作负载类型，空值兼容历史按 Deployment）、`ExpectedGeneration`（提案时刻 API 实时 `metadata.generation`，仅 spec 变化递增）与 `ExpectedResourceVersion`（兼容旧提案）。执行前优先比较 generation；旧提案无 generation 才回退 resourceVersion，已陈旧的存量提案仍需重新生成。不用 resourceVersion 判断 spec 变更——控制器写 status 也会递增 rv，会误杀合法审批。`rollout_undo` 仍仅支持 Deployment（STS/DS 回滚涉存储模板风险，二期）。
 	- 执行后验证按 kind 分派（`verify.go`/`workload.go`）：Deployment 看 rollout、StatefulSet 看 observedGeneration+readyReplicas、DaemonSet 看 desired==numberReady；验证失败自动回滚优先"最近已知健康版本"（knownGood key 含 kind）。
 - 审计落库：`NewK8sExecutor` 构造时只要 DB 可用就自动接线操作审计表（`executor.auditLog.operationTable`，默认 `operation_audit_logs`）；执行记录本身仅在 `executor.auditLog.type=postgres` 时落 `auditLog.table`，否则存内存。（终端审计存储已在 `main.go` 经 `SetAuditStore` 注入，DB 可用时落 `operation_audit_logs`。）
 
@@ -403,3 +418,4 @@ AutoMigrate 表清单见 `config.migrateDiagnosisTables` / `migrateAuthTables`�
 - [docs/business-topology-plan.md](business-topology-plan.md) / [docs/external-search-plan.md](external-search-plan.md) — 专项设计与落地状态
 - [docs/remediation-plan.md](remediation-plan.md) / [docs/TODO.md](TODO.md) / [ROADMAP.md](../ROADMAP.md) — 修复规划与待办
 - [docs/graph-first-remediation-plan.md](graph-first-remediation-plan.md) — 修复动作工具链：读走图、写走 API、决策交给模型（含 Pod owner 全类型矩阵）
+- [docs/openviking-shared-memory-plan.md](openviking-shared-memory-plan.md) — OpenViking 记忆单向共享：dingtalk 发布副本，main/002-n 通过共享区 ACL 读取，反向由 User 隔离保证

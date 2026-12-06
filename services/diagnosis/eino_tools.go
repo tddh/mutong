@@ -49,6 +49,8 @@ func (a *MCPToolAdapter) InvokableRun(ctx context.Context, argsInJSON string, op
 
 	result, err := a.handler(ctx, argsMap)
 	duration := time.Since(startTime)
+	// 指标在 safeToolHandler 吞错之前记录，result 反映工具真实执行结果。
+	RecordToolCall(a.name, err == nil, duration)
 	if err != nil {
 		a.logger.Error(
 			"MCP tool execution failed",
@@ -81,8 +83,10 @@ type ToolDefAndHandler struct {
 }
 
 func ConvertToEinoTools(tools map[string]ToolDefAndHandler, logger interfaces.Logger) []tool.InvokableTool {
+	names := make([]string, 0, len(tools))
 	var einoTools []tool.InvokableTool
 	for name, def := range tools {
+		names = append(names, name)
 		einoTools = append(einoTools, &MCPToolAdapter{
 			name:        name,
 			description: def.Description,
@@ -91,6 +95,8 @@ func ConvertToEinoTools(tools map[string]ToolDefAndHandler, logger interfaces.Lo
 			logger:      logger,
 		})
 	}
+	// 按实际注册的工具名预创建零值序列（tool 标签只允许这些名字）。
+	RegisterToolMetrics(names...)
 	return einoTools
 }
 

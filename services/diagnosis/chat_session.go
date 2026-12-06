@@ -609,7 +609,7 @@ func summarizeTitle(llmProvider interfaces.LLMProvider, userMsg, assistantMsg st
 	}
 
 	prompt := fmt.Sprintf("用15字以内中文总结这段对话主题：\n用户：%s\n助手：%s", userMsg, assistantMsg)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(WithLLMSource(context.Background(), LLMSourceChat), 10*time.Second)
 	defer cancel()
 
 	msg, err := chatModel.Generate(ctx, []*schema.Message{

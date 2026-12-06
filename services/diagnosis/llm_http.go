@@ -32,6 +32,117 @@ type HTTPLLMProvider struct {
 	contextWindow    int
 }
 
+// llmUsage 一次模型调用真实返回的 token 用量；nil 表示响应未带 usage（绝不估算）。
+type llmUsage struct {
+	InputTokens  int
+	OutputTokens int
+}
+
+// openAIUsage OpenAI 兼容响应里的 usage 字段（指针区分「缺失」与「0」）。
+type openAIUsage struct {
+	PromptTokens     *int `json:"prompt_tokens"`
+	CompletionTokens *int `json:"completion_tokens"`
+}
+
+func (u *openAIUsage) toUsage() *llmUsage {
+	if u == nil {
+		return nil
+	}
+	out := &llmUsage{}
+	if u.PromptTokens != nil {
+		out.InputTokens = *u.PromptTokens
+	}
+	if u.CompletionTokens != nil {
+		out.OutputTokens = *u.CompletionTokens
+	}
+	return out
+}
+
+// anthropicUsage Anthropic 响应里的 usage 字段。
+type anthropicUsage struct {
+	InputTokens  *int `json:"input_tokens"`
+	OutputTokens *int `json:"output_tokens"`
+}
+
+func (u *anthropicUsage) toUsage() *llmUsage {
+	if u == nil {
+		return nil
+	}
+	out := &llmUsage{}
+	if u.InputTokens != nil {
+		out.InputTokens = *u.InputTokens
+	}
+	if u.OutputTokens != nil {
+		out.OutputTokens = *u.OutputTokens
+	}
+	return out
+}
+
+// streamOptionsRejected 判断 400 响应体是否明确指向 stream_options 参数不兼容。
+// 只认显式提到 stream_options 的正文，避免对无关 400 做无谓重试。
+func streamOptionsRejected(body string) bool {
+	return strings.Contains(strings.ToLower(body), "stream_options")
+}
+
+// doStreamRequest 发送流式请求。若网关返回 400 且响应体明确指向 stream_options 不兼容
+// （严格网关不接受该参数），则去掉 stream_options 自动重试一次；其他状态码、无关错误正文
+// 与网络错误一律不重试。
+func (p *HTTPLLMProvider) doStreamRequest(ctx context.Context, endpoint string, body map[string]interface{}) (*http.Response, error) {
+	attempt := func(b map[string]interface{}) (*http.Response, error) {
+		payload, err := json.Marshal(b)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal request: %w", err)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+		if err != nil {
+			return nil, fmt.Errorf("failed to create request: %w", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+p.apiKey)
+		resp, err := p.client.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("request failed: %w", err)
+		}
+		return resp, nil
+	}
+
+	resp, err := attempt(body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusBadRequest {
+		return resp, nil
+	}
+	if _, ok := body["stream_options"]; !ok {
+		return resp, nil
+	}
+
+	errBody, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if !streamOptionsRejected(string(errBody)) {
+		// 无关 400：把已读正文交还调用方，统一按非 200 处理，不重试。
+		resp.Body = io.NopCloser(bytes.NewReader(errBody))
+		return resp, nil
+	}
+
+	// 去掉 stream_options 重试一次（仅一次）。
+	retryBody := make(map[string]interface{}, len(body))
+	for k, v := range body {
+		if k != "stream_options" {
+			retryBody[k] = v
+		}
+	}
+	return attempt(retryBody)
+}
+
+// recordLLMUsage 仅在真实 usage 存在时累加 token；每次调用至多记一次。
+func recordLLMUsage(u *llmUsage) {
+	if u == nil {
+		return
+	}
+	RecordLLMTokens(u.InputTokens, u.OutputTokens)
+}
+
 const llmSystemPromptBusinessImpact = " In addition to root cause analysis, you MUST analyze business impact. Review the BUSINESS IMPACT CONTEXT section to identify directly and indirectly affected business applications. DIRECT impacts are apps owning the alerted Kubernetes resource. INDIRECT impacts are downstream apps accessed via the CallsApp dependency chain (max 2 hops). Consider each app's criticality when assessing risk level. Output your ENTIRE response in Chinese (中文), including root_cause, evidence, remediation, reasoning, and summary fields. ALL text values must be in Chinese."
 
 func NewHTTPLLMProvider(provider, model, apiKey, endpoint string, timeoutSec int) *HTTPLLMProvider {
@@ -141,7 +252,13 @@ func (p *HTTPLLMProvider) DiagnoseStream(ctx context.Context, prompt interfaces.
 	}
 }
 
-func (p *HTTPLLMProvider) diagnoseAnthropic(ctx context.Context, prompt interfaces.DiagnosisPrompt) (*interfaces.LLMDiagnosisResult, error) {
+func (p *HTTPLLMProvider) diagnoseAnthropic(ctx context.Context, prompt interfaces.DiagnosisPrompt) (_ *interfaces.LLMDiagnosisResult, err error) {
+	start := time.Now()
+	defer func() {
+		RecordLLMCall(LLMSourceDiagnosis, err == nil)
+		RecordLLMCallDuration(time.Since(start))
+	}()
+
 	systemPrompt := "You are a Kubernetes AIOps diagnosis engine." + llmSystemPromptBusinessImpact + " Analyze the provided alert and topology data to determine the root cause. Return a JSON object with: root_cause (string), confidence (0.0-1.0), evidence (array of strings), remediation (object with action, description, steps, risk_level, auto_fixable), and optionally businessImpact (object with directImpacts, indirectImpacts, summary, riskLevel)."
 
 	messages := []map[string]string{
@@ -187,10 +304,12 @@ func (p *HTTPLLMProvider) diagnoseAnthropic(ctx context.Context, prompt interfac
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
+		Usage *anthropicUsage `json:"usage"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
+	recordLLMUsage(apiResp.Usage.toUsage())
 
 	if len(apiResp.Content) == 0 {
 		return nil, fmt.Errorf("empty response from LLM")
@@ -199,7 +318,13 @@ func (p *HTTPLLMProvider) diagnoseAnthropic(ctx context.Context, prompt interfac
 	return p.parseJSONResponse(apiResp.Content[0].Text)
 }
 
-func (p *HTTPLLMProvider) diagnoseOpenAI(ctx context.Context, prompt interfaces.DiagnosisPrompt) (*interfaces.LLMDiagnosisResult, error) {
+func (p *HTTPLLMProvider) diagnoseOpenAI(ctx context.Context, prompt interfaces.DiagnosisPrompt) (_ *interfaces.LLMDiagnosisResult, err error) {
+	start := time.Now()
+	defer func() {
+		RecordLLMCall(LLMSourceDiagnosis, err == nil)
+		RecordLLMCallDuration(time.Since(start))
+	}()
+
 	messages := []map[string]string{
 		{"role": "system", "content": "You are a Kubernetes AIOps diagnosis engine. Return ONLY valid JSON (no markdown, no extra text). The JSON must contain: root_cause, confidence, evidence, remediation." + llmSystemPromptBusinessImpact},
 		{"role": "user", "content": p.buildPromptText(prompt)},
@@ -244,10 +369,12 @@ func (p *HTTPLLMProvider) diagnoseOpenAI(ctx context.Context, prompt interfaces.
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage *openAIUsage `json:"usage"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
+	recordLLMUsage(apiResp.Usage.toUsage())
 
 	if len(apiResp.Choices) == 0 {
 		return nil, fmt.Errorf("empty response from LLM")
@@ -456,7 +583,13 @@ func (p *HTTPLLMProvider) buildPromptText(prompt interfaces.DiagnosisPrompt) str
 	return buf.String()
 }
 
-func (p *HTTPLLMProvider) diagnoseOpenAIStream(ctx context.Context, prompt interfaces.DiagnosisPrompt, history []ChatMessage, callback func(token string) error) error {
+func (p *HTTPLLMProvider) diagnoseOpenAIStream(ctx context.Context, prompt interfaces.DiagnosisPrompt, history []ChatMessage, callback func(token string) error) (err error) {
+	start := time.Now()
+	defer func() {
+		RecordLLMCall(LLMSourceDiagnosis, err == nil)
+		RecordLLMCallDuration(time.Since(start))
+	}()
+
 	userQuery := GetFirstUserMessage(history)
 	if userQuery == "" {
 		userQuery = p.buildPromptText(prompt)
@@ -479,26 +612,15 @@ func (p *HTTPLLMProvider) diagnoseOpenAIStream(ctx context.Context, prompt inter
 		"temperature": 0.1,
 		"messages":    messages,
 		"stream":      true,
-	}
-
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return fmt.Errorf("failed to marshal request: %w", err)
+		// 末帧 usage chunk 需要显式开启；不支持该参数的服务端会缺 usage（记 0，不估算）。
+		"stream_options": map[string]interface{}{"include_usage": true},
 	}
 
 	endpoint := p.resolveEndpoint("https://api.openai.com/v1/chat/completions")
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	resp, err := p.doStreamRequest(ctx, endpoint, body)
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
-	}
-
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+p.apiKey)
-
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
+		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -507,11 +629,16 @@ func (p *HTTPLLMProvider) diagnoseOpenAIStream(ctx context.Context, prompt inter
 		return fmt.Errorf("API error %d: %s", resp.StatusCode, string(respBody))
 	}
 
-	return p.parseOpenAISSE(resp.Body, callback)
+	usage, err := p.parseOpenAISSE(resp.Body, callback)
+	// 统一口径：只要服务端真实返回了 usage 就记录，无论调用最终成败。
+	recordLLMUsage(usage)
+	return err
 }
 
-func (p *HTTPLLMProvider) parseOpenAISSE(body io.Reader, callback func(token string) error) error {
+// parseOpenAISSE 解析 OpenAI 兼容 SSE 流，返回流内真实 usage（可能为 nil）。
+func (p *HTTPLLMProvider) parseOpenAISSE(body io.Reader, callback func(token string) error) (*llmUsage, error) {
 	scanner := bufio.NewScanner(body)
+	var usage *llmUsage
 	for scanner.Scan() {
 		line := scanner.Text()
 		if !strings.HasPrefix(line, "data: ") {
@@ -520,7 +647,7 @@ func (p *HTTPLLMProvider) parseOpenAISSE(body io.Reader, callback func(token str
 
 		data := strings.TrimPrefix(line, "data: ")
 		if data == "[DONE]" {
-			return nil
+			return usage, nil
 		}
 
 		var chunk struct {
@@ -529,21 +656,33 @@ func (p *HTTPLLMProvider) parseOpenAISSE(body io.Reader, callback func(token str
 					Content string `json:"content"`
 				} `json:"delta"`
 			} `json:"choices"`
+			Usage *openAIUsage `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
 		}
 
+		// usage chunk 的 choices 为空，必须在 choices 守卫之前读取。
+		if chunk.Usage != nil {
+			usage = chunk.Usage.toUsage()
+		}
+
 		if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
 			if err := callback(chunk.Choices[0].Delta.Content); err != nil {
-				return err
+				return usage, err
 			}
 		}
 	}
-	return scanner.Err()
+	return usage, scanner.Err()
 }
 
-func (p *HTTPLLMProvider) diagnoseAnthropicStream(ctx context.Context, prompt interfaces.DiagnosisPrompt, history []ChatMessage, callback func(token string) error) error {
+func (p *HTTPLLMProvider) diagnoseAnthropicStream(ctx context.Context, prompt interfaces.DiagnosisPrompt, history []ChatMessage, callback func(token string) error) (err error) {
+	start := time.Now()
+	defer func() {
+		RecordLLMCall(LLMSourceDiagnosis, err == nil)
+		RecordLLMCallDuration(time.Since(start))
+	}()
+
 	userQuery := GetFirstUserMessage(history)
 	if userQuery == "" {
 		userQuery = p.buildPromptText(prompt)
@@ -596,39 +735,87 @@ func (p *HTTPLLMProvider) diagnoseAnthropicStream(ctx context.Context, prompt in
 		return fmt.Errorf("API error %d: %s", resp.StatusCode, string(respBody))
 	}
 
-	return p.parseAnthropicSSE(resp.Body, callback)
+	usage, err := p.parseAnthropicSSE(resp.Body, callback)
+	// 统一口径：只要服务端真实返回了 usage 就记录，无论调用最终成败。
+	recordLLMUsage(usage)
+	return err
 }
 
-func (p *HTTPLLMProvider) parseAnthropicSSE(body io.Reader, callback func(token string) error) error {
+// parseAnthropicSSE 解析 Anthropic SSE 流：content_block_delta 出文本，
+// message_start 给 input_tokens，message_delta 给 output_tokens；返回真实 usage（可能为 nil）。
+func (p *HTTPLLMProvider) parseAnthropicSSE(body io.Reader, callback func(token string) error) (*llmUsage, error) {
 	scanner := bufio.NewScanner(body)
+	var event string
+	var in, out int
+	var hasIn, hasOut bool
+
 	for scanner.Scan() {
 		line := scanner.Text()
 
-		if strings.HasPrefix(line, "event: content_block_delta") {
-			scanner.Scan()
-			dataLine := scanner.Text()
-			if !strings.HasPrefix(dataLine, "data: ") {
-				continue
-			}
+		if strings.HasPrefix(line, "event: ") {
+			event = strings.TrimPrefix(line, "event: ")
+			continue
+		}
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
 
-			data := strings.TrimPrefix(dataLine, "data: ")
-			var chunk struct {
-				Delta struct {
-					Text string `json:"text"`
-				} `json:"delta"`
-			}
-			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-				continue
-			}
+		data := strings.TrimPrefix(line, "data: ")
+		var chunk struct {
+			Type  string `json:"type"`
+			Delta struct {
+				Text string `json:"text"`
+			} `json:"delta"`
+			Message struct {
+				Usage *anthropicUsage `json:"usage"`
+			} `json:"message"`
+			Usage *anthropicUsage `json:"usage"`
+		}
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			continue
+		}
 
+		kind := chunk.Type
+		if kind == "" {
+			kind = event
+		}
+
+		switch kind {
+		case "content_block_delta":
 			if chunk.Delta.Text != "" {
 				if err := callback(chunk.Delta.Text); err != nil {
-					return err
+					return anthropicUsageOf(in, out, hasIn, hasOut), err
+				}
+			}
+		case "message_start":
+			if u := chunk.Message.Usage; u != nil {
+				if u.InputTokens != nil {
+					in, hasIn = *u.InputTokens, true
+				}
+				if u.OutputTokens != nil && *u.OutputTokens > 0 {
+					out, hasOut = *u.OutputTokens, true
+				}
+			}
+		case "message_delta":
+			if u := chunk.Usage; u != nil {
+				if u.InputTokens != nil {
+					in, hasIn = *u.InputTokens, true
+				}
+				if u.OutputTokens != nil {
+					out, hasOut = *u.OutputTokens, true
 				}
 			}
 		}
 	}
-	return scanner.Err()
+	return anthropicUsageOf(in, out, hasIn, hasOut), scanner.Err()
+}
+
+// anthropicUsageOf 只在流内确实出现过 usage 字段时返回用量。
+func anthropicUsageOf(in, out int, hasIn, hasOut bool) *llmUsage {
+	if !hasIn && !hasOut {
+		return nil
+	}
+	return &llmUsage{InputTokens: in, OutputTokens: out}
 }
 
 // ChatResponse 聊天响应（含工具调用）
@@ -639,7 +826,13 @@ type ChatResponse struct {
 }
 
 // DiagnoseChatWithTools 支持 OpenAI function calling 的聊天诊断方法
-func (p *HTTPLLMProvider) DiagnoseChatWithTools(ctx context.Context, messages []ChatMessage, tools []map[string]interface{}) (*ChatResponse, error) {
+func (p *HTTPLLMProvider) DiagnoseChatWithTools(ctx context.Context, messages []ChatMessage, tools []map[string]interface{}) (_ *ChatResponse, err error) {
+	start := time.Now()
+	defer func() {
+		RecordLLMCall(LLMSourceChat, err == nil)
+		RecordLLMCallDuration(time.Since(start))
+	}()
+
 	openaiMessages := []map[string]interface{}{}
 	for _, msg := range messages {
 		m := map[string]interface{}{"role": msg.Role}
@@ -713,10 +906,12 @@ func (p *HTTPLLMProvider) DiagnoseChatWithTools(ctx context.Context, messages []
 			} `json:"message"`
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
+		Usage *openAIUsage `json:"usage"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
+	recordLLMUsage(apiResp.Usage.toUsage())
 	if len(apiResp.Choices) == 0 {
 		return nil, fmt.Errorf("empty response from LLM")
 	}
@@ -777,7 +972,13 @@ func (p *HTTPLLMProvider) DiagnoseChatWithToolsStream(
 	messages []ChatMessage,
 	tools []map[string]interface{},
 	cb StreamCallback,
-) (*ChatResponse, error) {
+) (_ *ChatResponse, err error) {
+	start := time.Now()
+	defer func() {
+		RecordLLMCall(LLMSourceChat, err == nil)
+		RecordLLMCallDuration(time.Since(start))
+	}()
+
 	openaiMessages := []map[string]interface{}{}
 	for _, msg := range messages {
 		m := map[string]interface{}{"role": msg.Role}
@@ -812,24 +1013,15 @@ func (p *HTTPLLMProvider) DiagnoseChatWithToolsStream(
 		"messages":    openaiMessages,
 		"tools":       tools,
 		"stream":      true,
-	}
-
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal request: %w", err)
+		// 末帧 usage chunk 需要显式开启；不支持该参数的服务端会缺 usage（记 0，不估算）。
+		"stream_options": map[string]interface{}{"include_usage": true},
 	}
 
 	endpoint := p.resolveEndpoint("https://api.openai.com/v1/chat/completions")
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+p.apiKey)
 
-	resp, err := p.client.Do(req)
+	resp, err := p.doStreamRequest(ctx, endpoint, body)
 	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -838,16 +1030,20 @@ func (p *HTTPLLMProvider) DiagnoseChatWithToolsStream(
 		return nil, fmt.Errorf("API error %d: %s", resp.StatusCode, string(respBody))
 	}
 
-	return p.parseOpenAISSEWithTools(resp.Body, cb)
+	resp2, usage, err := p.parseOpenAISSEWithTools(resp.Body, cb)
+	// 统一口径：只要服务端真实返回了 usage 就记录，无论调用最终成败。
+	recordLLMUsage(usage)
+	return resp2, err
 }
 
 // parseOpenAISSEWithTools 解析带工具调用的 OpenAI SSE 流
-func (p *HTTPLLMProvider) parseOpenAISSEWithTools(body io.Reader, cb StreamCallback) (*ChatResponse, error) {
+func (p *HTTPLLMProvider) parseOpenAISSEWithTools(body io.Reader, cb StreamCallback) (*ChatResponse, *llmUsage, error) {
 	scanner := bufio.NewScanner(body)
 	var content string
 	var toolCalls []ToolCall
 	toolAccums := make(map[int]*toolCallAccumulator)
 	var finishReason string
+	var usage *llmUsage
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -876,16 +1072,23 @@ func (p *HTTPLLMProvider) parseOpenAISSEWithTools(body io.Reader, cb StreamCallb
 				} `json:"delta"`
 				FinishReason string `json:"finish_reason"`
 			} `json:"choices"`
+			Usage *openAIUsage `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
+		}
+		// usage chunk 的 choices 为空，必须在 choices 守卫之前读取。
+		if chunk.Usage != nil {
+			usage = chunk.Usage.toUsage()
 		}
 		if len(chunk.Choices) == 0 {
 			continue
 		}
 
 		delta := chunk.Choices[0].Delta
-		finishReason = chunk.Choices[0].FinishReason
+		if fr := chunk.Choices[0].FinishReason; fr != "" {
+			finishReason = fr
+		}
 
 		// 处理文本内容
 		if delta.Content != "" && cb.OnToken != nil {
@@ -901,7 +1104,7 @@ func (p *HTTPLLMProvider) parseOpenAISSEWithTools(body io.Reader, cb StreamCallb
 					acc.Completed = true
 					args, err := parseToolCallArgs(acc.Args)
 					if err != nil {
-						return nil, fmt.Errorf("tool call %q: %w", acc.Name, err)
+						return nil, usage, fmt.Errorf("tool call %q: %w", acc.Name, err)
 					}
 					toolCalls = append(toolCalls, ToolCall{
 						ID:        acc.ID,
@@ -948,7 +1151,7 @@ func (p *HTTPLLMProvider) parseOpenAISSEWithTools(body io.Reader, cb StreamCallb
 				acc.Completed = true
 				args, err := parseToolCallArgs(acc.Args)
 				if err != nil {
-					return nil, fmt.Errorf("tool call %q: %w", acc.Name, err)
+					return nil, usage, fmt.Errorf("tool call %q: %w", acc.Name, err)
 				}
 				toolCalls = append(toolCalls, ToolCall{
 					ID:        acc.ID,
@@ -959,22 +1162,28 @@ func (p *HTTPLLMProvider) parseOpenAISSEWithTools(body io.Reader, cb StreamCallb
 					cb.OnToolCall(acc.Name, args)
 				}
 			}
-			break
+			// 不 break：finish 之后的 usage chunk 仍要读取（choices 为空的末帧）。
 		}
 	}
 
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("SSE stream error: %w", err)
+		return nil, usage, fmt.Errorf("SSE stream error: %w", err)
 	}
 
 	return &ChatResponse{
 		FinishReason: finishReason,
 		Content:      content,
 		ToolCalls:    toolCalls,
-	}, nil
+	}, usage, nil
 }
 
-func (p *HTTPLLMProvider) GeneratePostmortemInsights(ctx context.Context, prompt interfaces.PostmortemInsightsPrompt) (*interfaces.PostmortemInsightsResult, error) {
+func (p *HTTPLLMProvider) GeneratePostmortemInsights(ctx context.Context, prompt interfaces.PostmortemInsightsPrompt) (_ *interfaces.PostmortemInsightsResult, err error) {
+	start := time.Now()
+	defer func() {
+		RecordLLMCall(LLMSourcePostmortem, err == nil)
+		RecordLLMCallDuration(time.Since(start))
+	}()
+
 	messages := []map[string]string{
 		{"role": "system", "content": `你是一个 Kubernetes 故障复盘分析专家。请根据提供的故障上下文，生成复盘报告的核心内容。返回严格的 JSON 格式（不要 markdown，不要额外文字）。
 
@@ -1034,10 +1243,12 @@ JSON 格式：
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage *openAIUsage `json:"usage"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
+	recordLLMUsage(apiResp.Usage.toUsage())
 
 	if len(apiResp.Choices) == 0 {
 		return nil, fmt.Errorf("empty response from LLM")

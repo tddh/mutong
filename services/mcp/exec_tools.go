@@ -34,6 +34,7 @@ func (s *Server) WithSelfHealing(exec interfaces.Executor, reader DiagnosisResul
 		s.tools["rollout_undo"] = s.handleRolloutUndo
 		s.tools["update_workload_image"] = s.handleUpdateWorkloadImage
 		s.tools["rollout_restart_workload"] = s.handleRolloutRestartWorkload
+		s.registerToolMetrics()
 	}
 	return s
 }
@@ -160,15 +161,15 @@ func (s *Server) planAndSubmit(ctx context.Context, action ex.ActionType, risk e
 // execToolNames is the set of tools that can change cluster state. Callers
 // must treat these differently from read-only tools.
 var execToolNames = map[string]bool{
-	"restart_pod_safe":        true,
-	"rollout_restart":         true,
-	"scale_deployment":        true,
-	"update_deployment_image": true,
-	"adjust_resource_limits":  true,
-	"delete_pod":              true,
-	"rollout_undo":            true,
-	"update_workload_image":     true,
-	"rollout_restart_workload":  true,
+	"restart_pod_safe":         true,
+	"rollout_restart":          true,
+	"scale_deployment":         true,
+	"update_deployment_image":  true,
+	"adjust_resource_limits":   true,
+	"delete_pod":               true,
+	"rollout_undo":             true,
+	"update_workload_image":    true,
+	"rollout_restart_workload": true,
 }
 
 // IsExecTool reports whether name can modify cluster state.
@@ -249,9 +250,12 @@ func (s *Server) handleUpdateDeploymentImage(ctx context.Context, args map[strin
 	if !isValidResourceName(deployment) {
 		return "", fmt.Errorf("invalid deployment name: %s", deployment)
 	}
+	rv, gen := s.workloadVersion("Deployment", deployment, namespace)
 	return s.proposalAndRecord(ctx, ex.ActionUpdateDeploymentImage, ex.RiskHigh, namespace, deployment, fingerprint, args["reason"], func(p *ex.ExecutionPlan) {
 		p.Image = image
 		p.ContainerName = args["container"]
+		p.ExpectedGeneration = gen
+		p.ExpectedResourceVersion = rv
 	})
 }
 

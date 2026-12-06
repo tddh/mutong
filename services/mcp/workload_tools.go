@@ -7,6 +7,7 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 
 	ex "gitee.com/tddh/mutong/models/executor"
 )
@@ -72,12 +73,13 @@ func (s *Server) handleUpdateWorkloadImage(ctx context.Context, args map[string]
 	if !isValidResourceName(name) {
 		return "", fmt.Errorf("invalid workload name: %s", name)
 	}
-	// 提案时从图快照取 resourceVersion，执行前与 API 实时值比对
-	rv := s.workloadResourceVersion(kind, name, namespace)
+	// 提案时记录 generation（仅 spec 变更递增）与 resourceVersion（兼容旧执行器）
+	rv, gen := s.workloadVersion(kind, name, namespace)
 	return s.proposalAndRecord(ctx, ex.ActionUpdateDeploymentImage, ex.RiskHigh, namespace, name, fingerprint, args["reason"], func(p *ex.ExecutionPlan) {
 		p.Kind = kind
 		p.Image = image
 		p.ContainerName = args["container"]
+		p.ExpectedGeneration = gen
 		p.ExpectedResourceVersion = rv
 	})
 }
@@ -100,37 +102,47 @@ func (s *Server) handleRolloutRestartWorkload(ctx context.Context, args map[stri
 	if !isValidResourceName(name) {
 		return "", fmt.Errorf("invalid workload name: %s", name)
 	}
-	rv := s.workloadResourceVersion(kind, name, namespace)
+	rv, gen := s.workloadVersion(kind, name, namespace)
 	return s.proposalAndRecord(ctx, ex.ActionRolloutRestart, ex.RiskMedium, namespace, name, fingerprint, args["reason"], func(p *ex.ExecutionPlan) {
 		p.Kind = kind
+		p.ExpectedGeneration = gen
 		p.ExpectedResourceVersion = rv
 	})
 }
 
-// workloadResourceVersion 取提案时刻工作负载的 **API 实时** resourceVersion 作为复核基准。
-// 语义：审批执行时对象须仍是此版本，期间被他人/控制器变更则拒绝（防陈旧误改）。
-// 不用图快照 rv——图异步滞后且提案→审批间隔可能数分钟，控制器 reconcile 会 bump rv，
-// 用图 rv 几乎必然误杀合法审批。API 不可达/无此资源时返回空串，执行器跳过复核。
-func (s *Server) workloadResourceVersion(kind, name, namespace string) string {
-	if s.k8sClient == nil {
-		return ""
+// workloadVersion 取提案时刻工作负载的 API 实时 generation 与 resourceVersion。
+// generation 只随 spec 变化递增，作为执行前一致性基准；resourceVersion 仅保留给旧执行器兼容。
+// API 不可达/无此资源时返回空值，执行器跳过复核。
+func (s *Server) workloadVersion(kind, name, namespace string) (string, int64) {
+	if s.k8sClient == nil { // 保留具体指针判空：typed-nil 转接口后 != nil
+		return "", 0
+	}
+	return workloadVersionFrom(s.k8sClient, kind, name, namespace)
+}
+
+// workloadVersionFrom 从任意 client-go 客户端采集目标工作负载的版本。
+// 抽成 kubernetes.Interface 仅为可测；调用方仍需保留具体指针判空。
+func workloadVersionFrom(c kubernetes.Interface, kind, name, namespace string) (string, int64) {
+	if c == nil {
+		return "", 0
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var rv string
+	var gen int64
 	switch kind {
 	case "StatefulSet":
-		if o, err := s.k8sClient.AppsV1().StatefulSets(namespace).Get(ctx, name, metav1.GetOptions{}); err == nil {
-			rv = o.ResourceVersion
+		if o, err := c.AppsV1().StatefulSets(namespace).Get(ctx, name, metav1.GetOptions{}); err == nil {
+			rv, gen = o.ResourceVersion, o.Generation
 		}
 	case "DaemonSet":
-		if o, err := s.k8sClient.AppsV1().DaemonSets(namespace).Get(ctx, name, metav1.GetOptions{}); err == nil {
-			rv = o.ResourceVersion
+		if o, err := c.AppsV1().DaemonSets(namespace).Get(ctx, name, metav1.GetOptions{}); err == nil {
+			rv, gen = o.ResourceVersion, o.Generation
 		}
 	default:
-		if o, err := s.k8sClient.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{}); err == nil {
-			rv = o.ResourceVersion
+		if o, err := c.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{}); err == nil {
+			rv, gen = o.ResourceVersion, o.Generation
 		}
 	}
-	return rv
+	return rv, gen
 }

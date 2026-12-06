@@ -268,12 +268,16 @@ func (e *K8sExecutor) SetOperationAuditStore(store audstore.OperationAuditStore)
 
 func (e *K8sExecutor) Execute(ctx context.Context, plan ex.ExecutionPlan) (*ex.ExecutionResult, error) {
 	action := plan.Action
+	// 指标标签在入口即归一为封闭枚举，外部原值不进 label
+	metricAction := normalizeExecutorAction(action)
+	metricKind := normalizeExecutorKind(action, plan.Kind)
 	if action != ex.ActionRestartPod && action != ex.ActionScaleDeployment && action != ex.ActionDeletePod &&
 		action != ex.ActionCreateHPA && action != ex.ActionUpdateHPA &&
 		action != ex.ActionUpdateConfigMap && action != ex.ActionUpdateSecret &&
 		action != ex.ActionUpdateResourceLimits && action != ex.ActionUpdateDeploymentImage &&
 		action != ex.ActionUpdateAnnotations && action != ex.ActionUpdateLabels &&
 		action != ex.ActionRolloutRestart && action != ex.ActionRolloutUndo {
+		recordExecutorOutcome(metricAction, metricKind, execResultRejected)
 		return nil, fmt.Errorf("unsupported action: %s", action)
 	}
 
@@ -298,6 +302,7 @@ func (e *K8sExecutor) Execute(ctx context.Context, plan ex.ExecutionPlan) (*ex.E
 				Timestamp:    time.Now(),
 			}
 			_ = e.appendAuditLog(audit)
+			recordExecutorOutcome(metricAction, metricKind, execResultPending)
 			return &audit.Result, nil
 		}
 	}
@@ -307,13 +312,16 @@ func (e *K8sExecutor) Execute(ctx context.Context, plan ex.ExecutionPlan) (*ex.E
 	case ex.ActionUpdateDeploymentImage, ex.ActionRolloutRestart, ex.ActionRolloutUndo:
 		kind := planKind(plan)
 		if kErr := validateWorkloadKind(kind); kErr != nil {
+			recordExecutorOutcome(metricAction, metricKind, execResultRejected)
 			return &ex.ExecutionResult{Success: false, Message: kErr.Error(), Timestamp: time.Now()}, kErr
 		}
 		if action == ex.ActionRolloutUndo && kind != "Deployment" {
 			m := fmt.Sprintf("rollout_undo 当前仅支持 Deployment（%s 的回滚涉存储模板风险，二期实现）", kind)
+			recordExecutorOutcome(metricAction, metricKind, execResultRejected)
 			return &ex.ExecutionResult{Success: false, Message: m, Timestamp: time.Now()}, fmt.Errorf("%s", m)
 		}
 		if rvErr := e.checkExpectedResourceVersion(ctx, plan); rvErr != nil {
+			recordExecutorOutcome(metricAction, metricKind, execResultRejected)
 			return &ex.ExecutionResult{Success: false, Message: rvErr.Error(), Timestamp: time.Now()}, rvErr
 		}
 	}
@@ -322,6 +330,8 @@ func (e *K8sExecutor) Execute(ctx context.Context, plan ex.ExecutionPlan) (*ex.E
 	var err error
 	var success bool
 	var msg string
+	// 同步派发段计时起点：只覆盖实际 K8s 动作派发，不含早退拒绝/待审批与异步验证
+	dispatchStart := time.Now()
 	// 执行后验证所需的变更前快照
 	var oldPod podSnapshot
 	var oldTemplateJSON string
@@ -459,6 +469,14 @@ func (e *K8sExecutor) Execute(ctx context.Context, plan ex.ExecutionPlan) (*ex.E
 			msg = fmt.Sprintf("rolled back deployment %s/%s to revision %d", plan.Namespace, plan.ResourceName, rev)
 		}
 	}
+
+	// 同步派发结束即计时：result 由业务语义（是否真正改动成功）决定，而非仅看 err
+	dispatchResult := execResultFailed
+	if success {
+		dispatchResult = execResultSuccess
+	}
+	observeExecutorDispatchDuration(metricAction, time.Since(dispatchStart))
+	recordExecutorOutcome(metricAction, metricKind, dispatchResult)
 
 	audit := ex.AuditLog{
 		ID:           generateAuditID(),

@@ -22,6 +22,7 @@ func (s *Server) WithExternalSearch(tavily *search.TavilyClient, github *search.
 			return s.handleSearchGitHubIssues(ctx, args, github, sanitizer, auditFunc)
 		}
 	}
+	s.registerToolMetrics()
 	return s
 }
 

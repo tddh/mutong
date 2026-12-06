@@ -786,8 +786,8 @@
     {
       "id": 10,
       "type": "timeseries",
-      "title": "LLM 调用结果速率 (success/failed)",
-      "description": "llm_fallback_total 实际计自动诊断引擎的 LLM 调用成败（成功也计 success），并非仅降级；指标名保留以延续历史序列。界面 AI 对话暂无埋点。",
+      "title": "LLM 调用结果速率 (success/error)",
+      "description": "llm_calls_total 覆盖界面 AI 对话、自动诊断与复盘分析的全部 LLM 调用；result=success|error，origin=chat/diagnosis/postmortem。",
       "datasource": {
         "type": "prometheus",
         "uid": "af34eydtozbb4c"
@@ -801,7 +801,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(llm_fallback_total{instance=~\"$instance\"}[10m])) by (result) * 60",
+          "expr": "sum(rate(llm_calls_total{instance=~\"$instance\"}[10m])) by (result) * 60",
           "legendFormat": "{{result}}"
         }
       ],
@@ -917,6 +917,375 @@
       }
     },
     {
+      "id": 26,
+      "type": "row",
+      "title": "LLM 与工具",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 35
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 27,
+      "type": "timeseries",
+      "title": "Token 消耗速率",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "description": "P2 新指标。只累加响应真实返回的 usage；只要已返回 usage 就记录，无论最终成败；无 usage 不估算。",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 36
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(llm_tokens_total{instance=~\"$instance\",token_type=\"input\"}[10m]))",
+          "legendFormat": "input"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(llm_tokens_total{instance=~\"$instance\",token_type=\"output\"}[10m]))",
+          "legendFormat": "output"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "单次 LLM 调用延迟 (p50/p90)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "description": "P2 新指标。单次模型调用全流耗时，含失败；区别于端到端诊断耗时。",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 6,
+        "y": 36
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum(rate(llm_call_duration_seconds_bucket{instance=~\"$instance\"}[10m])) by (le))",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.9, sum(rate(llm_call_duration_seconds_bucket{instance=~\"$instance\"}[10m])) by (le))",
+          "legendFormat": "p90"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 29,
+      "type": "timeseries",
+      "title": "Agent 迭代轮数 (p50/p90)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "description": "P2 新指标。一次 Agent 运行内实际模型调用轮数，含重试；每次运行 Observe 一次。",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 36
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum(rate(agent_iterations_bucket{instance=~\"$instance\"}[30m])) by (le))",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.9, sum(rate(agent_iterations_bucket{instance=~\"$instance\"}[30m])) by (le))",
+          "legendFormat": "p90"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "工具调用速率 (按 result)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "description": "P2 新指标。覆盖 MCP Server.ExecuteTool 与 Eino MCPToolAdapter；tool 标签仅取已注册名，未知为 unknown。",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 36
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(tool_calls_total{instance=~\"$instance\"}[10m])) by (result) * 60",
+          "legendFormat": "{{result}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "工具调用延迟 p90 (按 tool)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "description": "P2 新指标。按已注册工具名统计；未知工具统一归为 unknown。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 44
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.9, sum(rate(tool_call_duration_seconds_bucket{instance=~\"$instance\"}[10m])) by (le, tool))",
+          "legendFormat": "{{tool}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 32,
+      "type": "timeseries",
+      "title": "Token 累计消耗 (24h)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "description": "P2 新指标。按 token_type 统计过去 24h 真实 usage 增量，用于成本对账。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 44
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(llm_tokens_total{instance=~\"$instance\"}[24h])) by (token_type)",
+          "legendFormat": "{{token_type}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 33,
+      "type": "row",
+      "title": "执行器",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 52
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 34,
+      "type": "timeseries",
+      "title": "执行速率 (按 result)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "description": "P3 新指标。只统计 K8sExecutor.Execute 同步出口；pending=转人工审批，rejected=守卫拒绝，异步验证不计入。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 53
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(executor_executions_total{instance=~\"$instance\"}[10m])) by (result) * 60",
+          "legendFormat": "{{result}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 35,
+      "type": "timeseries",
+      "title": "执行耗时 (p50/p90 按 action)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "af34eydtozbb4c"
+      },
+      "description": "P3 新指标。仅覆盖同步 K8s 派发段；早退拒绝/待审批与异步 verification 不计入。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 53
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum(rate(executor_execution_duration_seconds_bucket{instance=~\"$instance\"}[30m])) by (le, action))",
+          "legendFormat": "{{action}} p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.9, sum(rate(executor_execution_duration_seconds_bucket{instance=~\"$instance\"}[30m])) by (le, action))",
+          "legendFormat": "{{action}} p90"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
       "id": 12,
       "type": "row",
       "title": "拓扑与缓存",
@@ -924,7 +1293,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 35
+        "y": 61
       },
       "collapsed": false,
       "panels": []
@@ -941,7 +1310,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 36
+        "y": 62
       },
       "targets": [
         {
@@ -985,7 +1354,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 36
+        "y": 62
       },
       "targets": [
         {
@@ -1028,12 +1397,12 @@
         "type": "prometheus",
         "uid": "af34eydtozbb4c"
       },
-      "description": "P1 新指标。ForceSyncResources 每轮口径；informer 未就绪的启动中止不计 errors；单条写边失败不在此指标（P2 另立）。",
+      "description": "P1 新指标。ForceSyncResources 每轮口径；informer 未就绪的启动中止不计 errors；单条写边失败不在此指标，尚未纳入当前分期。",
       "gridPos": {
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 44
+        "y": 70
       },
       "targets": [
         {

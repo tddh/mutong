@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cloudwego/eino/adk"
@@ -37,6 +38,23 @@ type AgentResult struct {
 type ToolCallInfo struct {
 	Name      string
 	Arguments string
+}
+
+// iterationCountingModel 统计一次 Agent 运行内的模型调用轮数（含 ModelRetryConfig 的重试）。
+// 每轮实际调用 Generate/Stream 记一次，运行结束时统一 Observe 一次。
+type iterationCountingModel struct {
+	inner model.BaseChatModel
+	calls atomic.Int64
+}
+
+func (m *iterationCountingModel) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	m.calls.Add(1)
+	return m.inner.Generate(ctx, msgs, opts...)
+}
+
+func (m *iterationCountingModel) Stream(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	m.calls.Add(1)
+	return m.inner.Stream(ctx, msgs, opts...)
 }
 
 func NewDiagnosisAgent(chatModel model.BaseChatModel, tools []tool.InvokableTool, logger interfaces.Logger) *DiagnosisAgent {
@@ -83,11 +101,14 @@ func (a *DiagnosisAgent) RunStream(ctx context.Context, userMessage string, syst
 		baseTools = append(baseTools, t)
 	}
 
+	counter := &iterationCountingModel{inner: a.chatModel}
+	defer func() { RecordAgentIterations(int(counter.calls.Load())) }()
+
 	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
 		Name:          "diagnosis_agent",
 		Description:   "Kubernetes AI diagnosis agent",
 		Instruction:   systemPrompt,
-		Model:         a.chatModel,
+		Model:         counter,
 		MaxIterations: a.maxSteps,
 		ToolsConfig: adk.ToolsConfig{
 			ToolsNodeConfig: compose.ToolsNodeConfig{
@@ -178,11 +199,14 @@ func (a *DiagnosisAgent) RunStreamWithMessages(ctx context.Context, messages []*
 		baseTools = append(baseTools, t)
 	}
 
+	counter := &iterationCountingModel{inner: a.chatModel}
+	defer func() { RecordAgentIterations(int(counter.calls.Load())) }()
+
 	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
 		Name:          "diagnosis_agent",
 		Description:   "Kubernetes AI diagnosis agent",
 		Instruction:   systemPrompt,
-		Model:         a.chatModel,
+		Model:         counter,
 		MaxIterations: a.maxSteps,
 		ToolsConfig: adk.ToolsConfig{
 			ToolsNodeConfig: compose.ToolsNodeConfig{

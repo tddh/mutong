@@ -146,6 +146,41 @@ func TestExecute_ResourceVersionMatchAllowed(t *testing.T) {
 	}
 }
 
+// generation 一致但 resourceVersion 因 status 更新发生变化 → 必须放行。
+// resourceVersion 是对象级版本，控制器写 status 也会递增，不能用于判断 spec 是否变更。
+func TestExecute_ResourceVersionDriftSameGenerationAllowed(t *testing.T) {
+	sts := stsWithTemplate("default", "db", "db:1.0") // generation=2, rv=100
+	e := newSecurityTestExecutor(t, executorConf(false, nil), sts)
+	plan := ex.ExecutionPlan{
+		ID: "p-gen-ok", Action: ex.ActionUpdateDeploymentImage, Kind: "StatefulSet",
+		Namespace: "default", ResourceName: "db", Image: "db:2.0",
+		ApprovedBy: "admin", ExpectedGeneration: 2, ExpectedResourceVersion: "99",
+	}
+	res, err := e.Execute(context.Background(), plan)
+	if err != nil || !res.Success {
+		t.Fatalf("same generation with stale rv must pass: %v / %+v", err, res)
+	}
+}
+
+// generation 不一致即使 resourceVersion 相同 → 必须拒绝（spec 已变更）。
+func TestExecute_GenerationMismatchRejected(t *testing.T) {
+	sts := stsWithTemplate("default", "db", "db:1.0") // generation=2, rv=100
+	e := newSecurityTestExecutor(t, executorConf(false, nil), sts)
+	plan := ex.ExecutionPlan{
+		ID: "p-gen-stale", Action: ex.ActionUpdateDeploymentImage, Kind: "StatefulSet",
+		Namespace: "default", ResourceName: "db", Image: "db:2.0",
+		ApprovedBy: "admin", ExpectedGeneration: 1, ExpectedResourceVersion: "100",
+	}
+	res, err := e.Execute(context.Background(), plan)
+	if err == nil || res.Success {
+		t.Fatal("stale generation must be rejected even when rv matches")
+	}
+	got, _ := e.k8sClient.AppsV1().StatefulSets("default").Get(context.Background(), "db", metav1.GetOptions{})
+	if got.Spec.Template.Spec.Containers[0].Image != "db:1.0" {
+		t.Fatal("rejected plan must not mutate the workload")
+	}
+}
+
 // STS/DS rollout 状态判定
 func TestStatefulSetRolloutStatus(t *testing.T) {
 	sts := stsWithTemplate("default", "db", "db:1")

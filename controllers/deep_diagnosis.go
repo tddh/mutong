@@ -47,6 +47,7 @@ func (c *DiagnosisController) NewDeepDiagnoseFunc() executor.DeepDiagnoseFunc {
 
 		dctx, cancel := context.WithTimeout(ctx, 150*time.Second)
 		defer cancel()
+		dctx = diagnosis_svc.WithLLMSource(dctx, diagnosis_svc.LLMSourceDiagnosis)
 		result, err := agent.Run(dctx, userMsg, deepDiagnosisSystemPrompt)
 		if err != nil {
 			return nil, fmt.Errorf("deep diagnosis agent failed: %w", err)

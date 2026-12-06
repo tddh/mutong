@@ -1,15 +1,15 @@
 # P1 监控埋点实施方案
 
-> 2026-12-04 起草，**未动代码**。上游规划：`docs/metrics-community-gap-plan.md` §4 P1（G1/G6/G7/G8/G10）。
-> 全部入口经本轮只读代码定位实证；实施需用户批准，部署另批。
+> 2026-12-04 起草并实施。上游规划：`docs/metrics-community-gap-plan.md` §4 P1（G1/G6/G7/G8/G10）。
+> 全部入口经代码定位与测试实证；P1 已部署，P2/P3 已实施并部署到 tf001。
 
 ## 0. 关键事实修正（影响方案范围）
 
-**chat 主路径走 HTTP provider 流式，不是 eino**：
-- `askChat`（diagnosis_controller.go:826）按 provider 类型分发：eino → `askChatWithEino`（:1069）；HTTP → 本函数内轮次循环（:919，≤5 轮，`DiagnoseChatWithToolsStream`）。
-- 线上 config.diagnosis.yaml provider=openai（deepseek），`config.go:1151-1157` eino 创建失败才回落 HTTP——**线上实际走哪条需在实施前用启动日志确认**（未验证项，两条都埋，见 T1）。
-- `TokenTrackingChatModel` 只包 eino 路径（config.go:1154）；HTTP 路径 `ChatResponse`（llm_http.go:635-639）**不含 usage 字段**，流式 chunk 解析（:874-888）也未取 usage。
-- **结论**：G2（token 指标）在 HTTP 主路径需要改请求参数（stream_options.include_usage）+ chunk 解析，工作量超出原估，**G2 整体移回 P2**，P1 只做不依赖 usage 的 chat 计数/耗时。
+**chat 主路径走 Eino；HTTP provider 是兼容回落路径**：
+- `config.GetLLMProvider` 在 LLM 已启用且 API Key 非空时先构造 Eino chat model，只有创建失败才回落 HTTP；生产配置满足 Eino 构造条件。
+- `askChat`（diagnosis_controller.go:826）按 provider 类型分发：eino → `askChatWithEino`；HTTP → 本函数内轮次循环（≤5 轮，`DiagnoseChatWithToolsStream`）。
+- `TokenTrackingChatModel` 包 Eino 路径；Eino Stream 末 chunk 已携带真实 usage，但实施 P2 前未聚合。HTTP 路径原 `ChatResponse` 不含 usage，流式解析也未取 usage。
+- **结论**：P1 两条 provider 分支都埋 chat 计数/耗时；G2 token 指标在 P2 实施——Eino Stream 聚合真实 usage，HTTP 流请求加 `stream_options.include_usage` 并解析 usage chunk；严格网关 400 且响应正文点名 `stream_options` 时自动去掉该字段重试一次；只要服务端已返回 usage 就记录，无论最终成败，无 usage 不估算。
 
 ## 1. 任务分解（5 项，全部小改动）
 
@@ -52,7 +52,7 @@
 | 项 | 内容 |
 |---|---|
 | 新指标 | `topology_sync_errors_total`（Counter）、`topology_sync_duration_seconds`（Histogram，buckets 1/5/10/30/60/120/300） |
-| 口径裁定 | **errors 计 ForceSyncResources 每轮真实失败**（LOOKUP 失败 / listFailed 跳过标删），不计单条 InsertEdge 失败——写边失败量极大（12-03 重启窗口刷屏），逐条计数会把同步失败与写边失败混在一个指标里；写边失败属 P2 topology_write_errors（另立，不在本期）。**`totalGVRs==0` 的启动中止（informer 未就绪）不计 errors**：每次进程启动都会走到，按失败计数会周期性假告警（评审修正，2026-12-04） |
+| 口径裁定 | **errors 计 ForceSyncResources 每轮真实失败**（LOOKUP 失败 / listFailed 跳过标删），不计单条 InsertEdge 失败——写边失败量极大（12-03 重启窗口刷屏），逐条计数会把同步失败与写边失败混在一个指标里；写边失败尚未纳入当前分期（不随 P2 LLM/工具指标实施）。**`totalGVRs==0` 的启动中止（informer 未就绪）不计 errors**：每次进程启动都会走到，按失败计数会周期性假告警（评审修正，2026-12-04） |
 | 埋点位置 | ForceSyncResources 入口 defer 记 duration；err 分支记 errors。StartPeriodicCleanup 每 tick 调 ForceSyncResources 的路径自动覆盖 |
 | 归属 | 指标定义放 services/diagnosis/metrics.go 还是新建 services/k8sresource_metrics.go？**裁定：放 diagnosis/metrics.go 拓扑域旁**（topology_nodes_count 等同域），k8sresource 包引用，避免第三个注册点 |
 | 测试 | 构造 graphDB mock 返回 err，断言 errors+1、duration count+1 |

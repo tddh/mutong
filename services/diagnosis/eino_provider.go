@@ -56,6 +56,7 @@ func (p *EinoLLMProvider) WithEmbedder(e interfaces.LLMProvider) *EinoLLMProvide
 func (p *EinoLLMProvider) Diagnose(ctx context.Context, prompt interfaces.DiagnosisPrompt) (*interfaces.LLMDiagnosisResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
+	ctx = WithLLMSource(ctx, LLMSourceDiagnosis)
 
 	messages := []*schema.Message{
 		schema.SystemMessage(buildDiagnosisSystemPrompt(prompt, p.promptMgr)),
@@ -72,6 +73,7 @@ func (p *EinoLLMProvider) Diagnose(ctx context.Context, prompt interfaces.Diagno
 func (p *EinoLLMProvider) GeneratePostmortemInsights(ctx context.Context, prompt interfaces.PostmortemInsightsPrompt) (*interfaces.PostmortemInsightsResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
+	ctx = WithLLMSource(ctx, LLMSourcePostmortem)
 
 	messages := []*schema.Message{
 		schema.SystemMessage(buildPostmortemSystemPrompt(prompt)),

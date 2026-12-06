@@ -362,12 +362,13 @@ func (e *Engine) DiagnoseWithTopology(ctx context.Context, req diagnosis.Diagnos
 		var llmResult *interfaces.LLMDiagnosisResult
 		var llmErr error
 
+		llmCtx := WithLLMSource(ctx, LLMSourceDiagnosis)
 		if e.agent != nil && e.acquireAgentSlot() {
 			agentResult, aerr := func() (*AgentResult, error) {
 				defer e.releaseAgentSlot()
 				sysPrompt := buildAgentDiagnosisSystemPrompt(diagnosisPrompt, nil)
 				userMsg := "请基于以上告警与拓扑上下文进行根因诊断。可调用工具补充指标、日志与历史案例证据；调查完成后仅输出最终 JSON 结果。"
-				return e.agent.Run(ctx, userMsg, sysPrompt)
+				return e.agent.Run(llmCtx, userMsg, sysPrompt)
 			}()
 			if aerr != nil {
 				e.logger.Warn("Eino agent diagnosis failed, falling back to HTTP provider", zap.Error(aerr))
@@ -380,7 +381,7 @@ func (e *Engine) DiagnoseWithTopology(ctx context.Context, req diagnosis.Diagnos
 		}
 
 		if llmResult == nil && e.llmProvider != nil {
-			llmResult, llmErr = e.llmProvider.Diagnose(ctx, diagnosisPrompt)
+			llmResult, llmErr = e.llmProvider.Diagnose(llmCtx, diagnosisPrompt)
 		}
 
 		if llmErr != nil || llmResult == nil {

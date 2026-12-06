@@ -88,7 +88,18 @@ func NewServer(logger interfaces.Logger, engine *diagnosis_svc.Engine, metricsQu
 		informerGetter:  informerGetter,
 	}
 	s.registerTools()
+	s.registerToolMetrics()
 	return s
+}
+
+// registerToolMetrics 按当前实际注册的工具名预创建指标零值序列。
+// tool 标签只允许这些已注册名字，未命中一律归为常量 unknown。
+func (s *Server) registerToolMetrics() {
+	names := make([]string, 0, len(s.tools))
+	for name := range s.tools {
+		names = append(names, name)
+	}
+	diagnosis_svc.RegisterToolMetrics(names...)
 }
 
 func (s *Server) registerTools() {
@@ -118,18 +129,22 @@ func (s *Server) registerTools() {
 func (s *Server) safeRegisterGenRetrospective() {
 	if s.retroGen != nil {
 		s.tools["generate_retrospective"] = s.handleGenerateRetrospective
+		s.registerToolMetrics()
 	}
 }
 
 func (s *Server) ExecuteTool(ctx context.Context, name string, args map[string]string) (string, error) {
+	startTime := time.Now()
 	handler, ok := s.tools[name]
 	if !ok {
+		// name 可来自 LLM/HTTP 调用方：未命中注册表时只用常量 unknown 记一次，原始名不得进标签。
+		diagnosis_svc.RecordToolCall(diagnosis_svc.ToolLabelUnknown, false, time.Since(startTime))
 		return "", fmt.Errorf("unknown tool: %s", name)
 	}
-	startTime := time.Now()
 	s.logger.Info("MCP tool executing", zap.String("tool", name), zap.Any("args", args))
 	result, err := handler(ctx, args)
 	duration := time.Since(startTime)
+	diagnosis_svc.RecordToolCall(name, err == nil, duration)
 	if err != nil {
 		s.logger.Error(
 			"MCP tool execution failed",

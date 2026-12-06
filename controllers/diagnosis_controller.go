@@ -1182,6 +1182,7 @@ func (c *DiagnosisController) askChatWithEino(ginCtx *gin.Context, req askChatRe
 
 	outerCtx, outerCancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer outerCancel()
+	outerCtx = diagnosis_svc.WithLLMSource(outerCtx, diagnosis_svc.LLMSourceChat)
 
 	c.logger.Info(
 		"Eino agent streaming started",

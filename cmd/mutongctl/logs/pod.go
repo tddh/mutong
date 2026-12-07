@@ -15,6 +15,8 @@ type PodLogsOptions struct {
 	Client    *client.Client
 	Pod       string
 	Namespace string
+	Container string
+	Since     string
 	Tail      int
 	Format    string
 }
@@ -38,13 +40,16 @@ func NewCmdLogsPod(f *Factory, runF func(*PodLogsOptions) error) *cobra.Command 
 	}
 	cmd.Flags().StringVarP(&opts.Namespace, "namespace", "n", "", "K8s namespace")
 	cmd.Flags().IntVar(&opts.Tail, "tail", 0, "Number of recent log lines")
+	cmd.Flags().StringVar(&opts.Container, "container", "", "Container name (defaults to the pod's main container)")
+	cmd.Flags().StringVar(&opts.Since, "since", "", "Time range (e.g. 15m, 1h, 1d)")
 	cmd.Flags().StringVarP(&opts.Format, "output", "o", "json", "Output format: json/table/md/yaml")
+	_ = cmd.MarkFlagRequired("namespace")
 	return cmd
 }
 
 func podLogsRun(opts *PodLogsOptions) error {
 	logsAPI := api.NewLogsAPI(opts.Client)
-	entries, err := logsAPI.GetPodLogs(opts.Pod, opts.Namespace, opts.Tail)
+	entries, err := logsAPI.GetPodLogs(opts.Pod, opts.Namespace, opts.Container, opts.Since, opts.Tail)
 	if err != nil {
 		return err
 	}

@@ -12,7 +12,7 @@ type Factory struct {
 	Client *client.Client
 }
 
-func NewCmdRetro(f *Factory) *cobra.Command {
+func NewCmdRetro(f *Factory, confirm *bool) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "retro",
 		Short: "Manage retrospective postmortems",
@@ -24,5 +24,7 @@ func NewCmdRetro(f *Factory) *cobra.Command {
 	cmd.AddCommand(NewCmdSearch(f, nil))
 	cmd.AddCommand(NewCmdTimeline(f, nil))
 	cmd.AddCommand(NewCmdCausalChain(f, nil))
+	cmd.AddCommand(NewCmdUpdate(f, confirm, nil))
+	cmd.AddCommand(NewCmdResource(f, nil))
 	return cmd
 }

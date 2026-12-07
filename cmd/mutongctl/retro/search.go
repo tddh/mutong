@@ -10,10 +10,15 @@ import (
 )
 
 type SearchOptions struct {
-	IO     *iostreams.IOStreams
-	Client *client.Client
-	Query  string
-	Format string
+	IO           *iostreams.IOStreams
+	Client       *client.Client
+	Query        string
+	FaultType    string
+	ResourceKind string
+	ResourceUID  string
+	Namespace    string
+	Limit        int
+	Format       string
 }
 
 func NewCmdSearch(f *Factory, runF func(*SearchOptions) error) *cobra.Command {
@@ -32,13 +37,18 @@ func NewCmdSearch(f *Factory, runF func(*SearchOptions) error) *cobra.Command {
 			return searchRun(opts)
 		},
 	}
+	cmd.Flags().StringVar(&opts.FaultType, "fault-type", "", "Filter by fault type")
+	cmd.Flags().StringVar(&opts.ResourceKind, "resource-kind", "", "Filter by resource kind (Pod/Node/Deployment/...)")
+	cmd.Flags().StringVar(&opts.ResourceUID, "resource-uid", "", "Filter by resource UID (enables hybrid retrieval)")
+	cmd.Flags().StringVarP(&opts.Namespace, "namespace", "n", "", "Filter by namespace")
+	cmd.Flags().IntVar(&opts.Limit, "limit", 0, "Max results (server default 20)")
 	cmd.Flags().StringVarP(&opts.Format, "output", "o", "json", "Output format: json/table/md/yaml")
 	return cmd
 }
 
 func searchRun(opts *SearchOptions) error {
-	api := api.NewRetrospectiveAPI(opts.Client)
-	result, err := api.Search(opts.Query)
+	a := api.NewRetrospectiveAPI(opts.Client)
+	result, err := a.Search(opts.Query, opts.FaultType, opts.ResourceKind, opts.ResourceUID, opts.Namespace, opts.Limit)
 	if err != nil {
 		return err
 	}

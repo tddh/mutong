@@ -4,6 +4,11 @@
 
 ### Added
 
+- mutongctl 契约全面对齐（CLI 21 个命令模块）：既有命令修复 logs search 参数名 q→query、logs pod namespace 必填、--since 支持 15m/1h/2d 自动换算整数分钟、metrics kind 大小写规范化、inspect list 补 start/end 与 {reports,count} 包装解析、alert suppression 解 {ruleEngine} 包装、system status/stats overview/retro get/retro search/inspect trend DTO 对齐服务端真实结构、告警 DTO 改 models/alert.ProcessedAlert（富化字段为真实字段）、terminal WebSocket 携带登录 token、exec audit 补 fingerprint 过滤与 timestamp、查询参数统一 url.Values 转义（PromQL 含 +/&/空格不再出错）、长任务（巡检执行/复盘生成/诊断）统一 5 分钟超时
+- mutongctl 新增命令：exec approve/toggle/diagnose-and-execute（强制 --confirm + admin 门禁，409 三语义透出）、diagnose rerun/tools/mcp/chat（context/ask/会话管理）、inspect rules CRUD+toggle、metrics catalog/health、alert sources/health、topo suggest/edges/metadata/define（search 改服务端模糊匹配）、retro update/resource、stats total/backfill、trace query/spans/services、terminal namespaces/pods/containers、biz calls/app、auth me、logs warn/info；list 六命令支持 --page/--page-size 与 totalCount 截断提示；get pod/node 改按 totalCount 循环翻页查找（此前单页 500 截断会误报 not found）
+- mutongctl 输出与护栏：-o table 实现真实对齐表格（此前为提示语+JSON 假实现），默认输出保持 json 不变；403 统一提示 admin 角色/--admin-key；新增三层契约测试（A 层真实 models marshal→CLI 解析、B 层真实 controller+httptest、C 层路由覆盖+豁免表，支持嵌套 group 前缀递归解析），CI go test ./... 自动入闸；修复 Justfile cli-skill-dst 变量嵌套不展开导致 skill 分发到字面量目录的既有 bug
+- mutongctl diagnose chat ask 适配服务端真实 NDJSON 事件流（此前按单一 JSON 解析必然报错）：client 新增 DoStream 逐行读取，聚合 token/stream_chunk 内容、tool_call 工具名与 exit 事件 session_id；已知上游 Eino ADK 对同一轮输出可能双发全量+增量事件（Web UI 同样直接拼接），CLI 与 UI 行为一致按序拼接、仅跳过整段精确重发
+- 服务端单点修复：GET /monitoring/metrics/Node 不再强制 namespace（Node 为集群级资源，与 MCP/UI 传参一致；此前 Web UI 的 Node 指标同样 400）；namespaced 类型校验不变
 - 声明式抑制规则真实接线：`routing.inhibition.rules`（source/target 条件、`${source.xxx}` 变量、same_node/same_owner/calls_app_upstream/calls_app_downstream 作用域、timeWindow）由新匹配器 `services/alert/inhibition_rules.go` 评估，规则抑制决策落 `inhibition_records` 审计表；`inhibition.exceptions` 与 `suppressor.*Exceptions` 合并生效
 - Stakeholder 影响通知配置化：`routing.impactRouting`（开关、severity 降级映射、最大跳数、排除本团队、通知去重间隔）接入路由与通知器，渠道支持 Slack/钉钉
 - 告警分组聚合接线：`routing.aggregation`（groupBy/groupWait/groupInterval）构造聚合器并随服务启动/停止，FlushReady 按组龄过滤

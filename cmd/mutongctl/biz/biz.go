@@ -19,5 +19,7 @@ func NewCmdBiz(f *Factory) *cobra.Command {
 	}
 	cmd.AddCommand(NewCmdApps(f, nil))
 	cmd.AddCommand(NewCmdGraph(f, nil))
+	cmd.AddCommand(NewCmdCalls(f, nil))
+	cmd.AddCommand(NewCmdApp(f, nil))
 	return cmd
 }

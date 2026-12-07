@@ -15,6 +15,7 @@ type AuditOptions struct {
 	Action       string
 	Namespace    string
 	AutoExecuted string
+	Fingerprint  string
 	Format       string
 }
 
@@ -35,13 +36,14 @@ func NewCmdAudit(f *Factory, runF func(*AuditOptions) error) *cobra.Command {
 	cmd.Flags().StringVarP(&opts.Action, "action", "a", "", "Filter by action type")
 	cmd.Flags().StringVarP(&opts.Namespace, "namespace", "n", "", "Filter by namespace")
 	cmd.Flags().StringVar(&opts.AutoExecuted, "auto-executed", "", "Filter auto-executed: true/false")
+	cmd.Flags().StringVarP(&opts.Fingerprint, "fingerprint", "f", "", "Filter by alert fingerprint")
 	cmd.Flags().StringVarP(&opts.Format, "output", "o", "json", "Output format: json/table/md/yaml")
 	return cmd
 }
 
 func auditRun(opts *AuditOptions) error {
 	eapi := api.NewExecutorAPI(opts.Client)
-	logs, err := eapi.GetAuditLogs(opts.Action, opts.Namespace, opts.AutoExecuted)
+	logs, err := eapi.GetAuditLogs(opts.Action, opts.Namespace, opts.AutoExecuted, opts.Fingerprint)
 	if err != nil {
 		return err
 	}

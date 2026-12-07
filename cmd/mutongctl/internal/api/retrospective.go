@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
-	"strings"
+	"strconv"
+	"time"
 
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/client"
+	"gitee.com/tddh/mutong/models/retrospective"
 )
 
 // RetrospectiveAPI provides typed access to the Mutong Retrospective API.
@@ -20,86 +21,101 @@ func NewRetrospectiveAPI(c *client.Client) *RetrospectiveAPI {
 	return &RetrospectiveAPI{client: c}
 }
 
-// RetrospectivePostmortem represents a generated postmortem report.
-type RetrospectivePostmortem struct {
-	Fingerprint    string `json:"fingerprint"`
-	Title          string `json:"title"`
-	Severity       string `json:"severity"`
-	Status         string `json:"status"`
-	RootCause      string `json:"root_cause"`
-	BusinessImpact string `json:"business_impact"`
-	Resolution     string `json:"resolution"`
-	CreatedAt      string `json:"created_at"`
-	UpdatedAt      string `json:"updated_at"`
+// PostmortemListItem mirrors services/retrospective/retrospective_service.go:1456-1469
+// (PostmortemListItem), the list item returned by GET /retrospective/list.
+type PostmortemListItem struct {
+	Fingerprint      string    `json:"fingerprint"`
+	IncidentTitle    string    `json:"incident_title"`
+	Severity         string    `json:"severity"`
+	StartTime        time.Time `json:"start_time"`
+	EndTime          time.Time `json:"end_time"`
+	Duration         string    `json:"duration"`
+	ResourceKind     string    `json:"resource_kind"`
+	ResourceName     string    `json:"resource_name"`
+	Namespace        string    `json:"namespace"`
+	RootCauseSummary string    `json:"root_cause_summary"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
-// RetrospectiveListItem is a lightweight item for list responses.
-type RetrospectiveListItem struct {
-	Fingerprint      string `json:"fingerprint"`
-	IncidentTitle    string `json:"incident_title"`
-	Severity         string `json:"severity"`
-	StartTime        string `json:"start_time"`
-	EndTime          string `json:"end_time"`
-	Duration         string `json:"duration"`
-	ResourceKind     string `json:"resource_kind"`
-	ResourceName     string `json:"resource_name"`
-	Namespace        string `json:"namespace"`
-	RootCauseSummary string `json:"root_cause_summary"`
-	CreatedAt        string `json:"created_at"`
-	UpdatedAt        string `json:"updated_at"`
-}
-
-// RetrospectiveListResult wraps a paginated list response.
+// RetrospectiveListResult mirrors services/retrospective/retrospective_service.go:1482-1487
+// (ListResult), the paginated response of GET /retrospective/list.
 type RetrospectiveListResult struct {
-	Items    []RetrospectiveListItem `json:"items"`
-	Total    int                     `json:"total"`
-	Page     int                     `json:"page"`
-	PageSize int                     `json:"page_size"`
+	Items    []PostmortemListItem `json:"items"`
+	Total    int64                `json:"total"`
+	Page     int                  `json:"page"`
+	PageSize int                  `json:"page_size"`
 }
 
-// KnowledgeResult represents a single knowledge search result.
-type KnowledgeResult struct {
-	Fingerprint string  `json:"fingerprint"`
-	Title       string  `json:"title"`
-	Severity    string  `json:"severity"`
-	Similarity  float64 `json:"similarity"`
-	Summary     string  `json:"summary"`
+// RetrospectiveListFilter carries the query parameters of GET /retrospective/list.
+// 参数名与服务端 controllers/retrospective_controller.go listPostmortems 一致。
+type RetrospectiveListFilter struct {
+	Severity     string
+	Page         int
+	PageSize     int
+	Namespace    string
+	ResourceKind string
+	ResourceName string
+	Keyword      string
+	StartTime    string
+	EndTime      string
+	FaultType    string
 }
 
-// SearchKnowledgeResult wraps a knowledge search response.
+// UpdatePostmortemRequest mirrors services/retrospective/retrospective_service.go:677-683
+// (UpdatePostmortemRequest)。RootCause/Resolution 为指针：nil 表示不修改该字段。
+type UpdatePostmortemRequest struct {
+	RootCause      *string                    `json:"root_cause"`
+	Resolution     *string                    `json:"resolution"`
+	LessonsLearned []string                   `json:"lessons_learned"`
+	ActionItems    []retrospective.ActionItem `json:"action_items"`
+	UpdatedBy      string                     `json:"updated_by"`
+}
+
+// SearchKnowledgeResult wraps GET /retrospective/knowledge/search: {results,count}.
 type SearchKnowledgeResult struct {
-	Results []KnowledgeResult `json:"results"`
-	Query   string            `json:"query"`
+	Results []retrospective.IncidentKnowledge `json:"results"`
+	Count   int                               `json:"count"`
 }
 
-// Generate generates a postmortem report for the given fingerprint (POST).
-func (a *RetrospectiveAPI) Generate(fingerprint string) (*RetrospectivePostmortem, error) {
-	data, err := a.client.Do(context.Background(), "POST", "/api/v1/retrospective/postmortem/"+fingerprint, nil)
+// ResourcePostmortemsResult wraps GET /retrospective/resource/:uid/postmortems: {reports,count}.
+type ResourcePostmortemsResult struct {
+	Reports []retrospective.PostmortemModel `json:"reports"`
+	Count   int                             `json:"count"`
+}
+
+// Generate generates a postmortem report for the given fingerprint (POST, long-running).
+func (a *RetrospectiveAPI) Generate(fingerprint string) (*retrospective.PostmortemReport, error) {
+	data, err := a.client.DoLongRunning(context.Background(), "POST", "/api/v1/retrospective/postmortem/"+fingerprint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("generating postmortem: %w", err)
 	}
-	var pm RetrospectivePostmortem
-	if err := json.Unmarshal(data, &pm); err != nil {
+	var report retrospective.PostmortemReport
+	if err := json.Unmarshal(data, &report); err != nil {
 		return nil, err
 	}
-	return &pm, nil
+	return &report, nil
 }
 
-// List returns a paginated list of retrospective reports, optionally filtered by severity.
-func (a *RetrospectiveAPI) List(severity string, page int) (*RetrospectiveListResult, error) {
-	var params []string
-	if severity != "" {
-		params = append(params, "severity="+severity)
+// List returns a paginated list of retrospective reports with optional filters.
+func (a *RetrospectiveAPI) List(filter RetrospectiveListFilter) (*RetrospectiveListResult, error) {
+	params := map[string]string{
+		"severity":      filter.Severity,
+		"namespace":     filter.Namespace,
+		"resource_kind": NormalizeKind(filter.ResourceKind),
+		"resource_name": filter.ResourceName,
+		"keyword":       filter.Keyword,
+		"start_time":    filter.StartTime,
+		"end_time":      filter.EndTime,
+		"fault_type":    filter.FaultType,
 	}
-	if page > 0 {
-		params = append(params, fmt.Sprintf("page=%d", page))
+	if filter.Page > 0 {
+		params["page"] = strconv.Itoa(filter.Page)
 	}
-	path := "/api/v1/retrospective/list"
-	if len(params) > 0 {
-		path += "?" + strings.Join(params, "&")
+	if filter.PageSize > 0 {
+		params["page_size"] = strconv.Itoa(filter.PageSize)
 	}
-
-	data, err := a.client.Do(context.Background(), "GET", path, nil)
+	data, err := a.client.Do(context.Background(), "GET", BuildPath("/api/v1/retrospective/list", params), nil)
 	if err != nil {
 		return nil, fmt.Errorf("listing retrospectives: %w", err)
 	}
@@ -110,17 +126,23 @@ func (a *RetrospectiveAPI) List(severity string, page int) (*RetrospectiveListRe
 	return &result, nil
 }
 
-// Get retrieves a single retrospective report by fingerprint.
-func (a *RetrospectiveAPI) Get(fingerprint string) (*RetrospectivePostmortem, error) {
+// Get retrieves a single retrospective report by fingerprint. GET /history/:fp
+// returns PostmortemModel whose report_json holds the serialized PostmortemReport;
+// it is unmarshalled a second time into the report.
+func (a *RetrospectiveAPI) Get(fingerprint string) (*retrospective.PostmortemReport, error) {
 	data, err := a.client.Do(context.Background(), "GET", "/api/v1/retrospective/history/"+fingerprint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("getting retrospective: %w", err)
 	}
-	var pm RetrospectivePostmortem
-	if err := json.Unmarshal(data, &pm); err != nil {
+	var model retrospective.PostmortemModel
+	if err := json.Unmarshal(data, &model); err != nil {
 		return nil, err
 	}
-	return &pm, nil
+	var report retrospective.PostmortemReport
+	if err := json.Unmarshal([]byte(model.ReportJSON), &report); err != nil {
+		return nil, fmt.Errorf("parsing report_json: %w", err)
+	}
+	return &report, nil
 }
 
 // Export returns the postmortem as plain text (Markdown).
@@ -133,9 +155,18 @@ func (a *RetrospectiveAPI) Export(fingerprint string) (string, error) {
 }
 
 // Search searches the retrospective knowledge base.
-func (a *RetrospectiveAPI) Search(query string) (*SearchKnowledgeResult, error) {
-	path := "/api/v1/retrospective/knowledge/search?q=" + url.QueryEscape(query)
-	data, err := a.client.Do(context.Background(), "GET", path, nil)
+func (a *RetrospectiveAPI) Search(query, faultType, resourceKind, resourceUID, namespace string, limit int) (*SearchKnowledgeResult, error) {
+	params := map[string]string{
+		"q":             query,
+		"fault_type":    faultType,
+		"resource_kind": NormalizeKind(resourceKind),
+		"resource_uid":  resourceUID,
+		"namespace":     namespace,
+	}
+	if limit > 0 {
+		params["limit"] = strconv.Itoa(limit)
+	}
+	data, err := a.client.Do(context.Background(), "GET", BuildPath("/api/v1/retrospective/knowledge/search", params), nil)
 	if err != nil {
 		return nil, fmt.Errorf("searching knowledge: %w", err)
 	}
@@ -146,38 +177,43 @@ func (a *RetrospectiveAPI) Search(query string) (*SearchKnowledgeResult, error) 
 	return &result, nil
 }
 
-// TimelineEvent represents an event in the incident timeline.
-type TimelineEvent struct {
-	Timestamp   string `json:"timestamp"`
-	EventType   string `json:"event_type"`
-	Description string `json:"description"`
-	Source      string `json:"source"`
-	Severity    string `json:"severity"`
-	Resource    string `json:"resource"`
+// Update applies manual corrections to a postmortem (PUT, returns updated report).
+func (a *RetrospectiveAPI) Update(fingerprint string, req UpdatePostmortemRequest) (*retrospective.PostmortemReport, error) {
+	data, err := a.client.Do(context.Background(), "PUT", "/api/v1/retrospective/postmortem/"+fingerprint, req)
+	if err != nil {
+		return nil, fmt.Errorf("updating postmortem: %w", err)
+	}
+	var report retrospective.PostmortemReport
+	if err := json.Unmarshal(data, &report); err != nil {
+		return nil, err
+	}
+	return &report, nil
 }
 
-// CausalLink represents a cause-effect relationship in the causal chain.
-type CausalLink struct {
-	Cause      string        `json:"cause"`
-	Effect     string        `json:"effect"`
-	Confidence float64       `json:"confidence"`
-	Evidence   []interface{} `json:"evidence"`
-}
-
-// CausalChain represents the full causal analysis.
-type CausalChain struct {
-	RootCause string       `json:"root_cause"`
-	Links     []CausalLink `json:"links"`
-	Impact    string       `json:"impact"`
+// ByResource returns postmortems linked to a resource UID.
+func (a *RetrospectiveAPI) ByResource(uid string, limit int) (*ResourcePostmortemsResult, error) {
+	params := map[string]string{}
+	if limit > 0 {
+		params["limit"] = strconv.Itoa(limit)
+	}
+	data, err := a.client.Do(context.Background(), "GET", BuildPath("/api/v1/retrospective/resource/"+uid+"/postmortems", params), nil)
+	if err != nil {
+		return nil, fmt.Errorf("getting resource postmortems: %w", err)
+	}
+	var result ResourcePostmortemsResult
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 // GetTimeline retrieves the incident timeline for a fingerprint.
-func (a *RetrospectiveAPI) GetTimeline(fingerprint string) ([]TimelineEvent, error) {
+func (a *RetrospectiveAPI) GetTimeline(fingerprint string) ([]retrospective.TimelineEvent, error) {
 	data, err := a.client.Do(context.Background(), "GET", "/api/v1/retrospective/timeline/"+fingerprint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("getting timeline: %w", err)
 	}
-	var events []TimelineEvent
+	var events []retrospective.TimelineEvent
 	if err := json.Unmarshal(data, &events); err != nil {
 		return nil, err
 	}
@@ -185,12 +221,12 @@ func (a *RetrospectiveAPI) GetTimeline(fingerprint string) ([]TimelineEvent, err
 }
 
 // GetCausalChain retrieves the causal chain analysis for a fingerprint.
-func (a *RetrospectiveAPI) GetCausalChain(fingerprint string) (*CausalChain, error) {
+func (a *RetrospectiveAPI) GetCausalChain(fingerprint string) (*retrospective.CausalChain, error) {
 	data, err := a.client.Do(context.Background(), "GET", "/api/v1/retrospective/causal-chain/"+fingerprint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("getting causal chain: %w", err)
 	}
-	var chain CausalChain
+	var chain retrospective.CausalChain
 	if err := json.Unmarshal(data, &chain); err != nil {
 		return nil, err
 	}

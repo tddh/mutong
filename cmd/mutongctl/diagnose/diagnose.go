@@ -20,6 +20,10 @@ func NewCmdDiagnose(f *Factory) *cobra.Command {
 		Short: "Manage AI diagnoses",
 	}
 	cmd.AddCommand(NewCmdRunDiagnosis(f, nil))
+	cmd.AddCommand(NewCmdRerunDiagnosis(f, nil))
+	cmd.AddCommand(NewCmdTools(f, nil))
+	cmd.AddCommand(NewCmdMcp(f, nil))
+	cmd.AddCommand(NewCmdChat(f))
 	cmd.AddCommand(NewCmdDiagnosisStatus(f, nil))
 	return cmd
 }

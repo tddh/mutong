@@ -20,5 +20,7 @@ func NewCmdAlert(f *Factory) *cobra.Command {
 	cmd.AddCommand(NewCmdListAlerts(f, nil))
 	cmd.AddCommand(NewCmdGetAlert(f, nil))
 	cmd.AddCommand(NewCmdSuppression(f, nil))
+	cmd.AddCommand(NewCmdSources(f, nil))
+	cmd.AddCommand(NewCmdHealth(f, nil))
 	return cmd
 }

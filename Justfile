@@ -198,7 +198,7 @@ full-build: build build-ui
 cli-source := "./cmd/mutongctl"
 
 cli-skill-src := ".opencode/skills/mutongctl/SKILL.md"
-cli-skill-dst := "{{output_dir}}/skills/mutongctl"
+cli-skill-dst := output_dir / "skills/mutongctl"
 
 # 构建 CLI（跨平台）
 build-cli:

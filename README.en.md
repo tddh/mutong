@@ -249,7 +249,7 @@ mutongctl logs pod nginx -n production --tail 50  # Read Pod logs
 mutongctl inspect run && mutongctl inspect report # Run inspection and read the report
 mutongctl search github -q "OOMKilled" -r "kubernetes/kubernetes"  # Search GitHub Issues
 mutongctl search tavily -q "Pod CrashLoopBackOff troubleshooting"  # Search the web
-mutongctl config set server https://mutong.example.com  # Configure the server address
+mutongctl config set --server https://mutong.example.com  # Configure the server address
 ```
 
 ## Tech Stack

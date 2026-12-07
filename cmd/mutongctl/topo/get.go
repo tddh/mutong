@@ -1,6 +1,8 @@
 package topo
 
 import (
+	"fmt"
+
 	"github.com/spf13/cobra"
 
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/api"
@@ -43,6 +45,9 @@ func topoGetRun(opts *TopoGetOptions) error {
 	graph, err := resAPI.TopoGet(opts.UID, opts.Depth)
 	if err != nil {
 		return err
+	}
+	if len(graph.Nodes) < graph.TotalCount {
+		_, _ = fmt.Fprintf(opts.IO.ErrOut, "[NOTE] showing %d of %d nodes (result truncated)\n", len(graph.Nodes), graph.TotalCount)
 	}
 	return format.Print(opts.IO.Out, opts.Format, graph, opts.IO.ColorEnabled())
 }

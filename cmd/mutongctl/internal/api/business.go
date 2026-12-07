@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/client"
 )
@@ -50,20 +49,11 @@ type appsResponse struct {
 
 // ListApps retrieves business applications, optionally filtered.
 func (a *BusinessAPI) ListApps(businessUnit, team, namespace string) ([]BusinessAppNode, error) {
-	path := "/api/v1/business-topology/apps"
-	var params []string
-	if businessUnit != "" {
-		params = append(params, "businessUnit="+businessUnit)
-	}
-	if team != "" {
-		params = append(params, "team="+team)
-	}
-	if namespace != "" {
-		params = append(params, "namespace="+namespace)
-	}
-	if len(params) > 0 {
-		path += "?" + strings.Join(params, "&")
-	}
+	path := BuildPath("/api/v1/business-topology/apps", map[string]string{
+		"businessUnit": businessUnit,
+		"team":         team,
+		"namespace":    namespace,
+	})
 
 	data, err := a.client.Do(context.Background(), "GET", path, nil)
 	if err != nil {
@@ -76,19 +66,46 @@ func (a *BusinessAPI) ListApps(businessUnit, team, namespace string) ([]Business
 	return resp.Apps, nil
 }
 
+// callsResponse mirrors GET /api/v1/business-topology/calls
+// (controllers/business_topology_controller.go GetCalls: {edges:[CallEdge]}).
+type callsResponse struct {
+	Edges []CallEdge `json:"edges"`
+}
+
+// GetCalls retrieves all call relationships between business apps.
+func (a *BusinessAPI) GetCalls() ([]CallEdge, error) {
+	data, err := a.client.Do(context.Background(), "GET", "/api/v1/business-topology/calls", nil)
+	if err != nil {
+		return nil, fmt.Errorf("getting business calls: %w", err)
+	}
+	var resp callsResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Edges, nil
+}
+
+// GetApp retrieves the full detail of one business app by UID
+// (GET /api/v1/business-topology/app?uid=; bare detail object).
+func (a *BusinessAPI) GetApp(uid string) (map[string]any, error) {
+	path := BuildPath("/api/v1/business-topology/app", map[string]string{"uid": uid})
+	data, err := a.client.Do(context.Background(), "GET", path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("getting business app detail: %w", err)
+	}
+	var detail map[string]any
+	if err := json.Unmarshal(data, &detail); err != nil {
+		return nil, err
+	}
+	return detail, nil
+}
+
 // GetGraph retrieves the full business topology graph.
 func (a *BusinessAPI) GetGraph(businessUnit, team string) (*BusinessTopologyGraph, error) {
-	path := "/api/v1/business-topology/graph"
-	var params []string
-	if businessUnit != "" {
-		params = append(params, "businessUnit="+businessUnit)
-	}
-	if team != "" {
-		params = append(params, "team="+team)
-	}
-	if len(params) > 0 {
-		path += "?" + strings.Join(params, "&")
-	}
+	path := BuildPath("/api/v1/business-topology/graph", map[string]string{
+		"businessUnit": businessUnit,
+		"team":         team,
+	})
 
 	data, err := a.client.Do(context.Background(), "GET", path, nil)
 	if err != nil {

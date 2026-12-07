@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/client"
 )
@@ -18,100 +19,135 @@ func NewResourcesAPI(c *client.Client) *ResourcesAPI {
 	return &ResourcesAPI{client: c}
 }
 
-// K8sResource represents a K8s resource node from the graph API.
+// K8sResource mirrors a graph node from GET /api/v1/k8s/resources/graph/nodes
+// (services/getResource.go:263-273). The server has no status field.
 type K8sResource struct {
-	UID       string `json:"id"`
-	Name      string `json:"label"`
-	Kind      string `json:"kind"`
-	Namespace string `json:"namespace"`
-	Status    string `json:"status"`
+	UID        string         `json:"id"`
+	Name       string         `json:"label"`
+	Kind       string         `json:"kind"`
+	APIVersion string         `json:"apiVersion"`
+	Group      string         `json:"group"`
+	Namespace  string         `json:"namespace"`
+	Style      map[string]any `json:"style,omitempty"`
 }
 
-// graphNodesResponse mirrors the API wrapper for graph/nodes.
+// graphNodesResponse mirrors the API wrapper for graph/nodes
+// (services/getResource.go result map: nodes/edges/totalCount).
 type graphNodesResponse struct {
 	Nodes      []K8sResource `json:"nodes"`
 	Edges      []TopoEdge    `json:"edges"`
 	TotalCount int           `json:"totalCount"`
 }
 
-// ListPods retrieves Pod resources, optionally filtered by namespace.
-func (a *ResourcesAPI) ListPods(namespace string) ([]K8sResource, error) {
-	path := "/api/v1/k8s/resources/graph/nodes?kind=Pod"
-	if namespace != "" {
-		path += "&namespace=" + namespace
+// Page selects a result page for graph/nodes (server default pageSize=500,
+// max 5000). Zero values omit the parameter and use server defaults.
+type Page struct {
+	Page     int
+	PageSize int
+}
+
+func (p Page) params() map[string]string {
+	m := map[string]string{}
+	if p.Page > 0 {
+		m["page"] = strconv.Itoa(p.Page)
 	}
-	return a.listResources(path)
+	if p.PageSize > 0 {
+		m["pageSize"] = strconv.Itoa(p.PageSize)
+	}
+	return m
+}
+
+// listResources performs the HTTP request and unmarshals nodes plus totalCount.
+func (a *ResourcesAPI) listResources(path string) ([]K8sResource, int, error) {
+	data, err := a.client.Do(context.Background(), "GET", path, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	var resp graphNodesResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, 0, err
+	}
+	return resp.Nodes, resp.TotalCount, nil
+}
+
+func (a *ResourcesAPI) listKind(kind, namespace string, page Page) ([]K8sResource, int, error) {
+	params := page.params()
+	params["kind"] = NormalizeKind(kind)
+	params["namespace"] = namespace
+	return a.listResources(BuildPath("/api/v1/k8s/resources/graph/nodes", params))
+}
+
+// ListPods retrieves Pod resources, optionally filtered by namespace and page.
+func (a *ResourcesAPI) ListPods(namespace string, page Page) ([]K8sResource, int, error) {
+	return a.listKind("Pod", namespace, page)
 }
 
 // ListNodes retrieves Node resources.
-func (a *ResourcesAPI) ListNodes() ([]K8sResource, error) {
-	return a.listResources("/api/v1/k8s/resources/graph/nodes?kind=Node")
+func (a *ResourcesAPI) ListNodes(page Page) ([]K8sResource, int, error) {
+	return a.listKind("Node", "", page)
 }
 
-// ListDeployments retrieves Deployment resources, optionally filtered by namespace.
-func (a *ResourcesAPI) ListDeployments(namespace string) ([]K8sResource, error) {
-	path := "/api/v1/k8s/resources/graph/nodes?kind=Deployment"
-	if namespace != "" {
-		path += "&namespace=" + namespace
-	}
-	return a.listResources(path)
+// ListDeployments retrieves Deployment resources, optionally filtered by namespace and page.
+func (a *ResourcesAPI) ListDeployments(namespace string, page Page) ([]K8sResource, int, error) {
+	return a.listKind("Deployment", namespace, page)
 }
 
-// ListStatefulSets retrieves StatefulSet resources, optionally filtered by namespace.
-func (a *ResourcesAPI) ListStatefulSets(namespace string) ([]K8sResource, error) {
-	path := "/api/v1/k8s/resources/graph/nodes?kind=StatefulSet"
-	if namespace != "" {
-		path += "&namespace=" + namespace
-	}
-	return a.listResources(path)
+// ListStatefulSets retrieves StatefulSet resources, optionally filtered by namespace and page.
+func (a *ResourcesAPI) ListStatefulSets(namespace string, page Page) ([]K8sResource, int, error) {
+	return a.listKind("StatefulSet", namespace, page)
 }
 
-// ListDaemonSets retrieves DaemonSet resources, optionally filtered by namespace.
-func (a *ResourcesAPI) ListDaemonSets(namespace string) ([]K8sResource, error) {
-	path := "/api/v1/k8s/resources/graph/nodes?kind=DaemonSet"
-	if namespace != "" {
-		path += "&namespace=" + namespace
-	}
-	return a.listResources(path)
+// ListDaemonSets retrieves DaemonSet resources, optionally filtered by namespace and page.
+func (a *ResourcesAPI) ListDaemonSets(namespace string, page Page) ([]K8sResource, int, error) {
+	return a.listKind("DaemonSet", namespace, page)
 }
 
-// ListServices retrieves Service resources, optionally filtered by namespace.
-func (a *ResourcesAPI) ListServices(namespace string) ([]K8sResource, error) {
-	path := "/api/v1/k8s/resources/graph/nodes?kind=Service"
-	if namespace != "" {
-		path += "&namespace=" + namespace
+// ListServices retrieves Service resources, optionally filtered by namespace and page.
+func (a *ResourcesAPI) ListServices(namespace string, page Page) ([]K8sResource, int, error) {
+	return a.listKind("Service", namespace, page)
+}
+
+// findByName 按 totalCount 循环翻页查找，避免单页（默认 500）截断导致误报 not found。
+func (a *ResourcesAPI) findByName(kind, namespace, name string) (*K8sResource, error) {
+	const pageSize = 500
+	for page := 1; ; page++ {
+		resources, total, err := a.listKind(kind, namespace, Page{Page: page, PageSize: pageSize})
+		if err != nil {
+			return nil, err
+		}
+		for i := range resources {
+			if resources[i].Name == name {
+				return &resources[i], nil
+			}
+		}
+		if len(resources) == 0 || page*pageSize >= total {
+			return nil, nil
+		}
 	}
-	return a.listResources(path)
 }
 
 // GetPod retrieves a single Pod by name and namespace.
 func (a *ResourcesAPI) GetPod(name, ns string) (*K8sResource, error) {
-	path := fmt.Sprintf("/api/v1/k8s/resources/graph/nodes?kind=Pod&namespace=%s", ns)
-	resources, err := a.listResources(path)
+	res, err := a.findByName("Pod", ns, name)
 	if err != nil {
 		return nil, err
 	}
-	for i := range resources {
-		if resources[i].Name == name {
-			return &resources[i], nil
-		}
+	if res == nil {
+		return nil, fmt.Errorf("pod %s not found in namespace %s", name, ns)
 	}
-	return nil, fmt.Errorf("pod %s not found in namespace %s", name, ns)
+	return res, nil
 }
 
 // GetNode retrieves a single Node by name.
 func (a *ResourcesAPI) GetNode(name string) (*K8sResource, error) {
-	path := "/api/v1/k8s/resources/graph/nodes?kind=Node"
-	resources, err := a.listResources(path)
+	res, err := a.findByName("Node", "", name)
 	if err != nil {
 		return nil, err
 	}
-	for i := range resources {
-		if resources[i].Name == name {
-			return &resources[i], nil
-		}
+	if res == nil {
+		return nil, fmt.Errorf("node %s not found", name)
 	}
-	return nil, fmt.Errorf("node %s not found", name)
+	return res, nil
 }
 
 // TopoGraphNode represents a node in the topology graph.
@@ -131,12 +167,6 @@ type TopoEdge struct {
 
 // TopoGraph represents a topology graph response.
 type TopoGraph struct {
-	Nodes []TopoGraphNode `json:"nodes"`
-	Edges []TopoEdge      `json:"edges"`
-}
-
-// topoGraphRaw mirrors the server response for graph/search and graph/nodes.
-type topoGraphRaw struct {
 	Nodes      []TopoGraphNode `json:"nodes"`
 	Edges      []TopoEdge      `json:"edges"`
 	TotalCount int             `json:"totalCount"`
@@ -144,52 +174,112 @@ type topoGraphRaw struct {
 
 // TopoGet retrieves topology around a resource by UID and depth.
 func (a *ResourcesAPI) TopoGet(uid string, depth int) (*TopoGraph, error) {
-	path := fmt.Sprintf("/api/v1/k8s/resources/graph/search?resourceId=%s&depth=%d", uid, depth)
-	return a.getTopoGraph(path)
-}
-
-// TopoSearch searches topology by kind and name.
-func (a *ResourcesAPI) TopoSearch(kind, name string) (*TopoGraph, error) {
-	path := fmt.Sprintf("/api/v1/k8s/resources/graph/nodes?kind=%s", kind)
-	graph, err := a.getTopoGraph(path)
-	if err != nil {
-		return nil, err
-	}
-	// Filter nodes by name client-side.
-	var filtered []TopoGraphNode
-	for _, n := range graph.Nodes {
-		if n.Label == name {
-			filtered = append(filtered, n)
-		}
-	}
-	if name != "" {
-		graph.Nodes = filtered
-	}
-	return graph, nil
-}
-
-// getTopoGraph performs an HTTP request and unmarshals a TopoGraph.
-func (a *ResourcesAPI) getTopoGraph(path string) (*TopoGraph, error) {
+	path := BuildPath("/api/v1/k8s/resources/graph/search", map[string]string{
+		"resourceId": uid,
+		"depth":      strconv.Itoa(depth),
+	})
 	data, err := a.client.Do(context.Background(), "GET", path, nil)
 	if err != nil {
 		return nil, err
 	}
-	var raw topoGraphRaw
+	var graph TopoGraph
+	if err := json.Unmarshal(data, &graph); err != nil {
+		return nil, err
+	}
+	return &graph, nil
+}
+
+// Suggestion mirrors GET /api/v1/k8s/resources/graph/suggest entries.
+// Server code emits keys id/label/kind/namespace (services/getResource.go:383-388);
+// the documented shape uses uid/name, so both spellings are accepted on decode.
+type Suggestion struct {
+	UID       string `json:"uid"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	Namespace string `json:"namespace"`
+}
+
+// UnmarshalJSON accepts both server spellings (id/label and uid/name).
+func (s *Suggestion) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		UID       string `json:"uid"`
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		Label     string `json:"label"`
+		Kind      string `json:"kind"`
+		Namespace string `json:"namespace"`
+	}
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, err
+		return err
 	}
-	return &TopoGraph{Nodes: raw.Nodes, Edges: raw.Edges}, nil
+	s.UID, s.Name, s.Kind, s.Namespace = raw.UID, raw.Name, raw.Kind, raw.Namespace
+	if s.UID == "" {
+		s.UID = raw.ID
+	}
+	if s.Name == "" {
+		s.Name = raw.Label
+	}
+	return nil
 }
 
-// listResources is a helper that performs the HTTP request and unmarshals the response.
-func (a *ResourcesAPI) listResources(path string) ([]K8sResource, error) {
+// Suggest queries the server-side fuzzy search (top 10 matches by name/UID).
+// The suggest endpoint has no kind parameter; kind filtering is client-side.
+func (a *ResourcesAPI) Suggest(q, namespace string) ([]Suggestion, error) {
+	path := BuildPath("/api/v1/k8s/resources/graph/suggest", map[string]string{
+		"q":         q,
+		"namespace": namespace,
+	})
 	data, err := a.client.Do(context.Background(), "GET", path, nil)
 	if err != nil {
 		return nil, err
 	}
-	var resp graphNodesResponse
-	if err := json.Unmarshal(data, &resp); err != nil {
+	var suggestions []Suggestion
+	if err := json.Unmarshal(data, &suggestions); err != nil {
 		return nil, err
 	}
-	return resp.Nodes, nil
+	return suggestions, nil
+}
+
+// Edges retrieves the full relationship graph (bare JSON from
+// GET /api/v1/k8s/resources/graph/edges; the service currently degrades to []).
+func (a *ResourcesAPI) Edges() (json.RawMessage, error) {
+	return a.getRaw("/api/v1/k8s/resources/graph/edges")
+}
+
+// Metadata retrieves graph metadata ({kinds, namespaces}).
+func (a *ResourcesAPI) Metadata() (map[string]any, error) {
+	data, err := a.getRaw("/api/v1/k8s/resources/graph/metadata")
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// ResourceDefine retrieves the full definition of one resource by UID
+// (server returns {resource_define: "<raw JSON string>"}).
+func (a *ResourcesAPI) ResourceDefine(resourceID string) (map[string]any, error) {
+	path := BuildPath("/api/v1/k8s/resources/graph/resource-define", map[string]string{
+		"resourceId": resourceID,
+	})
+	data, err := a.getRaw(path)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+func (a *ResourcesAPI) getRaw(path string) (json.RawMessage, error) {
+	data, err := a.client.Do(context.Background(), "GET", path, nil)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(data), nil
 }

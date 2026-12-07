@@ -1,19 +1,45 @@
 package system
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"gitee.com/tddh/mutong/cmd/mutongctl/internal/api"
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/client"
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/iostreams"
 )
 
 func TestGetSystemStatusRun(t *testing.T) {
+	// Payload built from the real DTO mirroring controllers/status_controller.go GetSystemStatus.
+	status := api.SystemStatus{
+		Diagnosis: api.SystemDiagnosis{
+			LLM:       map[string]any{"configured": true, "available": true},
+			Diagnosis: map[string]any{"totalDiagnoses": 3, "llmCalls": 2, "ruleOnlyCalls": 1},
+		},
+		Alerts: api.SystemAlerts{
+			Metrics: api.AlertMetrics{
+				ReceivedTotal:   10,
+				SuppressedTotal: 4,
+				NotifiedTotal:   6,
+				ActiveFiring:    2,
+				ActiveResolved:  1,
+			},
+			Suppression: map[string]any{"ruleEngineEnabled": true, "activeAlertsCount": 2},
+		},
+		Infrastructure: api.SystemInfrastructure{
+			Nebula: api.NebulaStatus{Available: true},
+		},
+	}
+	payload, err := json.Marshal(status)
+	if err != nil {
+		t.Fatalf("marshal status: %v", err)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"version":"1.0.0","uptime":"72h","components":{"nebula":"ok","postgres":"ok"}}`))
+		w.Write(payload)
 	}))
 	defer srv.Close()
 
@@ -23,12 +49,15 @@ func TestGetSystemStatusRun(t *testing.T) {
 		Client: client.NewClient(srv.URL, "token", "test"),
 		Format: "json",
 	}
-	err := getSystemStatusRun(opts)
+	err = getSystemStatusRun(opts)
 	if err != nil {
 		t.Fatalf("getSystemStatusRun error: %v", err)
 	}
-	if !strings.Contains(stdout.String(), "1.0.0") {
-		t.Errorf("output should contain '1.0.0', got: %s", stdout.String())
+	out := stdout.String()
+	for _, want := range []string{"receivedTotal", "suppression", "nebula", "totalDiagnoses"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output should contain %q, got: %s", want, out)
+		}
 	}
 }
 

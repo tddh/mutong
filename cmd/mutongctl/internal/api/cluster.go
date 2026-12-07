@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/client"
 )
@@ -18,23 +19,32 @@ func NewClusterAPI(c *client.Client) *ClusterAPI {
 	return &ClusterAPI{client: c}
 }
 
-// Cluster represents a cluster from the Mutong API.
+// Cluster mirrors ClusterInfo from GET /api/v1/clusters
+// (controllers/cluster_controller.go:45-53).
 type Cluster struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
-	Nodes  int    `json:"nodes"`
+	Name            string    `json:"name"`
+	Region          string    `json:"region"`
+	Context         string    `json:"context"`
+	Endpoint        string    `json:"endpoint"`
+	Status          string    `json:"status"`
+	Enable          bool      `json:"enable"`
+	LastHealthCheck time.Time `json:"last_health_check"`
 }
 
-// ClusterHealth represents cluster health information.
+// ClusterHealth mirrors GET /api/v1/clusters/:name/health
+// (controllers/cluster_controller.go CheckHealth; error only on unhealthy).
 type ClusterHealth struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
 }
 
-// ClusterStats represents cluster statistics.
+// ClusterStats mirrors GET /api/v1/clusters/:name/stats:
+// {"cluster":name,"stats":{pods,nodes,services,deployments}}
+// (controllers/cluster_controller.go GetStats).
 type ClusterStats struct {
-	Cluster string                 `json:"cluster"`
-	Stats   map[string]interface{} `json:"stats"`
+	Cluster string         `json:"cluster"`
+	Stats   map[string]int `json:"stats"`
 }
 
 // clusterListResponse matches API: {"clusters":[...],"count":N}
@@ -45,7 +55,7 @@ type clusterListResponse struct {
 
 // ListClusters retrieves all clusters.
 func (a *ClusterAPI) ListClusters() ([]Cluster, error) {
-	data, err := a.client.Do(context.Background(), "GET", "/api/v1/clusters/", nil)
+	data, err := a.client.Do(context.Background(), "GET", "/api/v1/clusters", nil)
 	if err != nil {
 		return nil, fmt.Errorf("listing clusters: %w", err)
 	}

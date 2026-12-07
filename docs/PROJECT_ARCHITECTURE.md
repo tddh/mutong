@@ -58,7 +58,7 @@
 
 | 目录 | 职责 | 关键文件 |
 |------|------|----------|
-| `cmd/` | 可执行入口 | `main.go`（Web 服务装配）、`mutongctl/`（CLI，20 个命令模块）、`resetadmin/`（管理员重置）、`mergebizapp/`（BusinessApp 顶点合并维护命令） |
+| `cmd/` | 可执行入口 | `main.go`（Web 服务装配）、`mutongctl/`（CLI，21 个命令模块）、`resetadmin/`（管理员重置）、`mergebizapp/`（BusinessApp 顶点合并维护命令） |
 | `controllers/` | HTTP 接入层：路由注册、中间件、请求/响应 shaping | `auth_middleware.go`、`casbin_middleware.go`、`webhook_verifier.go`、`rate_limiter.go`、`diagnosis_controller.go`、`oauth2/`（authorize/token/introspect/discovery/device） |
 | `services/` | 业务逻辑 | `alert/`（enricher→suppressor→router→notifier）、`diagnosis/`（引擎 + Eino Agent + 混合检索 + sanitizer）、`executor/`（自愈执行 + 验证回滚 + 自动诊断管道）、`inspection/`、`mcp/`、`retrospective/`、`auth/`、`terminal/`、`search/`、`logsearch/`、`prometheus/`、`trace/`、`audit/`、`prompt/`、`httpclient/` |
 | `services/*.go`（根） | K8s 资源与拓扑核心 | `k8sresource_service.go`、`k8sresource_collector.go`（Informer→Kafka）、`k8sresource_kafka.go`（消费→Nebula）、`k8sresource_nebula.go`（nGQL 写入/边清理）、`k8sresource_relationships.go`、`business_label_syncer.go`、`trace_topology_syncer.go`、`flow_topology_syncer.go`、`resource_cache.go`、`query_builder.go`、`getResource.go`（Secret 脱敏） |

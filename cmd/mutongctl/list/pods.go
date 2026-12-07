@@ -13,6 +13,8 @@ type ListPodsOptions struct {
 	IO        *iostreams.IOStreams
 	Client    *client.Client
 	Namespace string
+	Page      int
+	PageSize  int
 	Format    string
 }
 
@@ -32,14 +34,16 @@ func NewCmdListPods(f *Factory, runF func(*ListPodsOptions) error) *cobra.Comman
 	}
 	cmd.Flags().StringVarP(&opts.Namespace, "namespace", "n", "", "K8s namespace")
 	cmd.Flags().StringVarP(&opts.Format, "output", "o", "json", "Output format: json/table/md/yaml")
+	addPageFlags(cmd, &opts.Page, &opts.PageSize)
 	return cmd
 }
 
 func listPodsRun(opts *ListPodsOptions) error {
 	resAPI := api.NewResourcesAPI(opts.Client)
-	pods, err := resAPI.ListPods(opts.Namespace)
+	pods, total, err := resAPI.ListPods(opts.Namespace, pageOf(opts.Page, opts.PageSize))
 	if err != nil {
 		return err
 	}
+	noteTruncation(opts.IO, len(pods), total)
 	return format.Print(opts.IO.Out, opts.Format, pods, opts.IO.ColorEnabled())
 }

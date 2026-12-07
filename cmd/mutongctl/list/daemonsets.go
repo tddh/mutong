@@ -13,6 +13,8 @@ type ListDaemonSetsOptions struct {
 	IO        *iostreams.IOStreams
 	Client    *client.Client
 	Namespace string
+	Page      int
+	PageSize  int
 	Format    string
 }
 
@@ -32,14 +34,16 @@ func NewCmdListDaemonSets(f *Factory, runF func(*ListDaemonSetsOptions) error) *
 	}
 	cmd.Flags().StringVarP(&opts.Namespace, "namespace", "n", "", "K8s namespace")
 	cmd.Flags().StringVarP(&opts.Format, "output", "o", "json", "Output format: json/table/md/yaml")
+	addPageFlags(cmd, &opts.Page, &opts.PageSize)
 	return cmd
 }
 
 func listDaemonSetsRun(opts *ListDaemonSetsOptions) error {
 	resAPI := api.NewResourcesAPI(opts.Client)
-	ds, err := resAPI.ListDaemonSets(opts.Namespace)
+	ds, total, err := resAPI.ListDaemonSets(opts.Namespace, pageOf(opts.Page, opts.PageSize))
 	if err != nil {
 		return err
 	}
+	noteTruncation(opts.IO, len(ds), total)
 	return format.Print(opts.IO.Out, opts.Format, ds, opts.IO.ColorEnabled())
 }

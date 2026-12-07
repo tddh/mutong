@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/client"
+	"gitee.com/tddh/mutong/interfaces"
 )
 
 // MetricsAPI provides typed access to the Mutong Metrics API.
@@ -19,41 +19,32 @@ func NewMetricsAPI(c *client.Client) *MetricsAPI {
 	return &MetricsAPI{client: c}
 }
 
-// MetricDataPoint represents a single metric value for a resource.
-type MetricDataPoint struct {
-	MetricName string            `json:"metricName"`
-	Value      float64           `json:"value"`
-	Labels     map[string]string `json:"labels"`
-	Status     string            `json:"status,omitempty"`
-}
+// MetricDataPoint is the server-side metric point (interfaces/metrics_querier.go).
+type MetricDataPoint = interfaces.MetricDataPoint
 
-// TimeseriesDataPoint represents a timeseries metric result.
-type TimeseriesDataPoint struct {
-	MetricName string            `json:"metricName"`
-	Values     []TimeseriesValue `json:"values"`
-	Labels     map[string]string `json:"labels"`
-}
+// TimeseriesDataPoint is the server-side timeseries result (interfaces.TimeSeriesDataPoint).
+type TimeseriesDataPoint = interfaces.TimeSeriesDataPoint
 
-// TimeseriesValue represents a single data point in a timeseries.
-type TimeseriesValue struct {
-	Timestamp int64   `json:"timestamp"`
-	Value     float64 `json:"value"`
+// TimeseriesValue is a single timeseries sample (interfaces.TimeSeriesValue).
+type TimeseriesValue = interfaces.TimeSeriesValue
+
+// MetricCatalogEntry is a catalog entry (interfaces.MetricCatalogEntry).
+type MetricCatalogEntry = interfaces.MetricCatalogEntry
+
+// MetricsHealth mirrors the {status} envelope of GET /api/v1/monitoring/health
+// (controllers/monitoring_controller.go GetSystemHealth).
+type MetricsHealth struct {
+	Status string `json:"status"`
 }
 
 // GetResourceMetrics retrieves metrics for a specific resource by kind, name, and namespace.
-// kind must be one of: Pod, Node, Deployment, StatefulSet, DaemonSet, Service.
+// kind is normalized (pod→Pod etc.); the server matches Pod/Node/Deployment/StatefulSet/DaemonSet/Service.
+// Node is cluster-scoped and needs no namespace; other kinds require one.
 func (a *MetricsAPI) GetResourceMetrics(kind, name, namespace string) ([]MetricDataPoint, error) {
-	path := "/api/v1/monitoring/metrics/" + kind
-	var params []string
-	if name != "" {
-		params = append(params, "name="+name)
-	}
-	if namespace != "" {
-		params = append(params, "namespace="+namespace)
-	}
-	if len(params) > 0 {
-		path += "?" + strings.Join(params, "&")
-	}
+	path := BuildPath("/api/v1/monitoring/metrics/"+NormalizeKind(kind), map[string]string{
+		"name":      name,
+		"namespace": namespace,
+	})
 
 	data, err := a.client.Do(context.Background(), "GET", path, nil)
 	if err != nil {
@@ -67,17 +58,14 @@ func (a *MetricsAPI) GetResourceMetrics(kind, name, namespace string) ([]MetricD
 }
 
 // GetTimeseries queries metric timeseries data with a PromQL expression.
+// Admin-only on the server (RequireRole("admin")); expr is URL-escaped via BuildPath.
 func (a *MetricsAPI) GetTimeseries(expr, start, end, step string) ([]TimeseriesDataPoint, error) {
-	path := "/api/v1/monitoring/timeseries?expr=" + expr
-	if start != "" {
-		path += "&start=" + start
-	}
-	if end != "" {
-		path += "&end=" + end
-	}
-	if step != "" {
-		path += "&step=" + step
-	}
+	path := BuildPath("/api/v1/monitoring/timeseries", map[string]string{
+		"expr":  expr,
+		"start": start,
+		"end":   end,
+		"step":  step,
+	})
 
 	data, err := a.client.Do(context.Background(), "GET", path, nil)
 	if err != nil {
@@ -88,4 +76,30 @@ func (a *MetricsAPI) GetTimeseries(expr, start, end, step string) ([]TimeseriesD
 		return nil, err
 	}
 	return results, nil
+}
+
+// GetCatalog retrieves the metric catalog (bare []interfaces.MetricCatalogEntry).
+func (a *MetricsAPI) GetCatalog() ([]MetricCatalogEntry, error) {
+	data, err := a.client.Do(context.Background(), "GET", "/api/v1/monitoring/catalog", nil)
+	if err != nil {
+		return nil, fmt.Errorf("getting metric catalog: %w", err)
+	}
+	var entries []MetricCatalogEntry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+// GetHealth checks the monitoring backend health ({status:"healthy"}).
+func (a *MetricsAPI) GetHealth() (MetricsHealth, error) {
+	var health MetricsHealth
+	data, err := a.client.Do(context.Background(), "GET", "/api/v1/monitoring/health", nil)
+	if err != nil {
+		return health, fmt.Errorf("getting monitoring health: %w", err)
+	}
+	if err := json.Unmarshal(data, &health); err != nil {
+		return health, err
+	}
+	return health, nil
 }

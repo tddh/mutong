@@ -12,7 +12,7 @@ type Factory struct {
 	Client *client.Client
 }
 
-func NewCmdInspect(f *Factory) *cobra.Command {
+func NewCmdInspect(f *Factory, confirm *bool) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "inspect",
 		Short: "Manage inspections",
@@ -23,5 +23,6 @@ func NewCmdInspect(f *Factory) *cobra.Command {
 	cmd.AddCommand(NewCmdGetInspect(f, nil))
 	cmd.AddCommand(NewCmdCompareInspects(f, nil))
 	cmd.AddCommand(NewCmdInspectTrend(f, nil))
+	cmd.AddCommand(NewCmdInspectRules(f, confirm))
 	return cmd
 }

@@ -18,8 +18,8 @@ go run ./cmd/mutongctl/
 ### 配置
 
 ```bash
-# 设置 server 地址和 token
-mutongctl config set server https://mutong.example.com
+# 设置 server 地址（config set 仅支持 --server/--namespace 两个 flag）
+mutongctl config set --server https://mutong.example.com
 
 # 查看当前配置
 mutongctl config get
@@ -28,7 +28,7 @@ mutongctl config get
 mutongctl config contexts
 
 # 多环境切换
-mutongctl config set server https://mutong-staging.example.com
+mutongctl config set --server https://mutong-staging.example.com
 mutongctl config use-context staging
 ```
 
@@ -65,7 +65,7 @@ mutongctl --token mtp_xxx alert list
 |------|------|------|--------|
 | `--server` | `-s` | Mutong 服务地址 | `http://localhost:8888` |
 | `--token` | `-t` | 认证 Token | 配置文件或环境变量 |
-| `--output` | `-o` | 输出格式: json/table/md/yaml | TTY=table, 管道=json |
+| `--output` | `-o` | 输出格式: json/table/md/yaml | json（所有命令默认） |
 | `--verbose` | `-v` | 详细输出 (-v 环境信息, -vv 请求详情) | false |
 | `--no-color` | — | 禁用颜色输出 | 管道自动 true |
 | `--confirm` | — | 确认危险操作 | false |
@@ -77,8 +77,9 @@ mutongctl --token mtp_xxx alert list
 # 版本信息
 mutongctl --version
 
-# 环境诊断（Agent 排查第一步）
-mutongctl debug-info [-o json]    # server / token来源 / 连通性
+# 环境诊断（本地构建/配置信息，不联网，无 -o 参数）
+mutongctl debug-info
+# 连通性验证用：mutongctl system status -o json 或 mutongctl auth me
 ```
 
 ---
@@ -89,7 +90,7 @@ mutongctl debug-info [-o json]    # server / token来源 / 连通性
 
 ```bash
 # 列出资源
-mutongctl list pods [-n namespace]
+mutongctl list pods [-n namespace] [--page 1] [--page-size 500] [-o json]
 mutongctl list nodes
 mutongctl list deployments [-n namespace]
 mutongctl list statefulsets [-n namespace]
@@ -101,32 +102,38 @@ mutongctl get pod <name> -n namespace
 mutongctl get node <name>
 
 # 拓扑查询
-mutongctl topo get <uid> --depth 2
-mutongctl topo search --kind Pod --name "nginx-*"
+mutongctl topo get <uid> --depth 2 [-o json]
+mutongctl topo search --name "nginx" [--namespace ns]   # 服务端模糊匹配（前 10 条；-n 是 --name 短标志）
+mutongctl topo suggest -q <keyword> [-n ns]
+mutongctl topo edges|metadata|define
 ```
 
 ### 告警
 
 ```bash
-# 列出活跃告警
-mutongctl alert list [--severity critical] [--namespace production] [-o json]
-mutongctl alert list -o md | less    # Markdown 表格
-
-# 获取告警详情
-mutongctl alert get <fingerprint> [-o json]
+mutongctl alert list [-S severity] [--namespace ns] [--resource-type Pod] [--node-name n1] [--status firing] -o json
+mutongctl alert get <fingerprint> -o json         # 含富化字段与 routing/suppression
 
 # 查看抑制状态
-mutongctl alert suppression
+mutongctl alert suppression -o json
+
+# 告警源与健康
+mutongctl alert sources                           # 已注册外部告警源
+mutongctl alert health
 ```
 
 ### AI 诊断
 
 ```bash
-# 一键诊断（后端自动编排上下文采集 + LLM 分析）
-mutongctl diagnose run --fingerprint <fp> [-o json]
-
-# 查看诊断引擎状态
+mutongctl diagnose run --fingerprint <fp> -o json
+mutongctl diagnose run --fingerprint <fp> --namespace ns --resource-kind Pod --resource-name nginx --alert-name KubePodNotReady   # -f 必填，其余为可选上下文
+mutongctl diagnose rerun --fingerprint <fp>       # 强制重新诊断（跳过缓存）
 mutongctl diagnose status
+mutongctl diagnose tools                          # MCP 工具清单
+mutongctl diagnose mcp <tool> -a key=value        # 直接调用 MCP 工具（exec 类需 admin，只产提案）
+mutongctl diagnose chat context -f <fp>          # flag 名为 --alert-fingerprint（短标志 -f），非 --fingerprint
+mutongctl diagnose chat ask --session-id <id> --message "为什么 OOM"
+mutongctl diagnose chat sessions|session-get <id>|by-alert <fp>|session-delete <id>|close <id>
 ```
 
 **说明**：`diagnose run` 后端自动并行采集拓扑快照、指标、日志、历史案例，LLM 综合分析后返回结构化结果（根因 + 影响 + 建议）。
@@ -135,40 +142,50 @@ mutongctl diagnose status
 
 ```bash
 mutongctl inspect run                     # 触发巡检
+mutongctl inspect list [--start RFC3339] [--end RFC3339] [--limit 20] [--offset 0]  # 缺省近 7 天
 mutongctl inspect report                  # 最新报告
-mutongctl inspect list
 mutongctl inspect get <report-id>
 mutongctl inspect compare <id1> <id2>
-mutongctl inspect trend --days 30
+mutongctl inspect trend --days 30                 # 每日问题数 {date,count}
+mutongctl inspect rules list|create|update <id>|delete <id> --confirm|toggle <id> --enabled=true
 ```
+
+> `rules create/update` 的 command 类型规则需 admin（`--admin-key`）。
 
 ### 复盘
 
 ```bash
-mutongctl retro generate <fingerprint>        # 生成复盘报告
-mutongctl retro list --severity critical --page 1
-mutongctl retro get <fingerprint>
+mutongctl retro generate <fingerprint>        # 生成复盘报告（LLM，长任务）
+mutongctl retro list [-S critical] [--page 1] [--page-size 20] [--namespace ns] [--resource-kind Pod] [--keyword OOM] [--start-time RFC3339] [--end-time RFC3339] [--fault-type xxx]
+mutongctl retro get <fingerprint>             # 最新存档报告（含人工修正）
 mutongctl retro export <fingerprint> > report.md
-mutongctl retro search "Pod OOMKilled"        # 混合检索历史案例
+mutongctl retro search "Pod OOMKilled" [--fault-type xxx] [--resource-kind Pod] [--namespace ns] [--limit 20]
 mutongctl retro timeline <fingerprint>        # 事件时间线
 mutongctl retro causal-chain <fingerprint>    # 因果链分析
+mutongctl retro update <fingerprint> --root-cause "..." --resolution "..." --updated-by me --confirm   # 人工修订
+mutongctl retro resource <resource-uid> [--limit 10]   # 按资源查复盘
 ```
 
 ### 日志
 
 ```bash
-mutongctl logs pod <name> -n default --tail 100
-mutongctl logs search "OOMKilled" -n production --since 1h
-mutongctl logs errors -n default --since 30m
+mutongctl logs pod <name> -n <namespace> [--container c] [--tail 100] [--since 15m]
+mutongctl logs search "关键词" [-n ns] [--since 1h] [--max 50]
+mutongctl logs errors|warn|info [-n ns] [--since 1h]
 ```
+
+> `--since` 接受分钟数或 `15m/1h/2d`，CLI 自动换算为服务端要求的整数分钟。`logs pod` 的 `-n` 必填。
 
 ### 指标
 
 ```bash
-mutongctl metrics resource Pod --name nginx -n production [-o md]
-mutongctl metrics resource Node --name node-1
-mutongctl metrics timeseries --expr "rate(cpu[5m])" --start 1700000000 --end 1700003600 --step 60
+mutongctl metrics resource <Pod|Node|Deployment|StatefulSet|DaemonSet|Service> --name <name> [-n ns] -o json
+mutongctl metrics timeseries --expr "PromQL" --start <unix-ts> --end <unix-ts> --step 60   # 仅 admin
+mutongctl metrics catalog                         # 指标目录
+mutongctl metrics health                          # Prometheus 健康
 ```
+
+> kind 大小写不敏感（CLI 自动规范化）；Node 无需 `-n`，其余 kind `-n` 必填。
 
 ### 集群与系统
 
@@ -179,11 +196,27 @@ mutongctl cluster stats <name>
 mutongctl system status [-o md]
 ```
 
+### 链路追踪
+
+```bash
+mutongctl trace query [--service svc] [--operation op] [--trace-id id] [--limit 100]
+mutongctl trace spans <trace-id>
+mutongctl trace services
+```
+
+### 身份
+
+```bash
+mutongctl auth me                             # 当前登录身份
+```
+
 ### 业务拓扑
 
 ```bash
-mutongctl biz apps [--team "交易平台组"]
-mutongctl biz graph [--businessUnit "core"]
+mutongctl biz apps [--team "交易平台组"] [--business-unit xxx] [-n ns]   # --team 短标志 -T，--business-unit 短标志 -b
+mutongctl biz graph [--business-unit xxx] [--team xxx]
+mutongctl biz calls                               # 业务调用边
+mutongctl biz app <app-uid>                       # 单应用详情（位置参数）
 ```
 
 ### 外部搜索
@@ -195,45 +228,55 @@ mutongctl search github -q "CrashLoopBackOff" -r "prometheus/prometheus" --state
 
 # Tavily 知识库搜索
 mutongctl search tavily -q "Pod CrashLoopBackOff 排查方法"
-mutongctl search tavily -q "Prometheus 高基数优化" -t general
+mutongctl search tavily -q "Prometheus 高基数优化" --topic general   # 无 -t 短标志
 ```
 
-### 执行器（危险操作需 --confirm，支持 13 种操作类型）
+### 执行器（危险操作需 --confirm；execute/approve/toggle/diagnose-and-execute 需 admin 角色或 --admin-key）
 
 ```bash
 mutongctl exec status
-mutongctl exec audit --action restart_pod
+mutongctl exec audit [--action xxx] [--fingerprint fp] [--namespace ns] [--auto-executed true]
 
-# 13 种操作类型
-# execute 实际 flag 仅：--action/-a、--target、--namespace/-n、--reason/-r、--risk、--replicas、--output/-o（另需全局 --confirm）
+# 13 种操作类型（与 models/executor 常量一致）
 mutongctl exec execute --action restart_pod --target <pod> -n default --confirm
 mutongctl exec execute --action delete_pod --target <pod> -n default --confirm
 mutongctl exec execute --action scale_deployment --target <deploy> -n default --replicas 3 --confirm
-mutongctl exec execute --action rollout_restart --target <deploy> -n default --confirm  # 滚动重启 Deployment
-mutongctl exec execute --action rollout_undo --target <deploy> -n default --confirm  # 回滚到上一版本（CLI 暂不支持指定 revision）
-mutongctl exec execute --action create_hpa --target <deploy> -n default --confirm  # 未传明细时用默认 min 1 / max 5 / CPU 50%
+mutongctl exec execute --action rollout_restart --target <deploy> -n default --confirm
+mutongctl exec execute --action rollout_undo --target <deploy> -n default [--revision 3] --confirm
+mutongctl exec execute --action create_hpa --target <deploy> -n default --confirm
 mutongctl exec execute --action update_hpa --target <deploy> -n default --confirm
-mutongctl exec execute --action update_configmap --target <cm> -n default --confirm  # data 明细需走 API
-mutongctl exec execute --action update_secret --target <secret> -n default --confirm  # data 明细需走 API
-mutongctl exec execute --action update_resource_limits --target <deploy> -n default --confirm  # limits/requests 明细需走 API
-mutongctl exec execute --action update_deployment_image --target <deploy> -n default --confirm  # image 明细需走 API
-mutongctl exec execute --action update_annotations --target <deploy> -n default --confirm  # 注解明细需走 API
-mutongctl exec execute --action update_labels --target <deploy> -n default --confirm  # 标签明细需走 API
+mutongctl exec execute --action update_deployment_image --target <deploy> -n default --image nginx:1.25 --container-name nginx --confirm
+mutongctl exec execute --action update_resource_limits --target <deploy> -n default --target-cpu 500 --target-memory 512 --confirm
+mutongctl exec execute --action update_configmap|update_secret|update_annotations|update_labels --target <name> -n default --confirm
+
+# 审批与自动模式（批准即执行；toggle on 后后续告警自动执行修复）
+mutongctl exec approve <audit-id> --confirm
+mutongctl exec toggle --auto-mode on|off --confirm
+mutongctl exec diagnose-and-execute --fingerprint <fp> --confirm   # autoMode 开启时可能直接执行
 ```
 
-> **参数限制**：`execute` 只暴露 `--action`/`--target`/`--namespace`/`--reason`/`--risk`/`--replicas`/`--output`（见 `cmd/mutongctl/exec/execute.go`），**没有** `--min`/`--max`/`--cpu`/`--data`/`--cpu-limit`/`--mem-limit`/`--image`/`--ann`/`--label` 等 flag。HPA 的 min/max/CPU、ConfigMap/Secret 的 data、容器镜像、资源 limits/requests、注解/标签、rollout revision 等明细参数需通过 API `POST /api/v1/executor/execute` 提交完整 ExecutionPlan；`create_hpa`/`update_hpa` 未传明细时执行器回落默认值（min 1 / max 5 / CPU 50%）。
+> `exec approve` 的 409 三种语义：已执行成功 / 已作废（告警已恢复）/ 已被他人审批。
+> execute 可选 `--kind/--fingerprint/--expected-generation/--min-replicas/--max-replicas` 等完整计划字段。
+> `create_hpa`/`update_hpa` 未传 `--min-replicas/--max-replicas/--target-cpu` 时执行器回落默认值（min 1 / max 5 / CPU 50%）；ConfigMap/Secret 的 data、注解/标签明细经 `--config-data`/`--annotations`/`--labels`（k=v 对）提交。
 
 ### 终端（⚠️ 仅人类交互）
 
 ```bash
-mutongctl terminal --pod <name> -n default [-c container]
+mutongctl terminal --pod <name> -n default [-c container] [--cluster default-cluster] [--shell /bin/sh]
+mutongctl terminal namespaces                     # 可进入的命名空间（白名单）
+mutongctl terminal pods -n <ns>
+mutongctl terminal containers -n <ns> --pod <name>
 ```
+
+> WebSocket 携带登录 token；命名空间受服务端白名单限制。
 
 ### 统计
 
 ```bash
-mutongctl stats overview
+mutongctl stats overview                          # {resources,alerts,inspection}
 mutongctl stats sync
+mutongctl stats total                             # 资源总数
+mutongctl stats backfill                          # 触发关系回填（后台任务）
 ```
 
 ### Shell 补全
@@ -253,24 +296,24 @@ mutongctl completion fish | source
 
 | 模式 | 触发 | 适用场景 |
 |------|------|---------|
-| **Table** | TTY 默认 | 人类终端查看 |
+| **JSON** | 默认 / `-o json` | 程序解析、管道 jq、Agent 调用 |
+| **Table** | `-o table` | 人类终端查看（真实对齐表格） |
 | **Markdown** | `-o md` | Agent 对话渲染、文档嵌入 |
-| **JSON** | 管道 / `-o json` | 程序解析、管道 jq |
 | **YAML** | `-o yaml` | 配置导出 |
 
 ### 示例
 
 ```bash
-# 表格（终端）
-mutongctl alert list --severity critical
+# 表格（终端，需显式 -o table）
+mutongctl alert list --severity critical -o table
 
 # Markdown（Agent 推荐）
 mutongctl system status -o md
 
 # JSON + jq 管道
-mutongctl list pods -o json | jq '.[] | select(.status=="Running") | .name'
+mutongctl list pods -o json | jq '.[] | .label'
 
-# 管道自动 JSON
+# 默认 JSON（无需 -o）
 mutongctl alert list | jq '.[].fingerprint'
 ```
 
@@ -288,14 +331,14 @@ Agent 可通过 OpenCode Skill `mutongctl` 自动调用平台全功能：
 # 数据获取: mutongctl list|get|alert list|diagnose run|logs|metrics -o json
 # 诊断分析: mutongctl diagnose run|retro timeline|retro causal-chain -o json
 # 拓扑查询: mutongctl topo get|search|biz apps|biz graph -o json
-# 系统状态: mutongctl debug-info|system status|cluster health -o json
+# 系统状态: mutongctl system status|cluster health -o json（debug-info 仅本地信息，不联网）
 ```
 
 ### 典型排查流程
 
 ```bash
-# 1. 环境诊断
-mutongctl debug-info -o json
+# 1. 连通性验证（debug-info 仅本地信息，不联网）
+mutongctl system status -o json
 
 # 2. 发现告警
 mutongctl alert list -n production -o json
@@ -324,7 +367,7 @@ mutongctl search tavily -q "Kubernetes OOMKilled 排查"
 ```
 [ERROR] 认证失败 (exit_code=3)
 [CONTEXT] server=http://localhost:8888, auth_source=env:MUTONG_TOKEN
-[HINT] 运行 'mutongctl config set token <your-token>' 重新设置
+[HINT] 运行 'mutongctl auth login' 重新登录，或设置 MUTONG_TOKEN / --token
 ```
 
 ---

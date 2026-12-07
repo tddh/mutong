@@ -23,7 +23,7 @@ func NewCmdTimeseries(f *Factory, runF func(*TimeseriesOptions) error) *cobra.Co
 	opts := &TimeseriesOptions{Format: "json", Step: "60"}
 	cmd := &cobra.Command{
 		Use:   "timeseries",
-		Short: "Query metric timeseries",
+		Short: "Query metric timeseries (admin-only; requires admin role or --admin-key)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.IO = f.IO
 			opts.Client = f.Client

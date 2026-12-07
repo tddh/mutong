@@ -1,6 +1,8 @@
 package metrics
 
 import (
+	"fmt"
+
 	"github.com/spf13/cobra"
 
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/api"
@@ -27,7 +29,11 @@ func NewCmdResource(f *Factory, runF func(*ResourceOptions) error) *cobra.Comman
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.IO = f.IO
 			opts.Client = f.Client
-			opts.Kind = args[0]
+			opts.Kind = api.NormalizeKind(args[0])
+			// Node 是集群级资源；其余 kind 服务端强制要求 namespace
+			if opts.Kind != "Node" && opts.Namespace == "" {
+				return fmt.Errorf("[ERROR] --namespace/-n is required for kind %s (exit_code=2)\n[HINT] only Node is cluster-scoped; pass -n <namespace> for other kinds", opts.Kind)
+			}
 			if runF != nil {
 				return runF(opts)
 			}

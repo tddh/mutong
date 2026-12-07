@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -44,6 +45,9 @@ func (c *Client) SetAdminKey(key string) { c.adminKey = key }
 // BaseURL returns the server URL.
 func (c *Client) BaseURL() string { return c.baseURL }
 
+// Token returns the bearer token used for authenticated requests (e.g. terminal WS).
+func (c *Client) Token() string { return c.token }
+
 // Do sends an HTTP request with the default timeout (30s). Errors use [ERROR]/[CONTEXT]/[HINT] format.
 func (c *Client) Do(ctx context.Context, method, path string, body any) ([]byte, error) {
 	return c.doRequest(ctx, method, path, body, c.httpClient)
@@ -53,6 +57,53 @@ func (c *Client) Do(ctx context.Context, method, path string, body any) ([]byte,
 func (c *Client) DoLongRunning(ctx context.Context, method, path string, body any) ([]byte, error) {
 	client := httpclient.New(5 * time.Minute)
 	return c.doRequest(ctx, method, path, body, client)
+}
+
+// DoStream sends a request whose response is NDJSON (one JSON event per line),
+// e.g. POST /diagnosis/chat/ask. onEvent is called for each parsed line;
+// returning false stops reading. Uses the long-running timeout.
+func (c *Client) DoStream(ctx context.Context, method, path string, body any, onEvent func(json.RawMessage) bool) error {
+	fullURL := c.baseURL + path
+	var reqBody io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return fmt.Errorf("request serialization failed: %w", err)
+		}
+		reqBody = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, fullURL, reqBody)
+	if err != nil {
+		return fmt.Errorf("[ERROR] request creation failed (exit_code=1)\n[CONTEXT] method=%s url=%s", method, fullURL)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	if c.adminKey != "" {
+		req.Header.Set("X-Admin-Key", c.adminKey)
+	}
+	resp, err := httpclient.New(5 * time.Minute).Do(req)
+	if err != nil {
+		return fmt.Errorf("[ERROR] 网络连接失败 (exit_code=4)\n[CONTEXT] server=%s, url=%s %s", c.baseURL, method, fullURL)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return fmt.Errorf("[ERROR] API error (exit_code=1)\n[CONTEXT] url=%s %s, status=%d\n[DETAIL] %s", method, fullURL, resp.StatusCode, string(data))
+	}
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		if !onEvent(json.RawMessage(line)) {
+			break
+		}
+	}
+	return sc.Err()
 }
 
 func (c *Client) doRequest(ctx context.Context, method, path string, body any, httpClient *http.Client) ([]byte, error) {
@@ -118,6 +169,11 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body any, h
 		return nil, fmt.Errorf(
 			"[ERROR] 资源不存在 (exit_code=5)\n[CONTEXT] server=%s, url=%s %s\n[HINT] check resource name or verify it still exists",
 			c.baseURL, method, fullURL,
+		)
+	case http.StatusForbidden:
+		return nil, fmt.Errorf(
+			"[ERROR] 权限不足 (exit_code=1)\n[CONTEXT] server=%s, url=%s %s, status=403\n[DETAIL] %s\n[HINT] 该操作需要 admin 角色或 --admin-key（也可配置 config adminKey）；只读 token 无法执行写操作",
+			c.baseURL, method, fullURL, string(data),
 		)
 	default:
 		return nil, fmt.Errorf(

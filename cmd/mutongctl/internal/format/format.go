@@ -35,12 +35,85 @@ func PrintJSON(w io.Writer, data any, color bool) error {
 	return encoder.Encode(data)
 }
 
-// PrintTable outputs aligned terminal table.
+// PrintTable outputs an aligned terminal table using reflection over json tags.
+// Non-struct data (maps, scalars) falls back to indented JSON with a note.
 func PrintTable(w io.Writer, data any, color bool) error {
+	v := reflect.ValueOf(data)
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			_, _ = fmt.Fprintln(w, "(empty result)")
+			return nil
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Slice {
+		slice := reflect.MakeSlice(reflect.SliceOf(v.Type()), 1, 1)
+		slice.Index(0).Set(v)
+		v = slice
+	}
+	if v.Len() == 0 {
+		_, _ = fmt.Fprintln(w, "(empty result)")
+		return nil
+	}
+	elem := v.Index(0)
+	for elem.Kind() == reflect.Pointer || elem.Kind() == reflect.Interface {
+		if elem.IsNil() {
+			break
+		}
+		elem = elem.Elem()
+	}
+	if elem.Kind() != reflect.Struct {
+		_, _ = fmt.Fprintln(w, "(table format: non-struct data, showing JSON; use -o md for Agent-friendly markdown)")
+		return PrintJSON(w, data, color)
+	}
+
+	t := elem.Type()
+	headers, idxs := tableColumns(t)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	defer func() { _ = tw.Flush() }()
-	_, _ = fmt.Fprintln(tw, "(table format: use -o md for Agent-friendly markdown)")
-	return PrintJSON(tw, data, color)
+	_, _ = fmt.Fprintln(tw, strings.Join(headers, "\t"))
+	for i := range v.Len() {
+		row := v.Index(i)
+		for row.Kind() == reflect.Pointer || row.Kind() == reflect.Interface {
+			if row.IsNil() {
+				break
+			}
+			row = row.Elem()
+		}
+		cells := make([]string, len(idxs))
+		for j, fi := range idxs {
+			if row.Kind() == reflect.Struct && fi < row.NumField() {
+				cells[j] = formatFieldValue(row.Field(fi).Interface())
+			}
+		}
+		_, _ = fmt.Fprintln(tw, strings.Join(cells, "\t"))
+	}
+	return nil
+}
+
+// tableColumns returns visible column names (json tag or field name) and field indexes.
+func tableColumns(t reflect.Type) ([]string, []int) {
+	var headers []string
+	var idxs []int
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		name := f.Tag.Get("json")
+		if name == "-" {
+			continue
+		}
+		if idx := strings.Index(name, ","); idx >= 0 {
+			name = name[:idx]
+		}
+		if name == "" {
+			name = f.Name
+		}
+		headers = append(headers, strings.ToUpper(name))
+		idxs = append(idxs, i)
+	}
+	return headers, idxs
 }
 
 // PrintMarkdown outputs Markdown table using reflection for headers from json tags.

@@ -219,19 +219,21 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 
 `mutongctl` 是重明平台的命令行工具，提供与 Web UI 对等的运维能力，适用于 CI/CD 流水线集成、自动化脚本和值班快速排查。
 
-- **资源查询**: `get` / `list` 查询 K8s 资源详情与列表（Pod / Node / Deployment 等 6 种资源）
-- **拓扑查询**: `topo` 查询资源拓扑关系（节点 + 边），支持深度搜索
-- **告警管理**: `alert list` / `alert get` 查看活跃告警与详情
-- **AI 诊断**: `diagnose run` 一键触发 LLM 诊断，`diagnose status` 查看诊断服务状态
-- **巡检管理**: `inspect run` 触发巡检、`inspect report` / `list` / `compare` / `trend` 查看报告
-- **复盘分析**: `retro generate` / `list` / `get` / `export` / `search` 故障复盘全流程
-- **日志与指标**: `logs` / `metrics` 查询日志和 Prometheus 指标
-- **系统管理**: `cluster` / `system` / `stats` / `exec` 集群状态与执行器管理
-- **业务拓扑**: `biz` 查询业务应用与调用关系
+- **资源查询**: `get` / `list` 查询 K8s 资源详情与列表（Pod / Node / Deployment 等 6 种资源，支持分页）
+- **拓扑查询**: `topo get` / `search`（服务端模糊匹配）/ `suggest` / `edges` / `metadata` / `define`
+- **告警管理**: `alert list`（severity/namespace/resourceType/nodeName/status 过滤）/ `get` / `suppression` / `sources` / `health`
+- **AI 诊断**: `diagnose run` / `rerun` / `status` / `tools` / `mcp` / `chat`（context、ask、会话管理）
+- **巡检管理**: `inspect run` / `report` / `list` / `get` / `compare` / `trend` / `rules`（CRUD + toggle）
+- **复盘分析**: `retro generate` / `list` / `get` / `export` / `search` / `timeline` / `causal-chain` / `update`（人工修订）/ `resource`
+- **日志与指标**: `logs pod/search/errors/warn/info`（--since 支持 15m/1h/2d）、`metrics resource/timeseries/catalog/health`
+- **链路追踪**: `trace query` / `spans` / `services`
+- **系统管理**: `cluster` / `system` / `stats`（overview/sync/total/backfill）/ `exec`（execute/approve/toggle/diagnose-and-execute，13 种动作，危险操作需 --confirm + admin）
+- **业务拓扑**: `biz apps` / `graph` / `calls` / `app`
 - **外部搜索**: `search github` / `search tavily` 搜索 GitHub Issues 和互联网知识库
 - **配置管理**: `config` 多环境（context）切换，支持 flag > env > 配置文件认证链
-- **认证登录**: `auth login` 浏览器 OAuth2 设备授权流程（RFC 8628），批准后自动保存 PAT
-- **智能输出**: 四种输出格式（table / json / yaml / markdown），TTY 自适应，管道友好
+- **认证登录**: `auth login` 浏览器 OAuth2 设备授权流程（RFC 8628），批准后自动保存 PAT；`auth me` 查看当前身份
+- **终端**: `terminal` 交互式 WebSocket（携带登录 token）+ `namespaces/pods/containers` 资源发现
+- **智能输出**: 四种输出格式（json 默认 / table 真实对齐表格 / yaml / markdown），管道友好
 - **Shell 补全**: `completion` 支持 bash / zsh / fish 动态补全
 - **Agent 集成**: 通过 OpenCode Skill 供 AI Agent 自动调用，覆盖资源查询、告警诊断、巡检复盘等全平台操作
 
@@ -246,7 +248,7 @@ mutongctl logs pod nginx -n production --tail 50  # 查看 Pod 日志
 mutongctl inspect run && mutongctl inspect report # 执行巡检并查看报告
 mutongctl search github -q "OOMKilled" -r "kubernetes/kubernetes"  # 搜索 GitHub Issues
 mutongctl search tavily -q "Pod CrashLoopBackOff 排查"              # 搜索互联网知识
-mutongctl config set server https://mutong.example.com  # 配置服务地址
+mutongctl config set --server https://mutong.example.com  # 配置服务地址
 ```
 
 ## 技术栈
@@ -278,7 +280,7 @@ mutongctl config set server https://mutong.example.com  # 配置服务地址
 mutong/
 ├── cmd/                         # 应用入口
 │   ├── main.go                  #   Web 服务入口（装配 + 路由 + 中间件）
-│   ├── mutongctl/               #   CLI 工具 (20 个命令模块)
+│   ├── mutongctl/               #   CLI 工具 (21 个命令模块)
 │   ├── mergebizapp/             #   一次性维护命令：合并重复 BusinessApp 顶点（支持 -dry-run）
 │   └── resetadmin/              #   管理员账号重置工具
 ├── config/                      # 配置加载（viper + 结构体定义）

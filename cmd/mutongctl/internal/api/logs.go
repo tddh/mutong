@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/client"
+	"gitee.com/tddh/mutong/interfaces"
 )
 
 // LogsAPI provides typed access to the Mutong Logs API.
@@ -20,53 +20,71 @@ func NewLogsAPI(c *client.Client) *LogsAPI {
 	return &LogsAPI{client: c}
 }
 
-// LogEntry represents a single log entry from the Mutong API.
-type LogEntry struct {
-	Timestamp string `json:"timestamp"`
-	Pod       string `json:"pod"`
-	Container string `json:"container"`
-	Message   string `json:"message"`
-	Level     string `json:"level"`
-}
+// LogEntry is the server-side log entry (interfaces/log_querier.go).
+type LogEntry = interfaces.LogEntry
 
-// GetPodLogs retrieves pod logs, optionally filtered by namespace and tail limit.
-func (a *LogsAPI) GetPodLogs(name, namespace string, tail int) ([]LogEntry, error) {
-	path := "/api/v1/logs/pod?name=" + name
-	if namespace != "" {
-		path += "&namespace=" + namespace
+// GetPodLogs retrieves pod logs. namespace and name are required by the server
+// (controllers/log_controller.go getPodLogs); since is a user time window
+// ("15m"/"1h"/"2d"/minutes) converted to integer minutes.
+func (a *LogsAPI) GetPodLogs(name, namespace, container, since string, tail int) ([]LogEntry, error) {
+	sinceMin, err := SinceParam(since)
+	if err != nil {
+		return nil, err
+	}
+	params := map[string]string{
+		"name":      name,
+		"namespace": namespace,
+		"container": container,
+		"since":     sinceMin,
 	}
 	if tail > 0 {
-		path += "&tail=" + strconv.Itoa(tail)
+		params["tail"] = strconv.Itoa(tail)
 	}
-	return a.fetchLogs(path)
+	return a.fetchLogs(BuildPath("/api/v1/logs/pod", params))
 }
 
-// SearchLogs searches logs by keyword, optionally filtered by namespace and time range.
-func (a *LogsAPI) SearchLogs(keyword, namespace, since string) ([]LogEntry, error) {
-	path := "/api/v1/logs/search?q=" + keyword
-	if namespace != "" {
-		path += "&namespace=" + namespace
+// SearchLogs searches logs by keyword. The server parameter is query (not q),
+// see controllers/log_controller.go searchLogs.
+func (a *LogsAPI) SearchLogs(query, namespace, since string, max int) ([]LogEntry, error) {
+	sinceMin, err := SinceParam(since)
+	if err != nil {
+		return nil, err
 	}
-	if since != "" {
-		path += "&since=" + since
+	params := map[string]string{
+		"query":     query,
+		"namespace": namespace,
+		"since":     sinceMin,
 	}
-	return a.fetchLogs(path)
+	if max > 0 {
+		params["max"] = strconv.Itoa(max)
+	}
+	return a.fetchLogs(BuildPath("/api/v1/logs/search", params))
 }
 
 // GetErrorLogs retrieves error-level logs, optionally filtered by namespace and time range.
 func (a *LogsAPI) GetErrorLogs(namespace, since string) ([]LogEntry, error) {
-	path := "/api/v1/logs/errors"
-	var params []string
-	if namespace != "" {
-		params = append(params, "namespace="+namespace)
+	return a.fetchLevelLogs("errors", namespace, since)
+}
+
+// GetWarnLogs retrieves warning-level logs, optionally filtered by namespace and time range.
+func (a *LogsAPI) GetWarnLogs(namespace, since string) ([]LogEntry, error) {
+	return a.fetchLevelLogs("warn", namespace, since)
+}
+
+// GetInfoLogs retrieves info-level logs, optionally filtered by namespace and time range.
+func (a *LogsAPI) GetInfoLogs(namespace, since string) ([]LogEntry, error) {
+	return a.fetchLevelLogs("info", namespace, since)
+}
+
+func (a *LogsAPI) fetchLevelLogs(level, namespace, since string) ([]LogEntry, error) {
+	sinceMin, err := SinceParam(since)
+	if err != nil {
+		return nil, err
 	}
-	if since != "" {
-		params = append(params, "since="+since)
-	}
-	if len(params) > 0 {
-		path += "?" + strings.Join(params, "&")
-	}
-	return a.fetchLogs(path)
+	return a.fetchLogs(BuildPath("/api/v1/logs/"+level, map[string]string{
+		"namespace": namespace,
+		"since":     sinceMin,
+	}))
 }
 
 func (a *LogsAPI) fetchLogs(path string) ([]LogEntry, error) {

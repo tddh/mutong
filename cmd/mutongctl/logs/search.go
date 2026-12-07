@@ -16,6 +16,7 @@ type SearchLogsOptions struct {
 	Keyword   string
 	Namespace string
 	Since     string
+	Max       int
 	Format    string
 }
 
@@ -38,13 +39,14 @@ func NewCmdLogsSearch(f *Factory, runF func(*SearchLogsOptions) error) *cobra.Co
 	}
 	cmd.Flags().StringVarP(&opts.Namespace, "namespace", "n", "", "K8s namespace")
 	cmd.Flags().StringVar(&opts.Since, "since", "", "Time range (e.g. 15m, 1h, 1d)")
+	cmd.Flags().IntVar(&opts.Max, "max", 0, "Maximum number of results (server default 50)")
 	cmd.Flags().StringVarP(&opts.Format, "output", "o", "json", "Output format: json/table/md/yaml")
 	return cmd
 }
 
 func searchLogsRun(opts *SearchLogsOptions) error {
 	logsAPI := api.NewLogsAPI(opts.Client)
-	entries, err := logsAPI.SearchLogs(opts.Keyword, opts.Namespace, opts.Since)
+	entries, err := logsAPI.SearchLogs(opts.Keyword, opts.Namespace, opts.Since, opts.Max)
 	if err != nil {
 		return err
 	}

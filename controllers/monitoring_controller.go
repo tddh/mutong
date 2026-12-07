@@ -41,7 +41,13 @@ func (c *MonitoringController) GetResourceMetrics(ctx *gin.Context) {
 	namespace := ctx.Query("namespace")
 	name := ctx.Query("name")
 
-	if namespace == "" || name == "" {
+	if name == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
+		return
+	}
+	// Node 是集群级资源，无命名空间；仅 namespaced 类型要求 namespace
+	// （与 MCP get_resource_metrics 及 Web UI 的传参一致）。
+	if resourceType != "Node" && namespace == "" {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "namespace and name are required"})
 		return
 	}

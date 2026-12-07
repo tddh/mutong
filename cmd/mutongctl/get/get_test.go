@@ -98,7 +98,7 @@ func TestGetPodRunURL(t *testing.T) {
 	var reqURL string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reqURL = r.URL.String()
-		w.Write([]byte(`{"nodes":[{"id":"uid-1","label":"nginx","kind":"Pod","namespace":"kube-system","status":"Running"}],"edges":[],"totalCount":1}`))
+		w.Write([]byte(`{"nodes":[{"id":"uid-1","label":"nginx","kind":"Pod","namespace":"kube-system"}],"edges":[],"totalCount":1}`))
 	}))
 	defer srv.Close()
 
@@ -114,7 +114,7 @@ func TestGetPodRunURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getPodRun error: %v", err)
 	}
-	expected := "/api/v1/k8s/resources/graph/nodes?kind=Pod&namespace=kube-system"
+	expected := "/api/v1/k8s/resources/graph/nodes?kind=Pod&namespace=kube-system&page=1&pageSize=500"
 	if reqURL != expected {
 		t.Errorf("expected URL %q, got %q", expected, reqURL)
 	}

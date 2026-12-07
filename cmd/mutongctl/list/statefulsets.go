@@ -13,6 +13,8 @@ type ListStatefulSetsOptions struct {
 	IO        *iostreams.IOStreams
 	Client    *client.Client
 	Namespace string
+	Page      int
+	PageSize  int
 	Format    string
 }
 
@@ -32,14 +34,16 @@ func NewCmdListStatefulSets(f *Factory, runF func(*ListStatefulSetsOptions) erro
 	}
 	cmd.Flags().StringVarP(&opts.Namespace, "namespace", "n", "", "K8s namespace")
 	cmd.Flags().StringVarP(&opts.Format, "output", "o", "json", "Output format: json/table/md/yaml")
+	addPageFlags(cmd, &opts.Page, &opts.PageSize)
 	return cmd
 }
 
 func listStatefulSetsRun(opts *ListStatefulSetsOptions) error {
 	resAPI := api.NewResourcesAPI(opts.Client)
-	sts, err := resAPI.ListStatefulSets(opts.Namespace)
+	sts, total, err := resAPI.ListStatefulSets(opts.Namespace, pageOf(opts.Page, opts.PageSize))
 	if err != nil {
 		return err
 	}
+	noteTruncation(opts.IO, len(sts), total)
 	return format.Print(opts.IO.Out, opts.Format, sts, opts.IO.ColorEnabled())
 }

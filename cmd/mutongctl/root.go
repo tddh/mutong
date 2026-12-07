@@ -29,6 +29,7 @@ import (
 	"gitee.com/tddh/mutong/cmd/mutongctl/system"
 	"gitee.com/tddh/mutong/cmd/mutongctl/terminal"
 	"gitee.com/tddh/mutong/cmd/mutongctl/topo"
+	"gitee.com/tddh/mutong/cmd/mutongctl/trace"
 )
 
 // Factory provides shared dependencies to all commands.
@@ -129,7 +130,8 @@ func init() {
 		Client: factory.Client,
 	}))
 	rootCmd.AddCommand(auth.NewCmdAuth(&auth.Factory{
-		IO: factory.IO,
+		IO:     factory.IO,
+		Client: factory.Client,
 	}))
 	rootCmd.AddCommand(alert.NewCmdAlert(&alert.Factory{
 		IO:     factory.IO,
@@ -138,7 +140,7 @@ func init() {
 	rootCmd.AddCommand(inspect.NewCmdInspect(&inspect.Factory{
 		IO:     factory.IO,
 		Client: factory.Client,
-	}))
+	}, &confirmFlag))
 	rootCmd.AddCommand(diagnose.NewCmdDiagnose(&diagnose.Factory{
 		IO:     factory.IO,
 		Client: factory.Client,
@@ -167,10 +169,14 @@ func init() {
 		IO:     factory.IO,
 		Client: factory.Client,
 	}))
-	rootCmd.AddCommand(retro.NewCmdRetro(&retro.Factory{
+	rootCmd.AddCommand(trace.NewCmdTrace(&trace.Factory{
 		IO:     factory.IO,
 		Client: factory.Client,
 	}))
+	rootCmd.AddCommand(retro.NewCmdRetro(&retro.Factory{
+		IO:     factory.IO,
+		Client: factory.Client,
+	}, &confirmFlag))
 	rootCmd.AddCommand(get.NewCmdGet(&get.Factory{
 		IO:     factory.IO,
 		Client: factory.Client,
@@ -204,7 +210,7 @@ func init() {
 
 	rootCmd.PersistentFlags().StringVarP(&serverFlag, "server", "s", "", "Mutong server URL (default http://localhost:8888)")
 	rootCmd.PersistentFlags().StringVarP(&tokenFlag, "token", "t", "", "Auth token")
-	rootCmd.PersistentFlags().StringVarP(&outputFlag, "output", "o", "", "Output format: json/table/md/yaml (default TTY=table, pipe=json)")
+	rootCmd.PersistentFlags().StringVarP(&outputFlag, "output", "o", "", "Output format: json/table/md/yaml (default json)")
 	rootCmd.PersistentFlags().BoolVar(&noColorFlag, "no-color", false, "Disable color output")
 	rootCmd.PersistentFlags().CountVarP(&verboseFlag, "verbose", "v", "Verbose: -v env info, -vv request details (stderr)")
 	rootCmd.PersistentFlags().BoolVar(&confirmFlag, "confirm", false, "Confirm destructive operations")

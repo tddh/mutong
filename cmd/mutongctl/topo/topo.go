@@ -19,5 +19,9 @@ func NewCmdTopo(f *Factory) *cobra.Command {
 	}
 	cmd.AddCommand(NewCmdTopoGet(f, nil))
 	cmd.AddCommand(NewCmdTopoSearch(f, nil))
+	cmd.AddCommand(NewCmdTopoSuggest(f, nil))
+	cmd.AddCommand(NewCmdTopoEdges(f, nil))
+	cmd.AddCommand(NewCmdTopoMetadata(f, nil))
+	cmd.AddCommand(NewCmdTopoDefine(f, nil))
 	return cmd
 }

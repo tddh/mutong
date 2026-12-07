@@ -1,14 +1,51 @@
 package inspect
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"gitee.com/tddh/mutong/cmd/mutongctl/internal/api"
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/client"
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/iostreams"
+	"gitee.com/tddh/mutong/models/inspection"
 )
+
+func writeJSON(t *testing.T, w http.ResponseWriter, v any) {
+	t.Helper()
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		t.Fatalf("encode response: %v", err)
+	}
+}
+
+func testIssue() inspection.InspectionResult {
+	return inspection.InspectionResult{
+		RuleName:   "pod-crashloop",
+		Severity:   "warning",
+		Message:    "pod restarting repeatedly",
+		Resources:  []string{"default/pod-1"},
+		Suggestion: "check container logs",
+		Timestamp:  time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+	}
+}
+
+func testReport(id string) inspection.InspectionReport {
+	issue := testIssue()
+	return inspection.InspectionReport{
+		ID:          id,
+		GeneratedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		Issues:      []inspection.InspectionResult{issue},
+		Summary: inspection.ReportSummary{
+			Total:      1,
+			Warning:    1,
+			ByCategory: map[string]int{"workload": 1},
+		},
+	}
+}
 
 func TestRunInspectRun(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -18,8 +55,11 @@ func TestRunInspectRun(t *testing.T) {
 		if r.URL.Path != "/api/v1/inspection/execute" {
 			t.Errorf("expected /api/v1/inspection/execute, got %s", r.URL.Path)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"id":"rpt-001","message":"inspection completed","timestamp":"2026-01-01T00:00:00Z","status":"passed"}`))
+		writeJSON(t, w, api.InspectionExecuteResult{
+			Status:  "success",
+			Total:   1,
+			Results: []inspection.InspectionResult{testIssue()},
+		})
 	}))
 	defer srv.Close()
 
@@ -33,15 +73,29 @@ func TestRunInspectRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runInspectRun error: %v", err)
 	}
-	if !strings.Contains(stdout.String(), "rpt-001") {
-		t.Errorf("output should contain 'rpt-001', got: %s", stdout.String())
+	out := stdout.String()
+	for _, want := range []string{`"status": "success"`, `"total": 1`, "pod-crashloop"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output should contain %q, got: %s", want, out)
+		}
 	}
 }
 
 func TestListInspectsRun(t *testing.T) {
+	var reqQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`[{"id":"rpt-001","timestamp":"2026-01-01T00:00:00Z","status":"passed","pass_count":10,"fail_count":0,"warn_count":2,"total_rules":12,"duration":"15s"}]`))
+		reqQuery = r.URL.RawQuery
+		if r.URL.Path != "/api/v1/inspection/reports" {
+			t.Errorf("expected /api/v1/inspection/reports, got %s", r.URL.Path)
+		}
+		q := r.URL.Query()
+		if q.Get("start") == "" || q.Get("end") == "" {
+			t.Errorf("start/end must be sent, got query %q", reqQuery)
+		}
+		writeJSON(t, w, api.InspectionReportsResult{
+			Reports: []inspection.InspectionReport{testReport("rpt-001")},
+			Count:   1,
+		})
 	}))
 	defer srv.Close()
 
@@ -49,6 +103,8 @@ func TestListInspectsRun(t *testing.T) {
 	opts := &ListInspectsOptions{
 		IO:     ios,
 		Client: client.NewClient(srv.URL, "token", "test"),
+		Limit:  5,
+		Offset: 2,
 		Format: "json",
 	}
 	err := listInspectsRun(opts)
@@ -58,6 +114,33 @@ func TestListInspectsRun(t *testing.T) {
 	if !strings.Contains(stdout.String(), "rpt-001") {
 		t.Errorf("output should contain 'rpt-001', got: %s", stdout.String())
 	}
+	if !strings.Contains(reqQuery, "limit=5") || !strings.Contains(reqQuery, "offset=2") {
+		t.Errorf("expected limit/offset in query, got %q", reqQuery)
+	}
+}
+
+func TestListInspectsRunExplicitRange(t *testing.T) {
+	var reqQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqQuery = r.URL.RawQuery
+		writeJSON(t, w, api.InspectionReportsResult{Reports: []inspection.InspectionReport{}, Count: 0})
+	}))
+	defer srv.Close()
+
+	ios, _, _ := iostreams.Test()
+	opts := &ListInspectsOptions{
+		IO:     ios,
+		Client: client.NewClient(srv.URL, "token", "test"),
+		Start:  "2026-01-01T00:00:00Z",
+		End:    "2026-01-08T00:00:00Z",
+		Format: "json",
+	}
+	if err := listInspectsRun(opts); err != nil {
+		t.Fatalf("listInspectsRun error: %v", err)
+	}
+	if !strings.Contains(reqQuery, "start=2026-01-01T00%3A00%3A00Z") || !strings.Contains(reqQuery, "end=2026-01-08T00%3A00%3A00Z") {
+		t.Errorf("expected explicit start/end in query, got %q", reqQuery)
+	}
 }
 
 func TestGetInspectRun(t *testing.T) {
@@ -65,8 +148,7 @@ func TestGetInspectRun(t *testing.T) {
 		if r.URL.Path != "/api/v1/inspection/reports/rpt-001" {
 			t.Errorf("expected path /api/v1/inspection/reports/rpt-001, got %s", r.URL.Path)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"id":"rpt-001","timestamp":"2026-01-01T00:00:00Z","status":"passed","pass_count":10,"fail_count":0,"warn_count":2,"total_rules":12,"duration":"15s"}`))
+		writeJSON(t, w, testReport("rpt-001"))
 	}))
 	defer srv.Close()
 
@@ -92,8 +174,12 @@ func TestCompareInspectsRun(t *testing.T) {
 		if r.URL.Path != expectedPath {
 			t.Errorf("expected path %s, got %s", expectedPath, r.URL.Path)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"newIssues":[{"ruleName":"rpt-001-issue","severity":"warning","message":"new issue","resources":[],"suggestion":"fix","timestamp":"2026-01-01T00:00:00Z"}],"resolvedIssues":[],"persistentIssues":[],"trend":"stable"}`))
+		writeJSON(t, w, inspection.ComparisonResult{
+			NewIssues:        []inspection.InspectionResult{testIssue()},
+			ResolvedIssues:   []inspection.InspectionResult{},
+			PersistentIssues: []inspection.InspectionResult{},
+			Trend:            "worsening",
+		})
 	}))
 	defer srv.Close()
 
@@ -109,8 +195,9 @@ func TestCompareInspectsRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compareInspectsRun error: %v", err)
 	}
-	if !strings.Contains(stdout.String(), "rpt-001") {
-		t.Errorf("output should contain 'rpt-001', got: %s", stdout.String())
+	out := stdout.String()
+	if !strings.Contains(out, "pod-crashloop") || !strings.Contains(out, "worsening") {
+		t.Errorf("output should contain comparison fields, got: %s", out)
 	}
 }
 
@@ -118,8 +205,12 @@ func TestInspectTrendRun(t *testing.T) {
 	var reqURL string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reqURL = r.URL.String()
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"days":30,"trend":[{"date":"2026-01-01","pass_rate":0.95,"fail_count":0,"warn_count":1,"total":12}]}`))
+		writeJSON(t, w, map[string]any{
+			"days": 30,
+			"trend": []inspection.TrendPoint{
+				{Date: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Count: 3},
+			},
+		})
 	}))
 	defer srv.Close()
 
@@ -134,8 +225,9 @@ func TestInspectTrendRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inspectTrendRun error: %v", err)
 	}
-	if !strings.Contains(stdout.String(), "2026-01-01") {
-		t.Errorf("output should contain '2026-01-01', got: %s", stdout.String())
+	out := stdout.String()
+	if !strings.Contains(out, "2026-01-01") || !strings.Contains(out, `"count": 3`) {
+		t.Errorf("output should contain date/count, got: %s", out)
 	}
 	expected := "/api/v1/inspection/trend?days=30"
 	if reqURL != expected {
@@ -147,8 +239,7 @@ func TestInspectTrendRunDefaultDays(t *testing.T) {
 	var reqURL string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reqURL = r.URL.String()
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"days":7,"trend":[]}`))
+		writeJSON(t, w, map[string]any{"days": 7, "trend": []inspection.TrendPoint{}})
 	}))
 	defer srv.Close()
 
@@ -225,16 +316,30 @@ func TestNewCmdInspectTrend(t *testing.T) {
 	}
 }
 
+func TestNewCmdListInspectsFlags(t *testing.T) {
+	f := &Factory{
+		IO:     &iostreams.IOStreams{},
+		Client: client.NewClient("http://localhost", "", ""),
+	}
+	cmd := NewCmdListInspects(f, nil)
+	for _, name := range []string{"start", "end", "limit", "offset"} {
+		if cmd.Flags().Lookup(name) == nil {
+			t.Errorf("expected --%s flag", name)
+		}
+	}
+}
+
 func TestNewCmdInspect(t *testing.T) {
 	f := &Factory{
 		IO:     &iostreams.IOStreams{},
 		Client: client.NewClient("http://localhost", "", ""),
 	}
-	cmd := NewCmdInspect(f)
+	confirm := false
+	cmd := NewCmdInspect(f, &confirm)
 	if cmd.Use != "inspect" {
 		t.Errorf("expected Use 'inspect', got '%s'", cmd.Use)
 	}
-	if len(cmd.Commands()) != 6 {
-		t.Errorf("expected 6 subcommands, got %d", len(cmd.Commands()))
+	if len(cmd.Commands()) != 7 {
+		t.Errorf("expected 7 subcommands, got %d", len(cmd.Commands()))
 	}
 }

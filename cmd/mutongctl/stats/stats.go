@@ -19,5 +19,7 @@ func NewCmdStats(f *Factory) *cobra.Command {
 	}
 	cmd.AddCommand(NewCmdGetOverview(f, nil))
 	cmd.AddCommand(NewCmdSyncStats(f, nil))
+	cmd.AddCommand(NewCmdResourceTotal(f, nil))
+	cmd.AddCommand(NewCmdBackfill(f, nil))
 	return cmd
 }

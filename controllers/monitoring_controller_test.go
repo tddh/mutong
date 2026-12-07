@@ -130,3 +130,24 @@ func TestMonitoringDoesNotLeakInternalError(t *testing.T) {
 		}
 	}
 }
+
+// FUNC-03：Node 是集群级资源，不要求 namespace（与 MCP/UI 传参一致）；
+// namespaced 类型缺 namespace 仍须 400；缺 name 一律 400。
+func TestMonitoringNamespaceRequiredOnlyForNamespacedKinds(t *testing.T) {
+	engine := newMonitoringTestEngine(t, &stubMetricsQuerier{}, "admin")
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{"/api/v1/monitoring/metrics/Node?name=node1", http.StatusOK},
+		{"/api/v1/monitoring/metrics/Pod?name=pod1", http.StatusBadRequest},
+		{"/api/v1/monitoring/metrics/Deployment?name=d1", http.StatusBadRequest},
+		{"/api/v1/monitoring/metrics/Node", http.StatusBadRequest},
+		{"/api/v1/monitoring/metrics/Pod?namespace=default", http.StatusBadRequest},
+	} {
+		w := doMonitoringRequest(engine, tc.path)
+		if w.Code != tc.want {
+			t.Errorf("%s: expected %d, got %d (%s)", tc.path, tc.want, w.Code, w.Body.String())
+		}
+	}
+}

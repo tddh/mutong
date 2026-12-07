@@ -19,5 +19,7 @@ func NewCmdMetrics(f *Factory) *cobra.Command {
 	}
 	cmd.AddCommand(NewCmdResource(f, nil))
 	cmd.AddCommand(NewCmdTimeseries(f, nil))
+	cmd.AddCommand(NewCmdCatalog(f, nil))
+	cmd.AddCommand(NewCmdHealth(f, nil))
 	return cmd
 }

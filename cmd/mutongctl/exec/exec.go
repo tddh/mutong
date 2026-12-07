@@ -18,6 +18,9 @@ func NewCmdExec(f *Factory, confirm *bool) *cobra.Command {
 		Short: "Manage K8s remediation executor",
 	}
 	cmd.AddCommand(NewCmdExecute(f, confirm, nil))
+	cmd.AddCommand(NewCmdApprove(f, confirm, nil))
+	cmd.AddCommand(NewCmdToggle(f, confirm, nil))
+	cmd.AddCommand(NewCmdDiagnoseExecute(f, confirm, nil))
 	cmd.AddCommand(NewCmdAudit(f, nil))
 	cmd.AddCommand(NewCmdExecutorStatus(f, nil))
 	return cmd

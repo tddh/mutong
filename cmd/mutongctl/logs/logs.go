@@ -22,5 +22,7 @@ func NewCmdLogs(f *Factory) *cobra.Command {
 	cmd.AddCommand(NewCmdLogsPod(f, nil))
 	cmd.AddCommand(NewCmdLogsSearch(f, nil))
 	cmd.AddCommand(NewCmdLogsErrors(f, nil))
+	cmd.AddCommand(NewCmdLogsWarn(f, nil))
+	cmd.AddCommand(NewCmdLogsInfo(f, nil))
 	return cmd
 }

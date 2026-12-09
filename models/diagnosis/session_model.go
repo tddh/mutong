@@ -28,7 +28,7 @@ type ChatMessageModel struct {
 	MsgID     string    `gorm:"type:varchar(50);not null;index:idx_msg_id;comment:消息唯一ID" json:"msg_id"`
 	Role      string    `gorm:"type:varchar(20);not null;comment:user/assistant/system" json:"role"`
 	Content   string    `gorm:"type:text;not null;comment:消息内容" json:"content"`
-	CreatedAt time.Time `gorm:"not null;autoCreateTime;comment:创建时间" json:"created_at"`
+	CreatedAt time.Time `gorm:"not null;comment:创建时间（归档时显式赋真实时间，见 ArchiveMessages）" json:"created_at"`
 }
 
 func (ChatMessageModel) TableName() string {

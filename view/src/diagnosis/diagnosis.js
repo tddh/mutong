@@ -32,11 +32,22 @@ export function renderMarkdown(text) {
   return DOMPurify.sanitize(marked.parse(normalizeHeadings(text)))
 }
 
+// 渲染缓存：markdown 解析+消毒只在消息内容变化时算一次，存到 msg.html。
+// 模板直接绑 msg.html——输入框每次按键不再触发全量消息重解析（大会话打字卡顿根因）。
+export function withRenderedHTML(msg) {
+  if (msg && (msg.role === 'assistant' || msg.role === 'tool')) {
+    msg.html = renderMarkdown(msg.content)
+  }
+  return msg
+}
+
 function buildHistory(messages) {
   return messages
     .filter((m) => ['user', 'assistant', 'tool_call', 'tool'].includes(m.role))
     .map((m) => {
       const entry = { role: m.role, content: m.content }
+      if (m.id) entry.id = m.id
+      if (m.timestamp) entry.timestamp = m.timestamp
       if (m.tool_calls) entry.tool_calls = m.tool_calls
       if (m.tool_call_id) entry.tool_call_id = m.tool_call_id
       return entry
@@ -122,7 +133,7 @@ export const App = {
         if (!data || !data.session) return
         const s = data.session
         currentSessionId.value = id
-        messages.value = s.messages || []
+        messages.value = (s.messages || []).map(withRenderedHTML)
         context.value = s.context || null
         hasContext.value = !!(
           s.context?.resource_kind ||
@@ -178,18 +189,18 @@ export const App = {
           businessAppCalls.value = result.context.business_app_calls
         }
 
-        messages.value = (result.initial_messages || []).map((msg, idx) => ({
+        messages.value = (result.initial_messages || []).map((msg, idx) => withRenderedHTML({
           ...msg,
           id: msg.id || 'msg_init_' + idx,
         }))
 
         if (messages.value.length === 0) {
-          messages.value.push({
+          messages.value.push(withRenderedHTML({
             id: 'msg_welcome',
             role: 'assistant',
             content: '诊断上下文已加载，请输入问题开始诊断。',
             timestamp: new Date().toISOString(),
-          })
+          }))
         }
       } catch (error) {
         messages.value.push({
@@ -231,7 +242,7 @@ export const App = {
           timestamp: new Date().toISOString(),
           hasError: false,
         }
-        messages.value.push(assistantMsg)
+        messages.value.push(withRenderedHTML(assistantMsg))
         currentStreamMsg = assistantMsg
 
         // 增量渲染：启动 30ms 定时刷新
@@ -387,6 +398,7 @@ export const App = {
 
         if (!assistantMsg.content) {
           assistantMsg.content = 'AI 未返回有效内容，请重试或尝试换个问法。'
+          withRenderedHTML(assistantMsg)
         }
         hasContext.value = true
         scrollToBottom()
@@ -403,11 +415,14 @@ export const App = {
           if (error.name === 'AbortError') {
             if (!assistantMsg.content) {
               assistantMsg.content = '⏱️ 请求超时，请重试或尝试更简单的问题'
+              withRenderedHTML(assistantMsg)
             } else {
               assistantMsg.content += '\n\n⏱️ 响应中断，已返回部分结果。'
+              withRenderedHTML(assistantMsg)
             }
           } else {
             assistantMsg.content = '❌ 请求失败: ' + error.message
+            withRenderedHTML(assistantMsg)
           }
         }
         scrollToBottom()
@@ -441,6 +456,7 @@ export const App = {
       if (tokenBuffer.length === 0) return
       if (!currentStreamMsg) return
       currentStreamMsg.content += tokenBuffer.join('')
+      withRenderedHTML(currentStreamMsg)
       tokenBuffer.length = 0
       scrollToBottom()
     }
@@ -685,7 +701,7 @@ export const App = {
                                         <span class="system-text">{{ msg.content }}</span>
                                     </template>
                                     <template v-else-if="msg.role === 'assistant' || msg.role === 'tool'">
-                                        <div class="bubble" v-html="renderMarkdown(msg.content)"></div>
+                                        <div class="bubble" v-html="msg.html"></div>
                                         <div v-if="msg.hasError" class="retry-row">
                                             <button class="retry-btn" @click="retryMessage">🔄 重新生成</button>
                                         </div>

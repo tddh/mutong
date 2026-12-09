@@ -2,6 +2,8 @@ package diagnosis
 
 import (
 	"context"
+	"crypto/md5"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -94,20 +96,59 @@ func (p *PostgresStorage) ArchiveSession(ctx context.Context, session *ChatSessi
 	return nil
 }
 
+// archiveDedupKey 归档去重键：优先稳定 msg_id；前端历史无 id 时退化为 (role, content) 哈希。
+// 与存量重复数据的读取侧 dedup 口径一致（实测 sess_e97866be 按此口径 515→27）。
+func archiveDedupKey(msg ChatMessage) string {
+	if msg.ID != "" {
+		return "id:" + msg.ID
+	}
+	sum := md5.Sum([]byte(msg.Role + "\x00" + msg.Content))
+	return "rc:" + hex.EncodeToString(sum[:])
+}
+
 func (p *PostgresStorage) ArchiveMessages(ctx context.Context, sessionID string, messages []ChatMessage) error {
 	if len(messages) == 0 {
 		return nil
 	}
 
+	// F4：前端每轮回传全量历史，纯 Create 会按轮数平方级重复插入。
+	// 先取已归档去重键集合，只写本轮新增；批内同样去重。
+	var existing []diagnosis_model.ChatMessageModel
+	if err := p.db.WithContext(ctx).
+		Where("session_id = ?", sessionID).
+		Find(&existing).Error; err != nil {
+		p.logger.Error("ArchiveMessages load existing failed", zap.Error(err))
+		return fmt.Errorf("archive messages load existing: %w", err)
+	}
+	seen := make(map[string]bool, len(existing)+len(messages))
+	for _, m := range existing {
+		seen[archiveDedupKey(ChatMessage{ID: m.MsgID, Role: m.Role, Content: m.Content})] = true
+	}
+
+	now := time.Now()
 	var messageModels []diagnosis_model.ChatMessageModel
-	for _, msg := range messages {
+	for i, msg := range messages {
+		key := archiveDedupKey(msg)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		// F5：显式赋真实时间，不再依赖 autoCreateTime 把零值批量填成同一时刻。
+		// 无原始时间（前端历史不带 timestamp）按消息序推算，保证严格递增可排序。
+		ts := msg.Timestamp
+		if ts.IsZero() {
+			ts = now.Add(time.Duration(i) * time.Millisecond)
+		}
 		messageModels = append(messageModels, diagnosis_model.ChatMessageModel{
 			SessionID: sessionID,
 			MsgID:     msg.ID,
 			Role:      msg.Role,
 			Content:   msg.Content,
-			CreatedAt: msg.Timestamp,
+			CreatedAt: ts,
 		})
+	}
+	if len(messageModels) == 0 {
+		return nil
 	}
 
 	if err := p.db.WithContext(ctx).Create(&messageModels).Error; err != nil {
@@ -115,7 +156,7 @@ func (p *PostgresStorage) ArchiveMessages(ctx context.Context, sessionID string,
 		return fmt.Errorf("archive messages: %w", err)
 	}
 
-	p.logger.Info("Messages archived", zap.String("session_id", sessionID), zap.Int("count", len(messages)))
+	p.logger.Info("Messages archived", zap.String("session_id", sessionID), zap.Int("count", len(messageModels)))
 	return nil
 }
 
@@ -246,13 +287,22 @@ func (p *PostgresStorage) GetSession(ctx context.Context, sessionID string) (*Ch
 		Where("session_id = ?", sessionModel.ID).
 		Order("created_at ASC").
 		Find(&messageModels).Error; err == nil {
+		// 读取侧 dedup 兜底：存量重复归档（F4 修复前的全量重插）不再进前端，
+		// 口径与 archiveDedupKey 一致（msg_id 优先，无 id 按 role+content）。
+		seen := make(map[string]bool, len(messageModels))
 		for _, msgModel := range messageModels {
-			session.Messages = append(session.Messages, ChatMessage{
+			msg := ChatMessage{
 				ID:        msgModel.MsgID,
 				Role:      msgModel.Role,
 				Content:   msgModel.Content,
 				Timestamp: msgModel.CreatedAt,
-			})
+			}
+			key := archiveDedupKey(msg)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			session.Messages = append(session.Messages, msg)
 		}
 	}
 

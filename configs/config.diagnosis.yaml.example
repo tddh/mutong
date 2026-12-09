@@ -17,6 +17,10 @@ diagnosis:
     endpoint: "/chat/completions"
     timeout: 120
     embedding:
+      # ⚠️ 维度陷阱（2026-12-09 核实）：fault_report_vectors.embedding 列硬编码 vector(1024)，
+      # 无维度配置项/启动校验。下方 OpenAI text-embedding-3-small 默认输出 1536 维，
+      # 直接复制本模板会导致向量写入静默失败（复盘仍成功、检索恒空，评估报告 P1-11）。
+      # 生产须选用输出 1024 维的模型（如 DashScope text-embedding-v4，baseURL 用 compatible-mode）。
       model: "text-embedding-3-small"
       apiKey: ""   # 为空时依次取 MUTONG_EMBEDDING_API_KEY → MUTONG_LLM_API_KEY
       baseURL: "https://api.openai.com"

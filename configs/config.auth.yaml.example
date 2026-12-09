@@ -9,10 +9,13 @@ auth:
   issuer: "https://mutong.example.com"
 
   # Token 生命周期
-  access_token_lifespan: 15m
-  refresh_token_lifespan: 168h
-  auth_code_lifespan: 10m
-  device_code_lifespan: 10m
+  # ⚠️ 以下四个 lifespan 键当前无代码消费（死配置，2026-12-09 核实）：
+  # 真实签发寿命硬编码于 cmd/main.go initOAuth2（access 1h / refresh 168h / code 10min）
+  # 与 services/auth/oauth2_storage.go（DB 会话行 access 15min，与签发寿命不一致，见评估报告 P2）。
+  # access_token_lifespan: 15m
+  # refresh_token_lifespan: 168h
+  # auth_code_lifespan: 10m
+  # device_code_lifespan: 10m
 
   # 全局密钥 (32 bytes base64, 必填)
   # 通过环境变量 MUTONG_AUTH_SECRET 设置

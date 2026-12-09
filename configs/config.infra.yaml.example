@@ -19,7 +19,7 @@ elasticsearch:
 # OpenTelemetry tracing configuration
 opentelemetry:
   enabled: false
-  collectorURL: "http://localhost:4318"
+  collectorURL: "http://localhost:4318"   # ⚠️ 查询实现走 Jaeger Query 风格 API，4318 是 OTLP 接收端口（无查询 API）；需配 Jaeger/Tempo Query 地址才可用（评估报告 P1-15）
   serviceName: "mutong"
   timeout: 30
 
@@ -28,15 +28,18 @@ executor:
   enabled: false
   autoMode: false
   # defaultNamespace: "default"       # 执行操作时未指定命名空间的默认值
-  # maxRestartCount: 3                # 单 Pod 最大重启次数限制（超了跳过）
-  # coolDownMinutes: 15               # 同一资源冷却时间（分钟），防止频繁执行
+  # maxRestartCount: 5                # 单 Pod 最大重启次数限制（代码默认 5；注意仅对 kubelet 原地重启计数生效）
+  # coolDownMinutes: 5                # 同一资源冷却时间（分钟，代码默认 5），防止频繁执行
   # gracePeriodSec: 30                # Pod 优雅终止等待秒数
   # deleteGracePeriodSec: 5           # 强制删除 Pod 的等待秒数
-  # maxReplicas: 10                   # 扩缩容最大副本上限保护
-  # defaultHPA:                       # 创建 HPA 的默认参数
-  #   minReplicas: 2
-  #   maxReplicas: 10
-  #   targetCPU: 70
+  # maxReplicas: 100                  # 扩缩容最大副本上限保护（代码默认 100）
+  # defaultHPA:                       # 创建 HPA 的默认参数（代码默认 min 1 / max 5 / targetCPU 50）
+  #   minReplicas: 1
+  #   maxReplicas: 5
+  #   targetCPU: 50
+  # rollout_restart:                  # ⚠️ 模板原缺该动作键（代码支持 14 类动作）。
+  #   risk: low                       # 缺键时 getActionConf 回退 risk=low、autoThreshold=0.0
+  #   autoThreshold: 0.7              # （即 autoMode 下任意置信度都过阈值门，建议显式配置）
   auditLog:
     type: postgres
     table: executor_audit_logs

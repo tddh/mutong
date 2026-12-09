@@ -92,12 +92,12 @@
 - **外部告警源准入**：`X-Alert-Token` 常量时间比较，或来源 IP 命中 CIDR 白名单；两者都未配置时拒绝（`controllers/webhook_verifier.go`、`controllers/auth_middleware.go`）。
 - **可信代理**：默认只信任 `127.0.0.1/32,::1/128`，防止 `X-Forwarded-For` 伪造客户端 IP（`cmd/main.go` 的 `setupMiddleware`）。
 - **CORS 收敛**：默认拒绝跨域，`MUTONG_ALLOWED_ORIGINS` 中的 `*` 被忽略（与带凭据请求不兼容）。
-- **全局限流**：`server.rateLimitPerSec`（默认 100）（`controllers/rate_limiter.go`）。
+- **全局限流**：`server.rateLimitPerSec`（默认 100）（`controllers/rate_limiter.go`）。⚠️ 当前实现语义为「突发 100 + 每 window 补 1 token」（持续约 1 req/s/IP），与配置名「每秒 100」不符（评估报告 P2，待修）。
 
 ### 数据保护
 
 - **Token 不可逆存储**：PAT/SAT 以 `crypto/rand` 生成，只存 SHA-256 哈希，支持过期与撤销（`services/auth/token.go`）。
-- **Secret 脱敏（默认）+ 受控例外**：资源详情与图谱接口返回前删除 Secret 的 `data` / `stringData`（`services/getResource.go` 的 `redactResourceDefineString`）；MCP 工具 `inspect_resource` 对 Secret 只返回 `data_keys`，明文永不进 LLM 上下文。唯一例外：live 端点 `GET /api/v1/k8s/resources/live/get?reveal=true`，三重门控（仅 Secret + admin 角色 + 配置开关 `kubernetes.allowSecretReveal`，默认 false）+ 每用户 10 次/分限流 + 全量审计（含拒绝，落 `secret_access_audit` 表，无 PG 时降级日志）。注意：脱敏只在返回层，采集链路明文落盘 BigCache/Nebula/Kafka 属既有事实，存储层脱敏另立专项。
+- **Secret 脱敏（默认）+ 受控例外**：资源详情接口返回前删除 Secret 的 `data` / `stringData`（`services/getResource.go` 的 `redactResourceDefineString`）；MCP 工具 `inspect_resource` 对 Secret 只返回 `data_keys`，明文永不进 LLM 上下文。唯一受控例外：live 端点 `GET /api/v1/k8s/resources/live/get?reveal=true`，三重门控（仅 Secret + admin 角色 + 配置开关 `kubernetes.allowSecretReveal`，默认 false）+ 每用户 10 次/分限流 + 全量审计（含拒绝，落 `secret_access_audit` 表，无 PG 时降级日志）。⚠️ **未闭合缺陷**：`graph/resource-define` 出口对双重编码存储值 fail-open，脱敏失效，Secret 明文可经该端点泄漏（评估报告 P1-1，修复前建议网络策略收敛）；`Get` 查询不返回 resource_define。注意：脱敏只在返回层，采集链路明文落盘 BigCache/Nebula/Kafka 属既有事实，存储层脱敏另立专项。
 - **XSS 防护**：`/device` 页面 `html.EscapeString`（`controllers/oauth2/device.go`）；诊断 Markdown 经 `marked.parse` 后由 DOMPurify 清洗（`view/src/diagnosis/diagnosis.js`）。
 - **外部搜索脱敏**：出站查询做 PII 脱敏（占位符 + 内存映射账本）+ 泛化/截断 + 高 PII 与禁用词阻断，Tavily 与 GitHub 入站结果均做 prompt injection 过滤（`services/diagnosis/sanitizer.go`、`services/mcp/search_tools.go`）。审计钩子 `AuditLogFunc` 在 `cmd/main.go` 传入日志闭包，调用元数据写服务端日志。**未闭合项**：审计元数据仍未落库（无 `external_search_audit` 表）；`Restore()` 无调用方。详见 [docs/external-search-plan.md §0](docs/external-search-plan.md)。
 - **静态资源收敛**：只服务前端构建产物目录（按二进制同级 `view/dist` 定位，候选目录须含 `index.html`，可用 `MUTONG_VIEW_DIR` 显式覆盖），不暴露 `view/` 源码树（`cmd/main.go` 的 `resolveViewDir` / `registerStaticRoutes`）。
@@ -127,13 +127,15 @@
 诚实列出当前尚未闭合的部分，便于部署方自行补偿：
 
 - **Alertmanager 原生 webhook 不支持自定义签名头**，需要在中间加一层签名代理；否则只能依赖 `MUTONG_WEBHOOK_TRUSTED_IPS` 网络隔离。
-- **登录限流依赖 Redis**，未配置 Redis 时降级为无保护，请在生产环境务必提供 Redis。
-- **Webhook 重放缓存是进程内存**，多副本部署下各副本独立去重；跨副本重放需依赖时间窗与上游幂等。
+- **登录限流依赖 Redis**：Redis 已配置但不可达时 fail-closed（登录返回 503，非静默放行）；未配置 Redis 时限流器不创建，请在生产环境务必提供 Redis。
+- **Webhook 重放缓存是进程内存**，多副本部署下各副本独立去重；跨副本重放需依赖时间窗与上游幂等。⚠️ 重放键为原始签名头值而比对用 ToLower，大小写变体可在 ±300s 窗口内绕过重放拒绝（评估报告 P2，待修）。
 - **RBAC 粒度为角色级**，尚未支持按命名空间 / 资源实例的细粒度授权。
 - **用户/角色管理只有读接口**，账号变更需走数据库或 OIDC 侧，缺少管理 UI 与 API。
 - **`/healthz` 不探测下游依赖**，只表示进程存活；组件级健康请使用需鉴权的 `/api/v1/monitoring/health`。
 - **终端审计落库依赖 DB**：`terminal.allowedNamespaces` 与 `SetAllowedNamespaces`、`SetAuditStore` 均已在 `cmd/main.go` 接线生效；但审计存储仅在 PostgreSQL 可用时注入，降级启动（无 DB）时终端审计只写服务端日志，不落 `operation_audit_logs`。
 - **外部搜索的审计落库与状态还原未闭合**：审计钩子已传日志闭包（元数据写服务端日志，未落库），`Restore()` 无调用方；见上文「数据保护」与 [docs/external-search-plan.md §0](docs/external-search-plan.md)。
+- **chat 遗留端点属主校验缺失**：`DELETE /api/v1/diagnosis/chat/:sessionId`（closeChat）与 `GET /chat/session/by-alert` 无属主校验，任意登录用户可删/读他人会话（评估报告 P1-2/P1-3，待修）；多用户部署前建议以 RBAC/网络策略收敛。
+- **SAT 默认 enforce 恒 403**：SAT 分支不写 user_uuid，Casbin 对空 uuid 一律拒绝，服务账号通道当前不可用（评估报告 P1-14，待修）。
 
 ## 相关文档
 

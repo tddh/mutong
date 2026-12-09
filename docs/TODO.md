@@ -1,8 +1,34 @@
 # 重明 (Mutong) 待办事项
 
-> 最后更新：2026-11-23（AI 基座诚实性修复批次：验证真替身/持续就绪/告警回查、抑制语义与跨 ns 守卫、长故障 liveness 降噪、裸 Pod 重启守卫、NL 检索接真；详见 CHANGELOG [Unreleased]）
+> 最后更新：2026-12-09（全面评估同步：新增 17 项 P1 待整改清单；修正多集群/users/MCP 计数等口径失真；详见 [evaluation-report-2026-12-09.md](evaluation-report-2026-12-09.md)）
 >
 > 版本级计划见 [ROADMAP.md](../ROADMAP.md)，安全修复明细见 [remediation-plan.md](remediation-plan.md)。
+
+---
+
+## 2026-12-09 全面评估发现（待整改）
+
+> 来源：[evaluation-report-2026-12-09.md](evaluation-report-2026-12-09.md)（16 切片全量精读 + 实证复核，基线 `5ca5f05`；同日 `85e92d4`/`ef90e68` 已缓解部分项，复核状态见报告 §15）。17 项 P1：
+
+- [ ] P1-1 Secret resource-define 出口脱敏 fail-open（overlay 单测实证；修复前建议网络策略收敛该端点）
+- [ ] P1-2 closeChat 无属主校验，任意登录用户可删他人会话
+- [ ] P1-3 getSessionByAlert 无属主校验，可按指纹读他人会话（与 P1-2 构成枚举→读→删组合）
+- [ ] P1-4 profile 指标模板契约断裂（`%[1]s` vs `%s` 计数，默认部署资源指标查询静默返回空；go run 实证）
+- [ ] P1-5 CLI 全局 `--server`/`--token` flag 无效（init 期指针拷贝）
+- [ ] P1-6 CLI `auth login -s` 未绑定（远程设备流登录恒连 localhost）
+- [ ] P1-7 CLI terminal 数据平面绕过 WebSocket 帧协议（交互终端 100% 不可用，零测试）
+- [ ] P1-8 PG-less 时 `SeedClients(nil)` panic（实证；文档承诺的降级启动不可达）
+- [ ] P1-9 EndpointSlice `svc[0]` 越界 panic + 消费 worker recover 后不补充（可逐个杀死 worker 至采集停摆）
+- [ ] P1-10 复盘强制重生成覆盖人工修正（85e92d4 后 MCP 默认路径已防重+update_retrospective 留痕；`regenerate=true` 与 API 直接生成仍覆盖）
+- [ ] P1-11 embedding 维度失配（模板默认 1536 维 vs 列 vector(1024) 硬编码，无启动校验，写入静默失败）
+- [ ] P1-12 随包巡检 YAML 遮蔽同名 Go 规则（cert_expiry 退化为存在性提醒、monitoring_blindspot 告警方向反转）
+- [ ] P1-13 长燃告警重发触发无界重复诊断（无指纹冷却/缓存复用/并发上限；AM group_interval=10s 最坏 8640 次/天/指纹）
+- [ ] P1-14 SAT 默认 enforce 恒 403（服务账号通道整体不可用；原 P2 遗留升级）
+- [ ] P1-15 OTel trace 查询协议错配（Jaeger Query 风格 API 打在 OTLP 接收端口 4318）
+- [ ] P1-16 PG CancelPendingPlans 精确匹配漏网（与内存实现口径分叉，过期计划 PG 后端仍可审批）
+- [ ] P1-17 CI 红（Lint gofmt/unused/G703 + Govulncheck GO-2026-6974）+ 发布从未闭环（tag 未推送/无 Release/ghcr 404）
+
+> P2/P3 全集与 22 条文档失真对照见报告 §12/§8.2。文档层已于 2026-12-09 同步修正，代码层缺陷仍待整改。
 
 ---
 
@@ -33,7 +59,7 @@
 ### 评估遗留（P2，需独立方案确认）
 
 - [ ] nGQL INSERT 路径全参数化（uid/name/kind/cluster 裸拼，CRD 自定义名攻击面）
-- [ ] SAT 分支补 user_uuid（enforce 下 SAT 访问非公开路由恒 403）
+- [ ] SAT 分支补 user_uuid（enforce 下 SAT 访问非公开路由恒 403）——2026-12-09 评估升级为 P1-14：默认配置下服务账号通道整体不可用
 - [ ] 登录 access_token 的 Bearer 等价（Bearer 分支补 sessions.Verify）
 - [ ] 置信度公式校准（关联告警兜底过宽，0.5+0.15+0.15 即跳过 LLM）
 - [ ] token 预算控制（contextWindow 配置从未使用）；prompt 注入过滤补中文模式
@@ -49,7 +75,7 @@
 
 ### 1. 多集群管理
 - **后端**：`config.core.yaml` 支持 `clusters[]` 数组声明多集群
-- **现状**：所有 K8s 操作（资源查询 / Terminal / Executor）只取 `for range` 的最后一个集群
+- **现状**：无集群选择能力——采集取第一个成功连接的集群（`cluster.Context`）；终端/执行器/诊断各自 `for...break` 取 map 随机一项（map 无序，非「最后一个」）；`CollectAllClusters` 为死代码；`ClusterEntry.Enable` 字段无消费
 - **缺口**：
   - K8s 资源 API 无 `cluster` 查询参数
   - `RequestContext` 无 cluster 字段
@@ -59,7 +85,7 @@
 
 ### 2. RBAC 用户 / 角色管理
 - **后端**：三种角色（admin / operator / viewer）已注册，Casbin 中间件已挂载并按 `auth.rbac_mode`（enforce/shadow/off）生效
-- **现状**：用户 API 仅 `GET /api/v1/users`（返回当前用户），角色 API 仅 `GET /api/v1/roles`；旧路径 `/users`、`/roles` 已 308 重定向到新路径（保留 query string）
+- **现状**：用户 API 仅 `GET /api/v1/users`（⚠️ 硬编码返回 ID=1 用户，非当前用户，见评估报告 P2），角色 API 仅 `GET /api/v1/roles`（RoleService 硬编码假角色）；旧路径 `/users`、`/roles` 已 308 重定向到新路径（保留 query string）
 - **缺口**：
   - 缺少 POST/PUT/DELETE 端点
   - `UserService` 仅有 `CreateUserFromZitadel` 自动创建
@@ -230,14 +256,14 @@
   *风险：🔴 高。巡检引擎为核心业务功能*
   *估时：2h*
 
-- [ ] **MCP Server 测试** — `services/mcp/exec_tools_test.go` 已覆盖执行类工具，但 `server.go`（22 个诊断工具处理函数）与 `search_tools.go` 仍无测试
+- [ ] **MCP Server 测试** — `services/mcp/exec_tools_test.go` 已覆盖执行类工具，但 `server.go`（25 个诊断工具处理函数）与 `search_tools.go` 仍无测试（全仓覆盖率 8.3%）
   *风险：🟡 中*
   *估时：1h*
 
-- [ ] **核心服务层测试** — `k8sresource_service.go`（~500 行）、`business_topology_service.go`、`query_builder.go`（~300 行）、`role_service.go`、`user_service.go`
+- [ ] **核心服务层测试** — `k8sresource_service.go`、`business_topology_service.go`、`role_service.go`、`user_service.go`；`query_builder.go` 为全仓零调用死代码，建议直接删除而非补测
   *估时：2h*
 
-- [ ] **其他无测试模块** — `services/audit/`、`services/trace/`、`services/logsearch/`、`services/prompt/` 仍为 0 测试；`services/terminal/` 已有 `session_test.go`，需补 WebSocket 生命周期与 namespace 白名单用例
+- [ ] **其他无测试模块** — `services/audit/`、`services/trace/`、`services/logsearch/`、`services/search/`、`services/prompt/` 仍为 0 测试；`services/terminal/` 已有 `session_test.go`，需补 WebSocket 生命周期与 namespace 白名单用例
   *估时：1.5h*
 
 ### 安全债（认证 / 告警接入，2026-09-02 排查发现；2026-11 复核）
@@ -246,7 +272,7 @@
   *剩余：Alertmanager 原生 webhook 不支持自定义签名头，需在中间加签名代理；重放缓存为进程内存，多副本各自去重*
 
 - [x] **`X-Admin-Key` 未设置即放行** — 已修复。`controllers/executor_controller.go` 的 `requireAdminKey()` 在 `MUTONG_ADMIN_KEY` 未配置时回退为要求 `admin` 角色（不再无条件 `return true`），配置了密钥则用 `subtle.ConstantTimeCompare` 比较。
-  *剩余：注释仍声称 "same as MUTONG_API_KEY"，但 `MUTONG_API_KEY` 全仓只存在于该注释、代码从未读取——需删除这句误导性注释*
+  *~~剩余：注释仍声称 "same as MUTONG_API_KEY"~~ 已解决：该注释已删除，`MUTONG_API_KEY` 全仓零引用（2026-12-09 评估核实）*
 
 - [ ] **登录 access_token 作为 Bearer 不可用（认证"双轨"表象）** — 复核仍未修复。`/api/auth/login` 返回的 `access_token` 与 `mutong_session` cookie 是同一个 HMAC session token，但 `BearerTokenMiddleware`（`controllers/auth_middleware.go`）的 Bearer 分支只校验 PAT/SAT、OIDC、OAuth2，从不对 Bearer 调 `sessions.Verify()`（该方法只出现在 cookie 分支），导致同一 token 放 cookie 能用、放 Bearer 报 `invalid token`。前端全程靠 cookie，故不影响使用，但 access_token 名义签发实际不可用。
   *修复方向（方案 B，最小改动）：Bearer 分支末尾对 token 也调 `sessions.Verify()` + `SessionGuard.Validate()` 注入用户上下文，使 cookie/Bearer 等价*

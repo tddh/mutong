@@ -25,6 +25,7 @@
 - 监控 P3 执行器埋点：`executor_executions_total{action,kind,result}` / `executor_execution_duration_seconds{action}` 只计 `K8sExecutor.Execute` 同步派发段，异步 verification 与仅落待审批提案的 `RecordAudit` 不计入；action/kind 全量白名单归一，result=`success|failed|pending|rejected`；启动预创建零值 series。G9 通知失败计数因通知链路未启用暂不实施
 - Grafana 仓库看板扩至 35 面板：新增 P2「LLM 与工具」6 面板与 P3「执行器」2 面板，拓扑行下移；已推送线上 v6
 - P2/P3 部署（2026-12-04，tf001）：新二进制 178,173,649 B / sha256 `82463af1…`，新 PID 3524151，healthz 200；旧件备份 `/root/code/mutong/artifacts/mutong-linux-amd64.bak-p2p3-20261204`。Grafana 推送前备份 `/root/monitoring-p0-backup-20261204/dashboard-v5-before-p2p3.bak.json`
+- 文档口径同步（2026-12-09 全面评估，基线 5ca5f05 → 85e92d4）：README 中英/架构文档/TODO/ROADMAP/evolution/SECURITY/配置模板/CLI 手册按代码事实修正——MCP 工具 36=25 诊断+11 执行（含 update_retrospective/scale_workload/rollout_undo_workload）、执行动作 14 类、拓扑渲染引擎口径（force-graph+d3-force，G6 仅复盘图）、MTTD 占位/因果链启发式如实标注、多集群「随机取一项」语义、Nebula 缺失阻断启动/PG-less SeedClients panic/Kafka 空 broker 假成功、生产端无重试（重试在消费端）、query_builder 死代码、vmalert 分组 K8s 3+Mutong 4、Grafana 29 面板+6 row、ServerConfig/auth lifespan 死配置与 embedding 维度陷阱警示、CLI --server/--token/-s/terminal 已知缺陷警示、发布实态（tag 未推送/无 Release/ghcr 404）；TODO 新增 17 项 P1 待整改清单；新增 docs/evaluation-report-2026-12-09.md（16 切片全量精读+实证复核，含 §15 新 HEAD 复核补记）
 
 ### Fixed
 

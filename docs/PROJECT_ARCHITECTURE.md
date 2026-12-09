@@ -1,6 +1,6 @@
 # 项目架构 / Project Architecture
 
-> **核实基线**：2026-11-12 工作区代码（`develop`，HEAD `913d6e7` + 未提交改动）。本文所有分层、流程、路由、配置项均对照源码核实，括号内为实现位置。
+> **核实基线**：2026-12-09 工作区代码（`develop`，HEAD `85e92d4`；前次全面核实 2026-11-12 `913d6e7`，见 [evaluation-report-2026-11-12.md](evaluation-report-2026-11-12.md)）。本文所有分层、流程、路由、配置项均对照源码核实，括号内为实现位置。
 > **定位**：面向新加入的开发者与运维，说明「代码怎么分层、请求怎么流动、配置从哪里来」。功能清单与使用方式见 [README.md](../README.md)，安全控制清单见 [SECURITY.md](../SECURITY.md)，演进思考见 [evolution.md](evolution.md)。
 > **维护约定**：架构调整、数据流变更、路由增删必须同步更新本文（见 `.agents/AGENTS.md`）。
 
@@ -148,10 +148,10 @@ result=`success|failed|pending|rejected`。启动预创建 92 条 executions 零
 G9 通知失败计数未实施：通知链路未启用，既有 `alerts_process_errors_total{stage="notify"}` 已覆盖主通道失败出口。
 **自身监控采集与告警链路（P0，2026-12-04）**：vmagent（tf001，`deploy/logging/vmagent-mutong-scrape.yaml`）
 抓取 `10.225.14.82:8888/metrics` 写入 VictoriaMetrics（dg-one）；vmalert 规则文件
-`deploy/logging/vmalert-rules.yaml` 共 7 条（K8s 4 条 + Mutong 自监控 3 条：MutongHighMemory
+`deploy/logging/vmalert-rules.yaml` 共 7 条（K8s 3 条：KubePodNotReady/KubePodCrashLooping/KubeNodeNotReady + Mutong 自监控 4 条：MutongDown / MutongHighMemory
 RSS>2GiB 10m / MutongGoroutineLeak >3000 30m / MutongEnrichmentDegraded 降级率>1/min 15m），
 经 dg-one 规则 ConfigMap 挂载；**patch ConfigMap 后必须 `POST /-/reload` 才生效**（未配
-configCheckInterval），再读 `/api/v1/rules` 核对条数。Grafana 看板 `mutong-self` 线上 v6（35 面板，
+configCheckInterval），再读 `/api/v1/rules` 核对条数。Grafana 看板 `mutong-self` 线上 v6（35 个面板位 = 29 可视化面板 + 6 row，
 含新增 P2「LLM 与工具」6 面板、P3「执行器」2 面板）。
 v6 含告警流水线 row（处理完成 vs 失败、Webhook 非法拒绝、待审批 stat、接收-处理累计差额）、
 LLM/工具 row、执行器 row 与拓扑同步失败/耗时面板。
@@ -167,8 +167,8 @@ AutoDiagnosisPipeline（executor.enabled 且 AlertService 就绪时装配）
      resolved → CancelPendingPlans：作废该告警周期（StartsAt 起）的待审批计划（result 标 cancelled:）
                （被抑制的 resolved 也放行进管道，否则旧计划残留仍可被审批执行）
      firing  → ShouldAutoDiagnose：
-     status=firing ∧ severity∈{warning,critical} ∧ 未被抑制 ∧ ResourceType∈{Pod,Node,Deployment}
-   → engine.Diagnose → 最高根因置信度 < 0.8 时调用 DeepDiagnoser（工具型深度排查）
+     status=firing ∧ severity∈{warning,critical} ∧ 未被抑制 ∧ ResourceType∈{Pod,Node,Deployment,StatefulSet,DaemonSet,Service}
+   → engine.Diagnose → 证据不足或最高根因置信度 < 0.8 时调用 DeepDiagnoser（needsDeepDiagnosis，工具型深度排查）
    → 结果写 Redis 缓存 + PostgreSQL
    → RemediationBridge.CreatePlanFromDiagnosis(res, autoMode)
         ├ shouldAuto=true  → bridge.ExecuteRemediation → K8sExecutor.Execute
@@ -188,7 +188,7 @@ AutoDiagnosisPipeline（executor.enabled 且 AlertService 就绪时装配）
 
 **复盘向量检索链**（`services/diagnosis/vector_retriever.go` / `hybrid_retriever.go`）：复盘完成后 `saveFaultReportVector` 将 summary 向量化存入 `fault_report_vectors`（pgvector），**同一告警指纹只保留最新一条**——事务内先删同指纹旧行再插入（重生成复盘不再累积过时版本；不用唯一索引 + ON CONFLICT，存量库已有重复指纹，AutoMigrate 建唯一索引会失败）。混合检索三路召回：① 按告警 fingerprint 找源向量做相似度检索；② 图召回（SameOwner/SameNode 兄弟资源的历史复盘）；③ **语义召回**——诊断管道以 alertname+summary 作 QueryText 转向量检索（新告警无复盘源向量也能命中历史案例）。融合排序后可选 **rerank 精排**（`rerank.go`，DashScope 原生 text-rerank API：`{baseURL}/api/v1/services/rerank/text-rerank/text-rerank`，配置 `diagnosis.llm.rerank`；未启用/调用失败自动退化融合排序，不阻断诊断）。
 
-**pgvector × GORM 读写契约**：写入 `[]float32` 会被 GORM 绑定为 record 类型遭 pgvector 拒绝（42804），必须格式化字符串后显式 `?::vector` 转换（回填与复盘写入侧均如此）；读取时 pgvector 以字符串返回，不能 Scan 进 `[]float32`——检索 SQL 排除 embedding 列，源向量按字符串取出再 `parseVector` 解析；模型 `Embedding` 字段标 `json:"-"`，API/MCP 输出不暴露该字段（检索结果中恒 null 曾误导下游 agent 判定向量化链路未生效）。embedding 列维度须与模型输出一致（text-embedding-v4 = 1024，模型定义 `vector(1024)`）。Eino provider 的 `GenerateEmbedding` 委托装配层注入的独立 HTTP embedder（chat 走 Eino、embedding 走 OpenAI 兼容 `/embeddings`）；启动后 `BackfillEmbeddings` 异步补齐 embedding IS NULL 的存量记录。
+**pgvector × GORM 读写契约**：写入 `[]float32` 会被 GORM 绑定为 record 类型遭 pgvector 拒绝（42804），必须格式化字符串后显式 `?::vector` 转换（回填与复盘写入侧均如此）；读取时 pgvector 以字符串返回，不能 Scan 进 `[]float32`——检索 SQL 排除 embedding 列，源向量按字符串取出再 `parseVector` 解析；模型 `Embedding` 字段标 `json:"-"`，API/MCP 输出不暴露该字段（检索结果中恒 null 曾误导下游 agent 判定向量化链路未生效）。embedding 列维度须与模型输出一致（text-embedding-v4 = 1024，模型定义 `vector(1024)`）。⚠️ 示例模板默认 `embedding.model=text-embedding-3-small`（1536 维）与列定义不兼容，直接复制模板会致向量写入静默失败（评估报告 P1-11）。Eino provider 的 `GenerateEmbedding` 委托装配层注入的独立 HTTP embedder（chat 走 Eino、embedding 走 OpenAI 兼容 `/embeddings`）；启动后 `BackfillEmbeddings` 异步补齐 embedding IS NULL 的存量记录。
 
 **执行门禁**（`services/executor/executor.go`）：
 
@@ -197,7 +197,7 @@ AutoDiagnosisPipeline（executor.enabled 且 AlertService 就绪时装配）
 - 执行后 `startVerification` 后台轮询 rollout / 替代 Pod 就绪（`verify.go`）：Pod 级动作按「当前 Pod − 执行前兄弟 UID 集合」识别真替身（`snapshotPod` 快照兄弟 UID），要求持续就绪 ≥30s 且重启次数不增长；就绪后宽限 60s 经 `AlertStatusReader`（main.go 注入）回查触发告警，仍 firing 记「就绪·待告警恢复确认」success=true（resolved 链路延迟内属正常，不判失败），已 resolved 记「执行验证通过」；knownGood 仅 !firing 时写。失败时对可回滚动作恢复「最近已知健康版本」或变更前快照。`restart_pod`/`delete_pod` 均拒绝裸 Pod（无控制器不重建）。
 - 护栏：`maxRestartCount`（默认 5）、`coolDownMinutes`（默认 5）、`gracePeriodSec`（默认 30）、`maxReplicas`（默认 100）。
 - HTTP 侧二次门禁：`/api/v1/executor/execute|toggle|diagnose-and-execute|audit/:id/approve` 均要求 `X-Admin-Key`（`MUTONG_ADMIN_KEY`，常量时间比较）；未配置该密钥时要求 `admin` 角色（`controllers/executor_controller.go`）。
-- MCP 执行类工具分两组（`services/mcp/exec_tools.go`、`workload_tools.go`、`workload_scale_undo.go`）：安全组 `restart_pod_safe`/`rollout_restart`/`rollout_restart_workload`/`scale_deployment`/`scale_workload` 走 autoMode+审批门禁；提案组 `update_deployment_image`/`update_workload_image`/`adjust_resource_limits`/`delete_pod`/`rollout_undo`/`rollout_undo_workload` **只生成待审批记录，任何情况下不自动执行**，且强制携带告警指纹。
+- MCP 执行类工具分两组（`services/mcp/exec_tools.go`、`workload_tools.go`、`workload_scale_undo.go`）：安全组 `restart_pod_safe`/`rollout_restart`/`rollout_restart_workload`/`scale_deployment`/`scale_workload`；提案组 `update_deployment_image`/`update_workload_image`/`adjust_resource_limits`/`delete_pod`/`rollout_undo`/`rollout_undo_workload`。**两组经 MCP 调用时一律只生成待审批记录，任何情况下不自动执行**（`planAndSubmit` 无条件转 proposalAndRecord）；自动执行仅发生在告警自动诊断 → RemediationBridge 路径。全部强制携带告警指纹。
 	- 泛化写工具 `update_workload_image`/`rollout_restart_workload` 接受 `kind` ∈ {Deployment, StatefulSet, DaemonSet}；其余 kind（Job/CronJob/CRD/Node/裸 Pod）在工具契约层拒绝并给出人工处置指引，不产生必然失败的计划。StatefulSet 改镜像只动 `spec.template`，**绝不触碰 `volumeClaimTemplates`**；滚动重启对 StatefulSet 按逆序逐 Pod 重建并等待就绪。
 	- `ExecutionPlan` 新增 `Kind`（目标工作负载类型，空值兼容历史按 Deployment）、`ExpectedGeneration`（提案时刻 API 实时 `metadata.generation`，仅 spec 变化递增）与 `ExpectedResourceVersion`（兼容旧提案）。执行前优先比较 generation；旧提案无 generation 才回退 resourceVersion，已陈旧的存量提案仍需重新生成。不用 resourceVersion 判断 spec 变更——控制器写 status 也会递增 rv，会误杀合法审批。`scale_deployment` 仅 Deployment（kind 守卫，防误改同名 Deployment）；`scale_workload` 支持 Deployment/StatefulSet（DaemonSet 无 replicas 拒绝）；`rollout_undo` 支持 Deployment（ReplicaSet）与 StatefulSet（ControllerRevision 恢复 spec.template，volumeClaimTemplates 差异拒绝）；DaemonSet 回滚拒绝，指引改镜像。
 	- 执行后验证按 kind 分派（`verify.go`/`workload.go`）：Deployment 看 rollout、StatefulSet 看 observedGeneration+readyReplicas、DaemonSet 看 desired==numberReady；验证失败自动回滚优先"最近已知健康版本"（knownGood key 含 kind）。
@@ -254,18 +254,18 @@ AutoDiagnosisPipeline（executor.enabled 且 AlertService 就绪时装配）
 ```
 client-go SharedInformerFactory（dynamic informer，全命名空间，resync 默认 30min）
    → addEventHandlers / handleResourceEvent（Add/Update/Delete）
-   → seedToKafka：写 kafka.topic（随包 YAML 为 mutong30），失败重试 maxRetries/backoff
-   → 同时按 workloadKinds 投递 kafka.businessWorkloadTopic
+   → seedToKafka：写 kafka.topic（随包 YAML 为 mutong30），生产端失败仅记日志（无重试，靠 30min resync 兜底；maxRetries/backoff 为消费端 worker 重试）
+   → 消费端 processKafkaMessage 尾部按 workloadKinds 经 bizPublishChan（缓冲 500，满则丢弃）异步转发 kafka.businessWorkloadTopic
 [另一协程] ConsumeKafkaMessagesWithContext
    → processKafkaMessage：反序列化 unstructured → insertK8sResourceToNebula（UPSERT 顶点）
    → Relationship(uid)：按 owner/selector/service 等推导边并 insertEdge
    → 删除事件标记 deleted，由 StartPeriodicCleanup 按 nebulaCleanup  retentionDays 批量清理
 ```
 
-- 资源画像（`configs/profiles/*.yml`）决定每类资源的指标 PromQL、拓扑关系与证据查询；`resourceProfiles` 内联定义优先于文件。
-- 读路径：`/api/v1/k8s/resources/graph/*` 走 Nebula 查询（`query_builder.go` + `pkg/ngql` sanitizer）；`list_resources_from_cache` 走本地 Informer 缓存（`resource_cache.go`），`WaitForResourceReady` 提供就绪门禁。
-- Secret 的 `data`/`stringData` 在返回前删除（`services/getResource.go`）。
-- 多集群：`kubernetes.clusters[]` 声明式 kubeconfig；当前终端/执行器/诊断取 map 中第一个集群客户端（按 cluster 参数过滤仍在 ROADMAP 中）。
+- 资源画像（`configs/profiles/*.yml`）决定每类资源的指标 PromQL（`topology`/`evidence` 段已删除）；`resourceProfiles` 内联定义优先于文件。
+- 读路径：`/api/v1/k8s/resources/graph/*` 走 Nebula 查询（sanitizer 在 `services/diagnosis/graph_read.go`、`topology.go` 直调；`query_builder.go` 为未接线死代码）；`list_resources_from_cache` 走本地 Informer 缓存（`resource_cache.go`）；live 读取走 `k8sresource_live.go`（Secret 默认只给 keys，reveal 三重门控+限流+审计）。
+- Secret 的 `data`/`stringData` 在资源详情出口返回前删除（`services/getResource.go`）。⚠️ 已知缺陷：`GetResourceDefine` 出口对双重编码存储值 fail-open 致脱敏失效（评估报告 P1-1）；`Get` 查询不返回 resource_define。
+- 多集群：`kubernetes.clusters[]` 声明式 kubeconfig；**无集群选择能力**——采集取第一个成功连接的集群（`cluster.Context`），终端/执行器/诊断各自 `for...break` 取 map 随机一项（map 无序）；按 cluster 参数过滤仍在 ROADMAP 中。
 
 ### 4.4 业务拓扑同步（`businessTopology.enabled`）
 
@@ -285,7 +285,7 @@ client-go SharedInformerFactory（dynamic informer，全命名空间，resync �
 
 ### 4.6 AI 诊断对话（SSE）
 
-`POST /api/v1/diagnosis/chat/ask` → Eino provider 时走 `askChatWithEino`：`mcpSrv.GetEinoToolDefsAndHandlers()` **全量注册工具**（不按场景过滤）→ `NewDiagnosisAgent` ReAct 循环 → SSE 增量输出（5s 心跳保活，外层 180s 超时，`server.sseWriteTimeoutSec` 默认 300s）；首个问题即创建会话（侧栏立即可见），会话与消息落 Redis + PostgreSQL。旧 HTTP provider 路径仍用 `SelectTools` 做场景过滤。MCP 工具共 **33 个 = 24 诊断 + 9 执行类**（`services/mcp/server.go` 的 `ListTools` + `exec_tools.go` 的 `execToolDefs`，后者仅在注入执行器后出现；`search_knowledge_base`/`search_github_issues` 仅在 `external_search.enabled` 且对应客户端就绪时注册）。新增诊断读工具 `get_ownership_chain`（Pod 归属链 + 可修复性判定，图优先、回退 API）与 `list_workload_revisions`（图内 RS/ControllerRevision 历史版本与镜像）。
+`POST /api/v1/diagnosis/chat/ask` → Eino provider 时走 `askChatWithEino`：`mcpSrv.GetEinoToolDefsAndHandlers()` **全量注册工具**（不按场景过滤）→ `NewDiagnosisAgent` ReAct 循环 → SSE 增量输出（5s 心跳保活，外层 180s 超时，`server.sseWriteTimeoutSec` 默认 300s）；首个问题即创建会话（侧栏立即可见），会话与消息落 Redis + PostgreSQL。旧 HTTP provider 路径仍用 `SelectTools` 做场景过滤。MCP 工具共 **36 个 = 25 诊断 + 11 执行类**（`services/mcp/server.go` 的 `ListTools` + `exec_tools.go`/`workload_scale_undo.go` 的执行工具定义，后者仅在注入执行器后出现；`search_knowledge_base`/`search_github_issues` 仅在 `external_search.enabled` 且对应客户端就绪时注册；最小无条件集 21）。诊断读工具含 `get_ownership_chain`（Pod 归属链 + 可修复性判定，图优先、回退 API）与 `list_workload_revisions`（图内 RS/ControllerRevision 历史版本与镜像）；诊断组另含条件注册的写工具 `update_retrospective`（复盘人工修正留痕，需 operator 及以上角色，2026-12-09 新增）。
 
 已删除 Pod 三态取证：告警指向的 Pod 被换镜像/滚动更新删除后，`inspect_resource` 与 `get_ownership_chain` 不再报 NotFound 或误判「裸 Pod」——API 存活走原路径；API NotFound 且图有节点（`ResolveUID` 不筛 is_deleted）走历史链 `QueryDeletedOwnershipChain`（child 放开删除过滤、owner 限存活）附删除前快照（`FetchResourceDefine`）与历史事件（`QueryResourceEvents`）；图无记录返回「无法取证」终态。三态均为成功返回并自带下一步指引，配合 sysMsg 防重复搜索规则（NotFound 是终态、取证各查一次）消除模型换参数反复查询；`get_pod_logs` NotFound 同样终态化并引导 ES。前端渲染配套：流式保留纯换行 chunk、无空格标题（`##结论`）入口规整（跳过代码块）。
 
@@ -307,19 +307,19 @@ client-go SharedInformerFactory（dynamic informer，全命名空间，resync �
 | `config.alert.yaml` | `alert` `alertSources` |
 | `config.auth.yaml` | `auth` |
 | `config.business.yaml` | `businessTopology` `roles` |
-| `config.diagnosis.yaml` | `diagnosis` `inspection` `prometheus` `external_search` `sanitizer` |
+| `config.diagnosis.yaml` | `diagnosis` `prometheus` `external_search` `sanitizer` |
 | `config.infra.yaml` | `elasticsearch` `opentelemetry` `executor` |
 | `config.inspection.yaml` | `inspection` |
 | `config.retrospective.yaml` | `retrospective` |
 | `config.profiles.yaml` | 仅注释说明（画像已拆到 `profiles/`，可用 `resourceProfileFiles` 显式指定） |
 
-> `inspection` 同时出现在 `config.diagnosis.yaml` 与 `config.inspection.yaml`，按字母序后者生效（当前两者取值一致）。新增配置请只放在一个文件里。
+> 历史 `inspection` 重复键问题已消除：`inspection` 现仅存在于 `config.inspection.yaml`。新增配置请只放在一个文件里（目录合并无重叠检测，同名顶层键按字母序后加载者覆盖）。
 
 ### 5.2 profiles / prompts / rules
 
 | 目录 | 加载者 | 语义 |
 |------|--------|------|
-| `configs/profiles/*.yml` | `config.loadResourceProfiles()` | 每文件一个 `kind`，含 `metrics`（PromQL 模板，`{{namespace}}`/`{{name}}` 占位）、`topology`、`evidence`；`resourceProfileFiles` 显式列表优先，内联 `resourceProfiles` 不被文件覆盖 |
+| `configs/profiles/*.yml` | `config.loadResourceProfiles()` | 每文件一个 `kind`，含 `metrics`（PromQL 模板，`{{namespace}}`/`{{name}}` 占位）；`topology`/`evidence` 死配置已删除（2026-12-09）。`resourceProfileFiles` 显式列表优先，内联 `resourceProfiles` 不被文件覆盖。⚠️ 模板经 `convertMetricMapping` 转为位置参数后与 `QueryMetric` 填充逻辑契约断裂（评估报告 P1-4） |
 | `configs/prompts/*.md` | `prompt.NewManager(authsvc.ResolveConfigPath("configs/prompts"))` | 按资源类型渲染诊断 prompt（`diagnosis_{default,pod,node,deployment,service,ingress,pvc}.md`）+ `postmortem.md`；注入 `EinoLLMProvider` |
 | `configs/rules/inspection/*.yml` | `config.scanRuleFiles()` | 声明式巡检规则；`inspection.ruleFiles` 为空时自动扫描该目录，支持 glob |
 | `configs/casbin_model.conf` | `authsvc.InitCasbin` | RBAC 模型 |
@@ -361,7 +361,7 @@ client-go SharedInformerFactory（dynamic informer，全命名空间，resync �
 | OIDC | `GET /api/auth/oidc/login`、`GET /callback` | `auth.mode` 为 hybrid/zitadel（客户端初始化失败时仍注册，返回 503） | `oidc_controller.go` |
 | OAuth2 | `GET/POST /oauth2/authorize`、`POST /oauth2/token`、`POST /oauth/v2/token`、`POST /oauth2/introspect`、`POST /oauth2/revoke`、`GET /.well-known/openid-configuration` | 总是注册；`cfg.DB` 为空时 provider 为 nil，端点不可用 | `oauth2/discovery.go` |
 | 设备流 | `POST /oauth2/device/auth`、`POST /oauth/v2/device_authorization`、`GET/POST /device` | 总是注册；依赖 DB 中的 `oauth2_clients` 与 `device_codes` | `oauth2/device.go` |
-| 用户/角色 | `GET /api/v1/users`、`GET /api/v1/roles` | 总是（**只读**，无 CRUD） | `user_controller.go`、`role_controller.go` |
+| 用户/角色 | `GET /api/v1/users`、`GET /api/v1/roles` | 总是（**只读**，无 CRUD；⚠️ users 硬编码返回 ID=1 用户而非当前用户，roles 经硬编码 RoleService，见评估报告 P2） | `user_controller.go`、`role_controller.go` |
 | K8s 资源图谱 | `GET /api/v1/k8s/resources/graph/{nodes,edges,metadata,search,suggest,resource-define}`、`GET /api/v1/k8s/resources/:name` | 总是 | `k8sresource_controller.go` |
 | K8s 实时读取 | `GET /api/v1/k8s/resources/live/list`、`GET /api/v1/k8s/resources/live/get`（任意 Kind；Secret 默认脱敏，`reveal=true` 需 admin+`kubernetes.allowSecretReveal`，10 次/分/用户限流，审计落 `secret_access_audit`） | 总是 | `k8sresource_controller.go`、`services/k8sresource_live.go` |
 | 告警 | `POST /api/v1/alerts/webhook`、`POST /external/:source`、`GET /api/v1/alerts`、`GET /health`、`GET /sources`、`GET /:fingerprint` | AlertService 初始化成功 | `alert_controller.go` |
@@ -387,10 +387,10 @@ client-go SharedInformerFactory（dynamic informer，全命名空间，resync �
 
 | 依赖 | 用途 | 缺失时行为 |
 |------|------|-----------|
-| PostgreSQL（GORM） | 用户/角色/PAT/ServiceAccount/OAuth2 客户端与授权码/DeviceCode；诊断会话与结果、告警统计、复盘、巡检报告与规则、执行审计 | 告警持久化/审计/诊断归档降级为内存；auth 相关接口不可用 |
-| NebulaGraph | K8s 资源顶点与关系边、BusinessApp 与调用边 | **硬依赖**，`nebula.host` 缺失会记 Error |
-| Kafka（franz-go） | 4 个 topic：资源变更（`kafka.topic`）、trace（`traceTopic`）、business workload（`businessWorkloadTopic`）、flow（`flowTopic`） | 主客户端即使 broker 为空也会创建（`validate()` 只记 Warn），发布/消费随之失败；trace/business/flow 三个专用客户端在 topic 或 group 未配置时跳过创建，对应同步器不启用 |
-| Redis | 诊断会话缓存、登录限流、OAuth2 相关客户端 | 会话仅内存；登录限流不可用 |
+| PostgreSQL（GORM） | 用户/角色/PAT/ServiceAccount/OAuth2 客户端与授权码/DeviceCode；诊断会话与结果、告警统计、复盘、巡检报告与规则、执行审计 | 设计为降级内存；⚠️ 当前代码 DB 为 nil 时 `initializeGin` 的 `SeedClients(nil)` panic，降级启动路径不可达（评估报告 P1-8） |
+| NebulaGraph | K8s 资源顶点与关系边、BusinessApp 与调用边 | **启动硬依赖**：`nebula.host` 缺失时 validate 仅记 Error，但 `SetupNubelaGraph` 连 ":9669" 失败 → `NewConfig` 返回错误 → 进程退出（错误信息不直接指向 host 缺失） |
+| Kafka（franz-go） | 4 个 topic：资源变更（`kafka.topic`）、trace（`traceTopic`）、business workload（`businessWorkloadTopic`）、flow（`flowTopic`） | 主客户端即使 broker 为空也会创建（空串种子被解析为 ":9092"，客户端创建成功但收发持续失败；`len(brokers)==0` 检查为死代码）；trace/business/flow 三个专用客户端在 topic 或 group 未配置时跳过创建，对应同步器不启用 |
+| Redis | 诊断会话缓存、登录限流、OAuth2 相关客户端 | 会话仅内存；登录限流 fail-closed（Redis 已配置但不可达时登录返回 503，非静默放行） |
 | BigCache | 资源缓存、BusinessApp 去重 relationCache | 由 `cache.enable` 控制 |
 | Prometheus / Elasticsearch / OTel Collector | 指标 / 日志 / 链路查询 | 对应 API 返回 503 或不挂载 |
 | LLM（OpenAI 兼容 / Eino） | 深度诊断、对话、复盘生成 | 诊断走纯规则路径 |
@@ -406,7 +406,11 @@ AutoMigrate 表清单见 `config.migrateDiagnosisTables` / `migrateAuthTables`�
 |------|------|------|
 | 外部搜索审计未落库 | `mcp.AuditLogFunc` 钩子已实现，`main.go` 传日志闭包；无 `external_search_audit` 表 | 调用元数据仅写服务端日志，不落库 |
 | 搜索词提取器为截断实现 | `ExtractSearchFingerprint` 只按 `maxQueryLength` 截断，未实现 `external-search-plan.md` §5.2 的正则指纹提取 | 搜索词质量依赖 LLM 自身构造 |
-| 多集群按参数过滤 | 终端/执行器/诊断取集群 map 的第一个客户端 | 多集群下操作目标可能非预期，见 ROADMAP v0.3.0 |
+| 多集群按参数过滤 | 无集群选择能力：采集取第一个成功连接集群，终端/执行器/诊断取 map 随机一项 | 多集群下操作目标可能非预期，见 ROADMAP v0.3.0 |
+| Secret resource-define 脱敏 fail-open | `GetResourceDefine` 未 Unquote 双重编码存储值，redact 失败原样返回 | Secret 明文可经该出口泄漏（评估报告 P1-1） |
+| profile 指标模板契约断裂 | `convertMetricMapping` 产 `%[1]s` 位置参数，`QueryMetric` 按 `%s` 计数填充 | 默认部署下资源指标查询静默返回空（评估报告 P1-4） |
+| PG-less 降级启动 | DB 为 nil 时 `SeedClients(nil)` panic | 「PG 缺失降级内存」承诺不可达（评估报告 P1-8） |
+| 2026-12-09 全面评估其余发现 | 17 项 P1 与多项 P2/P3 清单及证据见 [evaluation-report-2026-12-09.md](evaluation-report-2026-12-09.md) §12 | 本表仅列高频缺口，全集以评估报告为准 |
 
 ---
 
@@ -420,3 +424,4 @@ AutoMigrate 表清单见 `config.migrateDiagnosisTables` / `migrateAuthTables`�
 - [docs/remediation-plan.md](remediation-plan.md) / [docs/TODO.md](TODO.md) / [ROADMAP.md](../ROADMAP.md) — 修复规划与待办
 - [docs/graph-first-remediation-plan.md](graph-first-remediation-plan.md) — 修复动作工具链：读走图、写走 API、决策交给模型（含 Pod owner 全类型矩阵）
 - [docs/openviking-shared-memory-plan.md](openviking-shared-memory-plan.md) — OpenViking 记忆单向共享：dingtalk 发布副本，main/002-n 通过共享区 ACL 读取，反向由 User 隔离保证
+- [docs/evaluation-report-2026-12-09.md](evaluation-report-2026-12-09.md) — 2026-12-09 全面评估（16 切片全量精读 + 实证复核；P1 清单、文档失真对照与业界对标）

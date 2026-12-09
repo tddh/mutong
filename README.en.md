@@ -18,11 +18,11 @@ Built on the "**Observe, Understand, Remediate, Learn**" philosophy, Mutong star
 
 ### Core Values
 
-- **Resource Visualization**: Stores K8s resource topology in NebulaGraph, supports complex relationship queries and interactive topology visualization with three rendering engines (G6 / force-graph / d3), plus multi-dimensional filtering
+- **Resource Visualization**: Stores K8s resource topology in NebulaGraph, supports complex relationship queries and interactive topology visualization (topology page: force-graph + d3-force force-directed rendering; retrospective causal/business graphs: @antv/g6), plus multi-dimensional filtering
 - **Alert Convergence & Intelligent Diagnosis**: Topology-aware alert suppression and causal chain suppression to eliminate alert storms; hybrid AI diagnosis engine (rule-based fast path + LLM deep analysis) with automatic fallback and multi-dimensional confidence scoring
 - **Declarative Inspection**: YAML-based inspection rules with 3 built-in check types (`min_rows` / `field_contains` / `command`), Cron scheduling, historical report comparison and trend analysis
 - **Self-Healing Executor**: Risk-graded (Low / Medium / High) remediation actions (Pod eviction/restart/delete, Deployment scaling/rollback, image and resource adjustments, etc.) with manual approval and auto-execution modes; post-execution background readiness verification, automatic rollback of reversible actions on verification failure, and complete audit logging
-- **Retrospective Knowledge**: Event timeline + causal chain DAG + LLM postmortem reports + graph-enhanced hybrid retrieval (pgvector semantic + NebulaGraph topology), transforming every incident into reusable, searchable knowledge
+- **Retrospective Knowledge**: Event timeline + causal chain (heuristic inference + graph visualization) + LLM postmortem reports + graph-enhanced hybrid retrieval (pgvector semantic + NebulaGraph topology), transforming every incident into reusable, searchable knowledge
 
 ### 💡 Why this project / Evolution
 
@@ -46,7 +46,7 @@ Mutong's evolution maps the three stages of Kubernetes operations, each step dri
 | Alerts | Inspection | Retrospective |
 |:---:|:---:|:---:|
 | ![Alerts](docs/images/alerts.png) | ![Inspection](docs/images/inspection.png) | ![Retrospective](docs/images/retrospective.png) |
-| *Alert list and suppression state* | *Inspection results and history comparison* | *Causal chain DAG and impact assessment* |
+| *Alert list and suppression state* | *Inspection results and history comparison* | *Causal chain graph and impact assessment* |
 
 ## Features
 
@@ -64,7 +64,7 @@ Mutong's evolution maps the three stages of Kubernetes operations, each step dri
 
 - **Topology Construction**: Automatically identifies and builds Pod-Deployment, Service-Pod, Node-Pod, Ingress-Service and other multi-dimensional relationships
 - **Complex Query Search**: nGQL-based resource search and multi-level relationship queries
-- **Web Topology Rendering**: Three engines — @antv/g6 (2D interactive topology), force-graph (3D force-directed), d3 (custom SVG layout)
+- **Web Topology Rendering**: topology page uses force-graph with a custom d3-force model (physical/business dual views); @antv/g6 renders the retrospective causal chain and business call graphs
 - **Multi-Dimensional Filtering**: Combine namespace, resource type, label, and fuzzy name matching
 
 ### 3. Alert Convergence & Intelligent Diagnosis
@@ -76,9 +76,9 @@ Mutong's evolution maps the three stages of Kubernetes operations, each step dri
 - **Owner / Stakeholder Dual Routing**: Middleware alerts notify both the responsible party (PagerDuty) and all affected business stakeholders (Slack)
 - **Hybrid AI Diagnosis Engine**:
   - Multi-dimensional auto-confidence scoring: rule diagnosis score + related alerts + business criticality; returns directly when the score is high enough
-  - LLM deep analysis: Eino ADK Runner (cloudwego/eino) ReAct Agent with all MCP tools registered (29, including execution-class self-healing proposal tools); the LLM selects tools on demand
+  - LLM deep analysis: Eino ADK Runner (cloudwego/eino) ReAct Agent with all wired MCP tools registered (36 = 25 diagnosis + 11 execution-class self-healing proposal tools); the LLM selects tools on demand
   - Fault tolerance: SafeTool middleware keeps tool failures from aborting the run; ModelRetryConfig retries automatically (3 attempts with exponential backoff)
-  - End-to-end SSE streaming (`text/event-stream`) with incremental frontend rendering, a floating tool-call panel, and layered timeouts
+  - End-to-end SSE streaming (`text/event-stream`) with incremental frontend rendering and a floating tool-call panel; frontend total timeout 300s (first-token/idle timeouts disabled to avoid cutting off slow diagnoses), server-side 180s outer deadline + 5s keepalive
   - Automatic fallback: seamlessly degrades to rule-only diagnosis when the LLM is unavailable
   - Persistent diagnosis results: root cause, business impact, call chain, metric snapshots, log fragments and topology snapshots are stored in PostgreSQL for later retrospective reuse
 - **Three-Layer Impact Assessment**: simple count / layered impact / business impact, automatically correlating affected services and Ingresses
@@ -101,10 +101,11 @@ Mutong's evolution maps the three stages of Kubernetes operations, each step dri
 
 ### 5. Self-Healing Executor
 
-- **Supported Actions** (13 types, snake_case API parameters; enum defined in `models/executor/executor.go`):
+- **Supported Actions** (14 types, snake_case API parameters; enum defined in `models/executor/executor.go`):
   - `restart_pod`: graceful Pod restart (tries the Eviction API first, falls back to Delete; bare Pods without a controller are refused — they would not be recreated)
   - `delete_pod`: delete a Pod (recreated automatically by the Deployment/StatefulSet/DaemonSet controller; bare Pods without a controller are refused)
   - `scale_deployment`: scale Deployment replicas (protected by a `maxReplicas` ceiling)
+  - `scale_workload`: scale Deployment/StatefulSet by kind (StatefulSet uses the scale subresource; DaemonSet rejected — no replicas)
   - `rollout_restart`: rolling restart of a Deployment (triggered via a pod template annotation, equivalent to `kubectl rollout restart`)
   - `create_hpa`: create an HPA (Horizontal Pod Autoscaler)
   - `update_hpa`: update an existing HPA configuration
@@ -112,7 +113,7 @@ Mutong's evolution maps the three stages of Kubernetes operations, each step dri
   - `update_secret`: update Secret data
   - `update_resource_limits`: adjust container CPU/Memory limits and requests (`cpu_limit` / `memory_limit` / `cpu_request` / `memory_request`)
   - `update_deployment_image`: change a container image
-  - `rollout_undo`: roll a Deployment back to a previous revision (equivalent to `kubectl rollout undo`, based on ReplicaSet revision history; a specific revision can be given, 0 = previous)
+  - `rollout_undo`: roll a Deployment (ReplicaSet revision) or StatefulSet (ControllerRevision restores spec.template; rejected when volumeClaimTemplates differ) back to a previous revision; a specific revision can be given, 0 = previous; DaemonSet rejected
   - `update_annotations`: patch resource annotations (Deployment only for now)
   - `update_labels`: patch resource labels (Deployment only for now)
 - **Risk Levels**: Low / Medium / High
@@ -123,8 +124,8 @@ Mutong's evolution maps the three stages of Kubernetes operations, each step dri
 
 ### 6. Retrospective Analysis
 
-- **Event Timeline**: built from alert fingerprints, with MTTD (Mean Time To Detect) latency annotation
-- **Causal Chain Analysis**: automatically infers causal relationships between alerts and visualizes the fault propagation path as a DAG
+- **Event Timeline**: built from alert fingerprints (the MTTD field is currently a placeholder that always reads "<1s"; real detection-latency computation is not implemented, see docs/TODO.md)
+- **Causal Chain Analysis**: heuristic inference of causal relationships between alerts (fixed confidence per Node/Pod layer), visualized as a graph of the fault propagation path (not a strict DAG algorithm; temporal/topology constraints are future work)
 - **LLM Postmortem Reports**: AI-generated structured reports with lessons learned, improvement items and resolutions; supports the WhatWentWell / WhatWentWrong / ContributingFactors three-part reflection
 - **Diagnosis Cache Reuse**: reuses the diagnosis stage's root cause, business impact, call chain, metric snapshots, log fragments and topology snapshot
 - **Business Topology Graph**: G6-rendered business call chain — affected business (red) → upstream callers (orange) → downstream dependencies (blue), with fullscreen mode
@@ -134,7 +135,7 @@ Mutong's evolution maps the three stages of Kubernetes operations, each step dri
 - **Improvement Board**: Prevent / Detect / Mitigate three-column board, each item with ExitCriteria + Owner + DueDate
 - **Graph-Enhanced Hybrid Retrieval**: pgvector semantic + NebulaGraph structural dual-path retrieval with fusion ranking, automatically discovering historically similar incidents on the same Deployment / Node; the diagnosis pipeline uses alertname+summary as the semantic query (historical cases can be hit even when the new alert has no retrospective source vector), with optional rerank precision ranking (DashScope native text-rerank; automatically falls back to fusion ranking on failure)
 - **Retrospective-Resource Bidirectional Association**: query all historical postmortems by resource UID to trace incident history from the resource's perspective
-- **History Page**: standalone list page (filter + detail view + manual correction + Markdown export); regenerating for the same fingerprint overwrites automatically (UPSERT)
+- **History Page**: standalone list page (filter + detail view + manual correction + Markdown export); the MCP `generate_retrospective` tool returns the existing report by default for the same fingerprint (dedup), pass `regenerate=true` to force regeneration; correct conclusions via the `update_retrospective` tool or the PUT API (revision history in postmortem_revisions). ⚠️ Forced regeneration still overwrites manual corrections (known defect, see evaluation report P1-10); Markdown export prefers the stored archive
 
 ### 7. Logs & Metrics
 
@@ -153,13 +154,13 @@ Mutong's evolution maps the three stages of Kubernetes operations, each step dri
 
 ### 9. Distributed Tracing
 
-- **OpenTelemetry Integration**: full distributed tracing support
-- **SkyWalking Compatibility**: supports SkyWalking OAP as the storage backend
-- **Service Dependency Analysis**: visualizes inter-service call relationships
+- **OpenTelemetry Integration**: tracing query endpoints exist, but ⚠️ the backend is not wired by default and the query protocol is mismatched — the implementation speaks Jaeger Query-style APIs (`/api/traces`) while the default `collectorURL` points at the OTLP receive port 4318 (the Collector exposes no query API); a Jaeger/Tempo Query backend is required (see evaluation report P1-15)
+- **SkyWalking Compatibility**: self-tracing is reported via the skywalking-go agent; the query backend does not currently speak the SkyWalking OAP protocol
+- **Service Dependency Analysis**: the business call topology is auto-discovered via the Beyla eBPF + OTel Collector pipeline (see the Business Topology section)
 
 ### 10. MCP Tool Server
 
-Implements the Model Context Protocol (MCP) with 22 diagnosis tools + 7 execution-class tools (self-healing proposals) — 29 tools in total that the LLM invokes automatically via Function Calling. AI diagnosis registers all tools (no per-scenario filtering); the LLM selects them on demand following prompt guidance. Every tool call is logged for debugging and tracing.
+Implements the Model Context Protocol (MCP) with 25 diagnosis tools + 11 execution-class tools (self-healing proposals) — 36 tools in total that the LLM invokes automatically via Function Calling (conditional registration: 2 retrospective tools need the retrospective service, 2 external-search tools need external_search, 11 execution tools need the executor; minimum 21). AI diagnosis registers all wired tools (no per-scenario filtering); the LLM selects them on demand following prompt guidance. Every tool call is logged for debugging and tracing.
 
 | Tool | Description |
 |------|-------------|
@@ -193,17 +194,19 @@ Implements the Model Context Protocol (MCP) with 22 diagnosis tools + 7 executio
 
 | Tool | Group | Description |
 |------|-------|-------------|
-| `restart_pod_safe` | Safe group (auto gate) | Safely restart a Pod (graceful Eviction first, Delete fallback) |
-| `rollout_restart` | Safe group (auto gate) | Rolling restart of a Deployment (triggered via template annotation) |
-| `scale_deployment` | Safe group (auto gate) | Scale Deployment replicas (protected by `maxReplicas`) |
-| `scale_workload` | Safe group (auto gate) | Scale Deployment/StatefulSet replicas by kind (DaemonSet rejected; StatefulSet scale-down keeps PVCs) |
-| `update_deployment_image` | Proposal group (mandatory human approval) | Propose a container image change (post-execution verification, automatic rollback on failure) |
-| `adjust_resource_limits` | Proposal group (mandatory human approval) | Propose CPU/memory requests/limits adjustments (post-execution verification, automatic rollback on failure) |
-| `delete_pod` | Proposal group (mandatory human approval) | Propose deleting a Pod so the controller recreates it (only for controller-managed Pods) |
-| `rollout_undo` | Proposal group (mandatory human approval) | Propose rolling a Deployment back to a previous revision (ReplicaSet revision, specific revision supported) |
-| `rollout_undo_workload` | Proposal group (mandatory human approval) | Propose rollback for Deployment (ReplicaSet) or StatefulSet (ControllerRevision restores spec.template; rejected when volumeClaimTemplates differ); DaemonSet rejected |
+| `restart_pod_safe` | Safe group | Safely restart a Pod (graceful Eviction first, Delete fallback) |
+| `rollout_restart` | Safe group | Rolling restart of a Deployment (triggered via template annotation) |
+| `rollout_restart_workload` | Safe group | Rolling restart by kind: Deployment/StatefulSet/DaemonSet (StatefulSet: reverse-order per-Pod recreation with readiness waits) |
+| `scale_deployment` | Safe group | Scale Deployment replicas (protected by `maxReplicas`, kind guard against namesakes) |
+| `scale_workload` | Safe group | Scale Deployment/StatefulSet by kind (StatefulSet uses the scale subresource; DaemonSet rejected) |
+| `update_deployment_image` | Proposal group | Propose a container image change (post-execution verification, automatic rollback on failure) |
+| `update_workload_image` | Proposal group | Propose an image change by kind: Deployment/StatefulSet/DaemonSet (StatefulSet never touches volumeClaimTemplates) |
+| `adjust_resource_limits` | Proposal group | Propose CPU/memory requests/limits adjustments (post-execution verification, automatic rollback on failure) |
+| `delete_pod` | Proposal group | Propose deleting a Pod so the controller recreates it (only for controller-managed Pods) |
+| `rollout_undo` | Proposal group | Propose rollback for Deployment (ReplicaSet) or StatefulSet (ControllerRevision restores spec.template; rejected when volumeClaimTemplates differ); DaemonSet rejected |
+| `rollout_undo_workload` | Proposal group | Propose rollback by explicit kind (same contract as above) |
 
-> Safe-group calls enter the existing gate (auto mode + diagnosis confidence threshold). Proposal-group tools only create pending-approval records and are **never auto-executed under any circumstances** — a human must approve them in the execution records before they take effect.
+> **All MCP execution-class tools (including the safe group) only create pending-approval proposals and are never auto-executed** (`planAndSubmit` unconditionally routes to proposalAndRecord). Auto-execution happens only on the alert auto-diagnosis → RemediationBridge path (autoMode + action allowlist + configured risk/threshold gates). Proposals require an alert fingerprint, are rejected without supporting diagnosis, deduplicated per alert cycle, and voided once the alert resolves.
 
 ### 11. RBAC
 
@@ -235,8 +238,9 @@ Implements the Model Context Protocol (MCP) with 22 diagnosis tools + 7 executio
 - **System Management**: `cluster` / `system` / `stats` / `exec` for cluster status and executor management
 - **Business Topology**: `biz` for business applications and call relationships
 - **External Search**: `search github` / `search tavily` for GitHub Issues and web knowledge
-- **Configuration**: `config` for multi-environment (context) switching, with a flag > env > config-file authentication chain
-- **Authentication**: `auth login` runs the browser OAuth2 device authorization flow (RFC 8628) and saves the PAT after approval
+- **Configuration**: `config` for multi-environment (context) switching. ⚠️ Known defect: the global `--server`/`--token` flags currently have no effect (init-time pointer copy, see evaluation report P1-5) — use `MUTONG_SERVER`/`MUTONG_TOKEN` env vars or `~/.mutong/config.yaml`; `config set`/`use-context` rewrites drop a hand-written `admin_key` field
+- **Authentication**: `auth login` runs the browser OAuth2 device authorization flow (RFC 8628) and saves the PAT after approval. ⚠️ Known defect: `-s` is not bound, so device-flow login to a remote server currently always targets localhost (see evaluation report P1-6); for remote servers create a PAT in the Web UI and inject it via `MUTONG_TOKEN`
+- **Terminal**: `terminal` interactive WebSocket + `namespaces/pods/containers` discovery. ⚠️ Known defect: the interactive data plane bypasses WebSocket framing and is currently unusable (see evaluation report P1-7) — use the Web terminal; discovery subcommands work
 - **Smart Output**: four output formats (table / json / yaml / markdown), TTY-adaptive and pipe-friendly
 - **Shell Completion**: `completion` supports bash / zsh / fish dynamic completion
 - **Agent Integration**: exposed as an OpenCode Skill so AI agents can drive resource queries, alert diagnosis, inspection and retrospectives across the platform
@@ -265,7 +269,7 @@ mutongctl config set --server https://mutong.example.com  # Configure the server
 | Relational Database | PostgreSQL + pgvector | GORM driver, vector semantic + structured hybrid retrieval |
 | Message Queue | Kafka (franz-go) | Dead letter queue + exponential backoff retry |
 | Cache | BigCache (v3) + Redis (go-redis/v9) | In-memory cache + session cache |
-| Logging | Zap + Lumberjack | Structured logs + automatic rotation |
+| Logging | Zap + sawmill | Structured logs + automatic rotation (sawmill is a lumberjack-compatible replacement, v0.1.0) |
 | Monitoring | Prometheus + gops | Metrics exposure + Go runtime diagnostics |
 | Tracing | OpenTelemetry + SkyWalking | Distributed tracing |
 | AI Framework | Eino (cloudwego/eino) | ReAct Agent + Function Calling |
@@ -273,7 +277,7 @@ mutongctl config set --server https://mutong.example.com  # Configure the server
 | eBPF | Beyla (Grafana) | Automatic application call discovery |
 | Profiling | Pyroscope | Continuous profiling |
 | Frontend | Vue 3 + Vite | Multi-page SPA |
-| Visualization | @antv/g6 + force-graph + d3 | Topology / DAG / force-directed graphs |
+| Visualization | force-graph + d3-force (topology); @antv/g6 (retrospective causal/business graphs) | Force-directed topology / causal chain graphs |
 | Package Manager | Bun | Frontend dependency management |
 | CLI Framework | Cobra + Viper | Command routing, configuration, shell completion |
 | Build | Just (Justfile) | Multi-platform cross-compilation |
@@ -284,7 +288,7 @@ mutongctl config set --server https://mutong.example.com  # Configure the server
 mutong/
 ├── cmd/                         # Application entry points
 │   ├── main.go                  #   Web service entry (wiring + routes + middleware)
-│   ├── mutongctl/               #   CLI tool (20 command modules)
+│   ├── mutongctl/               #   CLI tool (21 command modules)
 │   ├── mergebizapp/             #   One-off maintenance command: merge duplicate BusinessApp vertices (-dry-run supported)
 │   └── resetadmin/              #   Admin password reset utility
 ├── config/                      # Configuration loading (viper + struct definitions)
@@ -908,10 +912,10 @@ The table below lists all 15 functional pages, including the 3 that currently ha
 | Topology | `view/src/topology/index.html` | force-graph force-directed layout, physical/business dual view, left filter sidebar, right detail panel (metric badges / related resources) |
 | Resource List | `view/src/resource-table.html` | Paginated table (500/page), colored by Kind, keyword search (300ms debounce) + Terminal jump |
 | Alert Management | `view/src/alerts/index.html` | Expand/collapse aggregated alerts, filter by business app/team/criticality, right drawer with two tabs (basic info + AI diagnosis) |
-| AI Diagnosis | `view/src/diagnosis/index.html` | Conversational Markdown streaming (30ms incremental buffer), floating tool-call panel (pulse animation + auto-dismiss), sidebar session history with LLM-generated titles, new/resume/delete sessions, layered timeouts (300s total / 15s first token / 60s idle), retry on stream interruption |
+| AI Diagnosis | `view/src/diagnosis/index.html` | Conversational Markdown streaming (30ms incremental buffer + render-result cache), floating tool-call panel (pulse animation + auto-dismiss), sidebar session history with LLM-generated titles, new/resume/delete sessions, frontend total timeout 300s (first-token/idle timeouts disabled), retry on stream interruption. ⚠️ Known defect: streaming increments bypass the Vue reactivity proxy, so content does not refresh between tool events (see evaluation report P1) |
 | Inspection Report | `view/src/inspection/index.html` | Manual trigger, table of per-rule results (level/rule/resource/suggestion), 6 built-in rules |
 | Inspection History | `view/src/inspection-history/index.html` | Historical report filtering, detail view, report comparison, trend analysis (7/14/30/60/90 days) |
-| Retrospective | `view/src/retrospective/index.html` | Generate a postmortem by fingerprint: event timeline + causal DAG + business topology + impact assessment + metric snapshots + key logs + improvement board |
+| Retrospective | `view/src/retrospective/index.html` | Generate a postmortem by fingerprint: event timeline + causal chain graph + business topology + impact assessment + metric snapshots + key logs + improvement board |
 | Retrospective History | `view/src/retrospective-history/index.html` | Historical report filtering, detail view, manual correction (UPSERT), Markdown export |
 | Logs | `view/src/logs/index.html` | ES log search with 7 filters (namespace/pod/container/level/keyword/since/tail), colored by level (menu entry hidden) |
 | Monitoring | `view/src/monitoring/index.html` | Left resource selector → right metric card grid (CPU/memory/network/restarts), 8 Prometheus metric types (menu entry hidden) |
@@ -1056,7 +1060,7 @@ The platform is designed around three principles — **deny by default, server-s
 
 - **Credential storage**: PAT/SAT tokens are stored only as SHA-256 hashes (irreversible); all sensitive configuration supports environment variable overrides.
 - **Injection protection**: nGQL string literals go through the `pkg/ngql` sanitizer; PromQL label values are escaped before interpolation.
-- **Sensitive data redaction**: Secret `data` / `stringData` are removed before resource detail and graph responses are returned (`services/getResource.go`).
+- **Sensitive data redaction**: Secret `data` / `stringData` are removed before resource detail responses are returned (`services/getResource.go`); MCP `inspect_resource` returns only keys for Secrets; the live endpoint `reveal=true` requires admin + `kubernetes.allowSecretReveal` + rate limiting + audit. ⚠️ Known defect: the `graph/resource-define` exit fails open on double-encoded stored values, leaking Secret payloads (see evaluation report P1-1; restrict access to that endpoint via network policy until fixed).
 - **XSS protection**: the `/device` page uses `html.EscapeString`; diagnosis Markdown is sanitized by DOMPurify after `marked.parse`.
 - **External search sanitization**: outbound queries pass PII redaction + query extraction + high-PII blocking; inbound results are filtered for prompt injection; call metadata is audited (`services/diagnosis/sanitizer.go`, `services/mcp/search_tools.go`).
 

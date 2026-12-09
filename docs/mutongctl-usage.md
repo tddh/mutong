@@ -19,6 +19,7 @@ go run ./cmd/mutongctl/
 
 ```bash
 # 设置 server 地址（config set 仅支持 --server/--namespace 两个 flag）
+# ⚠️ 已知缺陷：config set/use-context 全量写回会丢失手写 admin_key 等未建模字段（评估报告 P1）
 mutongctl config set --server https://mutong.example.com
 
 # 查看当前配置
@@ -44,18 +45,18 @@ contexts:
     server: https://mutong-staging.example.com
 ```
 
-认证优先级：`auth login` (OAuth2, ~/.mutong/tokens.json) → `--token` flag → `MUTONG_TOKEN` 环境变量
+认证优先级：`auth login` (OAuth2, ~/.mutong/tokens.json) → `--token` flag → `MUTONG_TOKEN` 环境变量。⚠️ 已知缺陷：`--token`/`--server` 全局 flag 当前无效（评估报告 P1-5），请用 `MUTONG_TOKEN`/`MUTONG_SERVER` 环境变量或配置文件。
 
 ### 认证登录
 
 ```bash
 # 浏览器设备授权登录（推荐）
-mutongctl auth login [-s <server-url>]
+mutongctl auth login [-s <server-url>]   # ⚠️ -s 当前未绑定，恒连 localhost（评估报告 P1-6）
 
 # 手动 PAT
 mutongctl --token mtp_xxx alert list
 ```
-启动 OAuth2 设备授权流程（RFC 8628）：CLI 显示 8 位设备码并打开浏览器批准页，登录后确认客户端与权限并批准，CLI 自动轮询获取 PAT 保存到 `~/.mutong/tokens.json`（有效期 1 天，过期后重新 `auth login`）。`--no-browser` 只打印 URL 不开浏览器。
+启动 OAuth2 设备授权流程（RFC 8628）：CLI 显示 8 位设备码并打开浏览器批准页，登录后确认客户端与权限并批准，CLI 自动轮询获取 PAT 保存到 `~/.mutong/tokens.json`（有效期 1 天，过期后重新 `auth login`）。`--no-browser` 只打印 URL 不开浏览器。⚠️ 远程服务器设备流登录当前不可用（`-s` 未绑定）；远程场景请在 Web 端创建 PAT 后以 `MUTONG_TOKEN` 注入。
 
 也可通过 `--token` flag 或 `MUTONG_TOKEN` 环境变量手动提供 PAT（Personal Access Token，可经 `/api/auth/tokens` API 创建）。`auth logout --revoke` 会按 token 类型走服务端撤销（PAT 走 `/api/auth/tokens`，旧 refresh token 走 `/oauth2/revoke`）。
 
@@ -63,8 +64,8 @@ mutongctl --token mtp_xxx alert list
 
 | 标志 | 简写 | 说明 | 默认值 |
 |------|------|------|--------|
-| `--server` | `-s` | Mutong 服务地址 | `http://localhost:8888` |
-| `--token` | `-t` | 认证 Token | 配置文件或环境变量 |
+| `--server` | `-s` | Mutong 服务地址（⚠️ 当前无效，用 `MUTONG_SERVER` 或配置文件） | `http://localhost:8888` |
+| `--token` | `-t` | 认证 Token（⚠️ 当前无效，用 `MUTONG_TOKEN` 或 tokens.json） | 配置文件或环境变量 |
 | `--output` | `-o` | 输出格式: json/table/md/yaml | json（所有命令默认） |
 | `--verbose` | `-v` | 详细输出 (-v 环境信息, -vv 请求详情) | false |
 | `--no-color` | — | 禁用颜色输出 | 管道自动 true |
@@ -142,6 +143,8 @@ mutongctl diagnose chat context -f <fp>          # flag 名为 --alert-fingerpri
 mutongctl diagnose chat ask --session-id <id> --message "为什么 OOM"
 mutongctl diagnose chat sessions|session-get <id>|by-alert <fp>|session-delete <id>|close <id>
 ```
+
+> ⚠️ chat/run/rerun 为单一 5 分钟客户端硬超时（不可配置），NDJSON 事件聚合完成后一次性输出（非流式打印）；超过 5 分钟的深度诊断会被客户端掐断（评估报告 P2）。
 
 **说明**：`diagnose run` 后端自动并行采集拓扑快照、指标、日志、历史案例，LLM 综合分析后返回结构化结果（根因 + 影响 + 建议）。
 
@@ -245,12 +248,13 @@ mutongctl search tavily -q "Prometheus 高基数优化" --topic general   # 无 
 mutongctl exec status
 mutongctl exec audit [--action xxx] [--fingerprint fp] [--namespace ns] [--auto-executed true]
 
-# 13 种操作类型（与 models/executor 常量一致）
+# 14 种操作类型（与 models/executor 常量一致）
 mutongctl exec execute --action restart_pod --target <pod> -n default --confirm
 mutongctl exec execute --action delete_pod --target <pod> -n default --confirm
 mutongctl exec execute --action scale_deployment --target <deploy> -n default --replicas 3 --confirm
+mutongctl exec execute --action scale_workload --target <sts> -n default --kind StatefulSet --replicas 3 --confirm
 mutongctl exec execute --action rollout_restart --target <deploy> -n default --confirm
-mutongctl exec execute --action rollout_undo --target <deploy> -n default [--revision 3] --confirm
+mutongctl exec execute --action rollout_undo --target <deploy|sts> -n default [--revision 3] --confirm   # Deployment/StatefulSet；DaemonSet 拒绝
 mutongctl exec execute --action create_hpa --target <deploy> -n default --confirm
 mutongctl exec execute --action update_hpa --target <deploy> -n default --confirm
 mutongctl exec execute --action update_deployment_image --target <deploy> -n default --image nginx:1.25 --container-name nginx --confirm
@@ -276,7 +280,7 @@ mutongctl terminal pods -n <ns>
 mutongctl terminal containers -n <ns> --pod <name>
 ```
 
-> WebSocket 携带登录 token；命名空间受服务端白名单限制。
+> WebSocket 携带登录 token；命名空间受服务端白名单限制。⚠️ 已知缺陷：交互终端数据平面绕过 WebSocket 帧协议，当前不可用（评估报告 P1-7），请用 Web 终端；namespaces/pods/containers 发现子命令正常。`--cluster` 参数服务端不消费（仅审计记录）。
 
 ### 统计
 

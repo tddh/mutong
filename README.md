@@ -16,11 +16,11 @@
 
 ### 核心价值
 
-- **资源可视化**: 以 Nebula Graph 图数据库存储 K8s 资源拓扑关系，支持复杂关系查询和 G6 / force-graph / d3 三种渲染引擎的交互式拓扑图展示，多维度筛选过滤
+- **资源可视化**: 以 Nebula Graph 图数据库存储 K8s 资源拓扑关系，支持复杂关系查询和交互式拓扑图展示（拓扑页 force-graph + d3-force 力导向渲染；复盘因果/业务图用 @antv/g6），多维度筛选过滤
 - **告警收敛与智能诊断**: 基于拓扑感知的告警抑制与因果链抑制，消除告警风暴；混合 AI 诊断引擎（规则快速路径 + LLM 深度分析），自动降级，多维度置信度评估
 - **声明式巡检**: YAML 声明式巡检规则，内置 3 类检查类型（min_rows / field_contains / command），Cron 定时调度，支持历史报告对比与趋势分析
 - **自愈执行器**: 风险分级（Low / Medium / High）的自动修复操作（Pod 驱逐重启/删除、Deployment 扩缩容/回滚、镜像与资源调整等），支持手动审批与自动执行双模式；执行后后台自动验证就绪状态、可回滚动作验证失败自动恢复变更，完整审计日志
-- **复盘知识沉淀**: 事件时间线 + 因果链 DAG + LLM 复盘报告 + 图增强混合检索（pgvector 语义 + NebulaGraph 拓扑），将每次故障转化为可检索、可复用的结构化知识资产
+- **复盘知识沉淀**: 事件时间线 + 因果链（启发式推断 + 图可视化）+ LLM 复盘报告 + 图增强混合检索（pgvector 语义 + NebulaGraph 拓扑），将每次故障转化为可检索、可复用的结构化知识资产
 
 ### 💡 为什么做这个项目 / Evolution
 
@@ -62,7 +62,7 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 
 - **拓扑关系构建**: 自动识别并构建 Pod-Deployment、Service-Pod、Node-Pod、Ingress-Service 等多维关联关系
 - **复杂查询搜索**: 支持基于 nGQL 的资源搜索和多层级关系查询
-- **Web 拓扑图展示**: 三引擎渲染——@antv/g6（2D 交互拓扑）、force-graph（3D 力导向图）、d3（自定义 SVG 布局）
+- **Web 拓扑图展示**: 拓扑页 force-graph 力导向 + d3-force 自定义力模型（物理/业务双视图）；@antv/g6 用于复盘因果链与业务调用图渲染
 - **多维度筛选**: 按命名空间、资源类型、标签、名称模糊匹配等条件组合过滤
 
 ### 3. 告警收敛与智能诊断
@@ -75,9 +75,9 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 - **Owner / Stakeholder 双维度路由**: 中间件告警同时通知负责方（PagerDuty）与所有受影响业务方（Slack/钉钉）；`routing.impactRouting` 配置开关、severity 降级映射、最大跳数、排除本团队、通知去重间隔
 - **混合 AI 诊断引擎**:
   - 多维度自动置信度评分：规则诊断分 + 关联告警 + 业务关键度，分够直接返回结果
-  - LLM 深度分析：基于 Eino ADK Runner（cloudwego/eino）ReAct Agent，全量注册 MCP 工具（29 个，含执行类自愈提议工具），LLM 按需选择调用；自动诊断管道同样接入带工具的 ReAct Agent（按需查询指标/日志/相似案例，并发上限 2，饱和或失败自动降级单次 LLM → 纯规则）
+  - LLM 深度分析：基于 Eino ADK Runner（cloudwego/eino）ReAct Agent，全量注册 MCP 工具（36 个 = 25 诊断 + 11 执行类，含执行类自愈提议工具），LLM 按需选择调用；自动诊断管道同样接入带工具的 ReAct Agent（按需查询指标/日志/相似案例，并发上限 2，饱和或失败自动降级单次 LLM → 纯规则）
   - 容错机制：SafeTool middleware 工具失败不中断、ModelRetryConfig 自动重试（3 次指数退避）
-  - 全流程 SSE 流式输出（`text/event-stream`），前端增量渲染 + 工具调用浮动面板 + 分层超时
+  - 全流程 SSE 流式输出（`text/event-stream`），前端增量渲染 + 工具调用浮动面板；前端总超时 300s（首 token/空闲超时已禁用，防误掐断慢诊断），服务端外层 180s 硬停 + 5s 心跳保活
   - 自动降级：LLM 不可用时无缝降级到纯规则诊断
   - 诊断结果持久化：根因、业务影响、调用链、指标快照、日志片段、拓扑快照存入 PostgreSQL，支持后续复盘复用
 - **三层影响评估**: 简单计数 / 分层影响 / 业务影响，自动关联受影响的服务与 Ingress
@@ -98,10 +98,11 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 
 ### 5. 自愈执行器
 
-- **支持操作**（13 类，API 参数使用 snake_case，枚举定义见 `models/executor/executor.go`）:
+- **支持操作**（14 类，API 参数使用 snake_case，枚举定义见 `models/executor/executor.go`）:
   - `restart_pod`: Pod 优雅重启（先尝试 Eviction API，失败后 fallback 到 Delete；无控制器的裸 Pod 拒绝执行——驱逐后不会重建）
   - `delete_pod`: 删除 Pod（由 Deployment/StatefulSet/DaemonSet 控制器自动重建；无控制器的裸 Pod 拒绝执行）
   - `scale_deployment`: Deployment 副本扩缩容（有 maxReplicas 上限保护）
+  - `scale_workload`: 按 kind 扩缩容 Deployment/StatefulSet（STS 走 scale 子资源；DaemonSet 无 replicas 拒绝）
   - `rollout_restart`: 滚动重启 Deployment（改写 pod template 注解触发，等价 `kubectl rollout restart`）
   - `create_hpa`: 创建 HPA（Horizontal Pod Autoscaler）
   - `update_hpa`: 更新已有 HPA 配置
@@ -109,7 +110,7 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
   - `update_secret`: 更新 Secret 数据
   - `update_resource_limits`: 调整容器 CPU/Memory 资源限制（支持 cpu_limit/memory_limit/cpu_request/memory_request）
   - `update_deployment_image`: 变更容器镜像
-  - `rollout_undo`: 回滚 Deployment 到历史版本（等价 `kubectl rollout undo`，基于 ReplicaSet revision 历史；支持指定 revision，0 = 上一版本）
+  - `rollout_undo`: 回滚 Deployment（ReplicaSet revision）或 StatefulSet（ControllerRevision 恢复 spec.template，volumeClaimTemplates 差异拒绝）到历史版本；支持指定 revision，0 = 上一版本；DaemonSet 拒绝
   - `update_annotations`: 修改资源注解（当前仅支持 Deployment）
   - `update_labels`: 修改资源标签（当前仅支持 Deployment）
 - **风险等级**: Low / Medium / High 三级
@@ -120,8 +121,8 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 
 ### 6. 复盘分析
 
-- **事件时间线**: 基于告警指纹构建完整时间线，含 MTTD（Mean Time To Detect）延迟标注
-- **因果链分析**: 自动推断告警间因果关系，DAG 图可视化展示故障传播路径
+- **事件时间线**: 基于告警指纹构建完整时间线（MTTD 字段当前为占位值恒 "<1s"，真实检测延迟计算未实现，见 docs/TODO.md）
+- **因果链分析**: 启发式推断告警间因果关系（Node/Pod 层级固定置信度），前端图可视化展示故障传播路径（非严格 DAG 算法，时间先后/拓扑约束待引入）
 - **LLM 复盘报告**: AI 生成结构化复盘报告，包含经验教训、改进项、解决措施；支持 WhatWentWell / WhatWentWrong / ContributingFactors 三段式反思
 - **诊断缓存复用**: 复用诊断阶段的根因、业务影响、调用链、指标快照、日志片段、拓扑快照
 - **业务拓扑图**: G6 渲染业务调用链拓扑，故障业务（红色）→ 上游调用方（橙色）→ 下游依赖方（蓝色），支持全屏模式
@@ -131,12 +132,12 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 - **改进项看板**: Prevent / Detect / Mitigate 三列看板，每项含 ExitCriteria + Owner + DueDate
 - **图增强混合检索**: pgvector 向量语义 + NebulaGraph 拓扑结构双路检索，融合排序，自动发现同 Deployment / 同 Node 的历史相似故障；诊断管道以 alertname+summary 作语义查询（新告警无复盘源向量也能命中历史案例），可选 rerank 精排（DashScope 原生 text-rerank，失败自动退化融合排序）
 - **复盘-资源双向关联**: 通过资源 UID 查询关联的所有历史复盘，从资源视角回溯故障历史
-- **历史复盘页**: 独立列表页（筛选 + 详情查看 + 编辑修正 + Markdown 导出），fingerprint 重复生成自动覆盖（UPSERT）；Markdown 导出优先读取存档，保留人工修正内容
+- **历史复盘页**: 独立列表页（筛选 + 详情查看 + 编辑修正 + Markdown 导出）；MCP `generate_retrospective` 同指纹已有报告时默认返回旧报告（防重），确需重生成传 `regenerate=true`；修正结论用 `update_retrospective` 工具或 PUT API（留痕 postmortem_revisions）。⚠️ 强制重生成仍会覆盖人工修正字段（已知缺陷，见评估报告 P1-10）；Markdown 导出优先读取存档
 
 ### 7. 日志与指标
 
 - **Elasticsearch 日志查询**: Pod 日志检索、关键词搜索、按 Error / Warn / Info 级别筛选
-- **Prometheus 指标查询**: Pod / Node / Deployment 级别指标，阈值判断，HPA 状态查询，时序数据查询
+- **Prometheus 指标查询**: Pod / Node / Deployment 级别指标，阈值判断，HPA 状态查询，时序数据查询。⚠️ 已知缺陷：resourceProfiles 模板（`%[1]s` 位置参数）与 QueryMetric 填充逻辑（按 `%s` 计数）契约断裂，默认部署下资源指标查询静默返回空（见评估报告 P1-4）
 - **BigCache 缓存**: 分片高性能内存缓存，缓存 ES 日志与 Prometheus 指标查询结果
 
 ### 8. Web 终端
@@ -150,13 +151,13 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 
 ### 9. 链路追踪
 
-- **OpenTelemetry 集成**: 完整分布式追踪支持
-- **SkyWalking 兼容**: 支持 SkyWalking OAP 作为后端存储
-- **服务依赖分析**: 可视化服务间调用关系
+- **OpenTelemetry 集成**: 追踪查询接口已实现，但⚠️ 默认未接通且存在协议错配——查询实现走 Jaeger Query 风格 API（`/api/traces`），默认 `collectorURL` 指向 OTLP 接收端口 4318（Collector 不暴露查询 API），需配 Jaeger/Tempo Query 后端才可用（见评估报告 P1-15）
+- **SkyWalking 兼容**: 自身追踪经 skywalking-go agent 上报；查询后端当前不支持 SkyWalking OAP 协议
+- **服务依赖分析**: 业务调用拓扑由 Beyla eBPF + OTel Collector 链路自动发现（见「业务拓扑」章节）
 
 ### 10. MCP 工具服务器
 
-实现 Model Context Protocol (MCP)，提供 22 个诊断工具 + 7 个执行类工具（自愈提议），共 29 个工具供 LLM 通过 Function Calling 自动调用。AI 诊断全量注册所有工具（不再按场景过滤），LLM 根据 prompt 指引按需选择。每次工具调用自动记录日志，支持调试追踪。
+实现 Model Context Protocol (MCP)，提供 25 个诊断工具 + 11 个执行类工具（自愈提议），共 36 个工具供 LLM 通过 Function Calling 自动调用（条件注册：复盘 2 个需复盘服务注入、外部搜索 2 个需 external_search 启用、执行类 11 个需执行器注入；最小 21 个）。AI 诊断全量注册所有已接线工具（不再按场景过滤），LLM 根据 prompt 指引按需选择。每次工具调用自动记录日志，支持调试追踪。
 
 | 工具名 | 功能描述 |
 |--------|----------|
@@ -183,21 +184,26 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 | `search_knowledge_base` | 搜索互联网获取实时技术信息（Tavily，返回 AI 摘要+文章链接） |
 | `search_github_issues` | 搜索 GitHub Issues 查找已知 Bug 和修复方案 |
 | `list_alerts` | 简化版活跃告警列表 |
-| `generate_retrospective` | 生成故障复盘报告（条件启用） |
+| `generate_retrospective` | 生成故障复盘报告（条件启用）；同指纹已有报告默认返回旧报告（防重），`regenerate=true` 强制重生成 |
+| `update_retrospective` | 修正已有复盘报告结论字段（根因/处置/经验教训），保留 AI 原始输出并记录修正人与原因（条件启用，operator+） |
 
 **执行类工具（自愈提议，强制携带告警指纹，无诊断支撑的调用直接拒绝；同告警周期的待审批提议去重，告警恢复即作废）**：
 
 | 工具名 | 分组 | 功能描述 |
 |--------|------|----------|
-| `restart_pod_safe` | 安全组（自动门禁） | 安全重启 Pod（先 Eviction 优雅驱逐，失败 fallback Delete） |
-| `rollout_restart` | 安全组（自动门禁） | 滚动重启 Deployment（template 注解触发） |
-| `scale_deployment` | 安全组（自动门禁） | Deployment 副本扩缩容（maxReplicas 上限保护） |
-| `update_deployment_image` | 提案组（强制人工审批） | 提议变更容器镜像（执行后验证，失败自动回滚） |
-| `adjust_resource_limits` | 提案组（强制人工审批） | 提议调整 CPU/内存 requests/limits（执行后验证，失败自动回滚） |
-| `delete_pod` | 提案组（强制人工审批） | 提议删除 Pod 由控制器重建（仅限有控制器管理的 Pod） |
-| `rollout_undo` | 提案组（强制人工审批） | 提议回滚 Deployment 到历史版本（ReplicaSet revision，支持指定版本） |
+| `restart_pod_safe` | 安全组 | 安全重启 Pod（先 Eviction 优雅驱逐，失败 fallback Delete） |
+| `rollout_restart` | 安全组 | 滚动重启 Deployment（template 注解触发） |
+| `rollout_restart_workload` | 安全组 | 按 kind 滚动重启 Deployment/StatefulSet/DaemonSet（STS 逆序逐 Pod 等就绪） |
+| `scale_deployment` | 安全组 | Deployment 副本扩缩容（maxReplicas 上限保护，kind 守卫防误改同名资源） |
+| `scale_workload` | 安全组 | 按 kind 扩缩容 Deployment/StatefulSet（STS 走 scale 子资源；DaemonSet 无 replicas 拒绝） |
+| `update_deployment_image` | 提案组 | 提议变更容器镜像（执行后验证，失败自动回滚） |
+| `update_workload_image` | 提案组 | 按 kind 提议变更镜像 Deployment/StatefulSet/DaemonSet（STS 绝不触碰 volumeClaimTemplates） |
+| `adjust_resource_limits` | 提案组 | 提议调整 CPU/内存 requests/limits（执行后验证，失败自动回滚） |
+| `delete_pod` | 提案组 | 提议删除 Pod 由控制器重建（仅限有控制器管理的 Pod） |
+| `rollout_undo` | 提案组 | 提议回滚 Deployment（ReplicaSet revision）或 StatefulSet（ControllerRevision 恢复 spec.template，volumeClaimTemplates 差异拒绝）；DaemonSet 拒绝 |
+| `rollout_undo_workload` | 提案组 | 按 kind 提议回滚（同上契约，显式 kind 参数） |
 
-> 安全组工具调用后进入既有门禁（自动模式 + 诊断置信度阈值）；提案组工具只生成待审批提议，**任何情况下都不自动执行**，必须人工在执行记录中批准后才生效。
+> **MCP 执行类工具（含安全组）一律只生成待审批提议，任何情况下不自动执行**（`planAndSubmit` 无条件转 proposalAndRecord）；自动执行仅发生在告警自动诊断 → RemediationBridge 路径（autoMode + 动作白名单 + 配置 risk/阈值门禁）。提案强制携带告警指纹，无诊断支撑直接拒绝，同告警周期去重，告警恢复即作废。
 
 ### 11. RBAC 权限
 
@@ -227,12 +233,12 @@ Mutong 的演进映射了 Kubernetes 运维的三个阶段，每一步都是为�
 - **复盘分析**: `retro generate` / `list` / `get` / `export` / `search` / `timeline` / `causal-chain` / `update`（人工修订）/ `resource`
 - **日志与指标**: `logs pod/search/errors/warn/info`（--since 支持 15m/1h/2d）、`metrics resource/timeseries/catalog/health`
 - **链路追踪**: `trace query` / `spans` / `services`
-- **系统管理**: `cluster` / `system` / `stats`（overview/sync/total/backfill）/ `exec`（execute/approve/toggle/diagnose-and-execute，13 种动作，危险操作需 --confirm + admin）
+- **系统管理**: `cluster` / `system` / `stats`（overview/sync/total/backfill）/ `exec`（execute/approve/toggle/diagnose-and-execute，14 种动作，危险操作需 --confirm + admin）
 - **业务拓扑**: `biz apps` / `graph` / `calls` / `app`
 - **外部搜索**: `search github` / `search tavily` 搜索 GitHub Issues 和互联网知识库
-- **配置管理**: `config` 多环境（context）切换，支持 flag > env > 配置文件认证链
-- **认证登录**: `auth login` 浏览器 OAuth2 设备授权流程（RFC 8628），批准后自动保存 PAT；`auth me` 查看当前身份
-- **终端**: `terminal` 交互式 WebSocket（携带登录 token）+ `namespaces/pods/containers` 资源发现
+- **配置管理**: `config` 多环境（context）切换。⚠️ 已知缺陷：全局 `--server`/`--token` flag 当前无效（init 期指针拷贝，见评估报告 P1-5），请用 `MUTONG_SERVER`/`MUTONG_TOKEN` 环境变量或 `~/.mutong/config.yaml`；`config set`/`use-context` 写回会丢失手写 `admin_key` 字段
+- **认证登录**: `auth login` 浏览器 OAuth2 设备授权流程（RFC 8628），批准后自动保存 PAT；`auth me` 查看当前身份。⚠️ 已知缺陷：`-s` 参数未绑定，远程服务器设备流登录当前不可用（恒连 localhost，见评估报告 P1-6）；远程场景请用 Web 端创建 PAT 后以 `MUTONG_TOKEN` 注入
+- **终端**: `terminal` 交互式 WebSocket + `namespaces/pods/containers` 资源发现。⚠️ 已知缺陷：交互终端数据平面绕过 WebSocket 帧协议，当前不可用（见评估报告 P1-7），请用 Web 终端；资源发现子命令正常
 - **智能输出**: 四种输出格式（json 默认 / table 真实对齐表格 / yaml / markdown），管道友好
 - **Shell 补全**: `completion` 支持 bash / zsh / fish 动态补全
 - **Agent 集成**: 通过 OpenCode Skill 供 AI Agent 自动调用，覆盖资源查询、告警诊断、巡检复盘等全平台操作
@@ -261,7 +267,7 @@ mutongctl config set --server https://mutong.example.com  # 配置服务地址
 | 关系数据库 | PostgreSQL + pgvector | GORM 驱动，向量语义 + 结构化混合检索 |
 | 消息队列 | Kafka（franz-go） | 死信队列 + 指数退避重试 |
 | 缓存 | BigCache（v3） + Redis（go-redis/v9） | 内存缓存 + 会话缓存 |
-| 日志 | Zap + Lumberjack | 结构化日志 + 自动轮转 |
+| 日志 | Zap + sawmill | 结构化日志 + 自动轮转（sawmill 为 lumberjack 兼容替代，v0.1.0） |
 | 监控 | Prometheus + gops | 指标暴露 + Go 运行时诊断 |
 | 链路追踪 | OpenTelemetry + SkyWalking | 分布式追踪 |
 | AI 框架 | Eino（cloudwego/eino） | ReAct Agent + Function Calling |
@@ -269,7 +275,7 @@ mutongctl config set --server https://mutong.example.com  # 配置服务地址
 | eBPF | Beyla（Grafana） | 应用调用关系自动采集 |
 | 性能分析 | Pyroscope | 持续性能分析 |
 | 前端 | Vue 3 + Vite | 多页面 SPA |
-| 图形可视化 | @antv/g6 + force-graph + d3 | 拓扑图 / DAG / 力导向图 |
+| 图形可视化 | force-graph + d3-force（拓扑）；@antv/g6（复盘因果/业务图） | 力导向拓扑 / 因果链图 |
 | 包管理 | Bun | 前端依赖管理 |
 | CLI 框架 | Cobra + Viper | 命令路由、配置管理、Shell 补全 |
 | 构建 | Just（Justfile） | 多平台交叉编译 |
@@ -898,7 +904,7 @@ Vite 开发代理配置（`just dev-ui` 自动生效）：
 | 拓扑图 | `view/src/topology/index.html` | force-graph 力导向图，物理/业务双视图，左侧边栏筛选，右侧详情面板（指标徽章/关联资源） |
 | 资源列表 | `view/src/resource-table.html` | 表格分页（500条/页），按 Kind 着色，支持关键词搜索（300ms 防抖）+ Terminal 跳转 |
 | 告警管理 | `view/src/alerts/index.html` | 聚合告警展开/折叠，按业务应用/团队/关键度筛选，右侧抽屉双选项卡（基本信息 + AI 诊断） |
-| AI 诊断 | `view/src/diagnosis/index.html` | 对话式 Markdown 流式渲染（30ms 增量缓冲），工具调用浮动面板（pulse 动画 + 自动消失），侧栏会话历史管理 + LLM 摘要标题，新建/续接/删除会话，分层超时（总 300s / 首 token 15s / 空闲 60s），流中断可重试 |
+| AI 诊断 | `view/src/diagnosis/index.html` | 对话式 Markdown 流式渲染（30ms 增量缓冲 + 渲染结果缓存），工具调用浮动面板（pulse 动画 + 自动消失），侧栏会话历史管理 + LLM 摘要标题，新建/续接/删除会话，前端总超时 300s（首 token/空闲超时已禁用），流中断可重试。⚠️ 已知缺陷：流式增量写入绕过 Vue 响应式代理，工具事件之间内容不实时刷新（见评估报告 P1） |
 | 巡检报告 | `view/src/inspection/index.html` | 手动触发巡检，表格展示各规则检查结果（级别/规则/资源/建议），6 类内置规则 |
 | 巡检历史 | `view/src/inspection-history/index.html` | 历史报告筛选、详情查看、报告对比、趋势分析（7/14/30/60/90 天） |
 | 复盘分析 | `view/src/retrospective/index.html` | 输入指纹生成复盘：事件时间线 + 因果 DAG + 业务拓扑 + 影响评估 + 指标快照 + 关键日志 + 改进项看板 |
@@ -1046,7 +1052,7 @@ suggestion: "Pod 频繁重启，请检查资源限制与应用日志"
 
 - **凭据存储**：PAT/SAT 只存 SHA-256 哈希，不可逆；敏感配置一律支持环境变量覆盖。
 - **注入防护**：nGQL 字符串字面量统一经 `pkg/ngql` sanitizer 处理；PromQL 标签值转义后再拼接。
-- **敏感数据脱敏**：Secret 的 `data` / `stringData` 在资源详情与图谱接口返回前删除（`services/getResource.go`）。
+- **敏感数据脱敏**：Secret 的 `data` / `stringData` 在资源详情接口返回前删除（`services/getResource.go`）；MCP `inspect_resource` 对 Secret 只返回 keys；live 端点 `reveal=true` 需 admin + `kubernetes.allowSecretReveal` + 限流 + 审计。⚠️ 已知缺陷：`graph/resource-define` 出口脱敏对双重编码存储值 fail-open，Secret 明文可经该端点泄漏（见评估报告 P1-1，修复前建议以网络策略收敛该端点访问）
 - **XSS 防护**：`/device` 页面 `html.EscapeString`；诊断 Markdown 经 `marked.parse` 后由 DOMPurify 清洗。
 - **外部搜索脱敏**：出站查询先经 PII 脱敏 + 搜索词提取 + 高 PII 阻断，入站结果做 prompt injection 过滤，调用元数据写审计（`services/diagnosis/sanitizer.go`、`services/mcp/search_tools.go`）。
 

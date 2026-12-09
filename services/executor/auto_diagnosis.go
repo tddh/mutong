@@ -32,10 +32,12 @@ type AutoDiagnosisPipeline struct {
 	pgStorage     *diagEngine.PostgresStorage
 	cacheTTL      time.Duration
 	deepDiagnoser DeepDiagnoseFunc
+	// resolvedRetroFn 告警恢复收尾钩子：生成复盘草稿（N8，不自动发布）
+	resolvedRetroFn func(fingerprint string)
 	// cycleMu 串行化「告警恢复作废」与「落待审批计划」：resolved 到达后不得再有该周期的 pending 落库，
 	// 否则旧计划会残留并可被审批执行。resolvedFP 记录当前已恢复的 fingerprint。
-	cycleMu     sync.Mutex
-	resolvedFP  map[string]time.Time // fingerprint → 恢复时刻；超过 resolvedFlagTTL 自动清除
+	cycleMu    sync.Mutex
+	resolvedFP map[string]time.Time // fingerprint → 恢复时刻；超过 resolvedFlagTTL 自动清除
 }
 
 // DeepDiagnoseFunc 调工具 Agent 对告警做深度排查，返回更完整的诊断结果；
@@ -45,6 +47,11 @@ type DeepDiagnoseFunc func(ctx context.Context, alert *alert_models.ProcessedAle
 // SetDeepDiagnoser 注入深度排查能力（置信度不足时自动触发）
 func (p *AutoDiagnosisPipeline) SetDeepDiagnoser(fn DeepDiagnoseFunc) {
 	p.deepDiagnoser = fn
+}
+
+// SetResolvedRetroHook 注入恢复收尾钩子（resolved 且周期内有诊断/处置记录时生成复盘草稿）。
+func (p *AutoDiagnosisPipeline) SetResolvedRetroHook(fn func(fingerprint string)) {
+	p.resolvedRetroFn = fn
 }
 
 // NewAutoDiagnosisPipeline creates a new auto-diagnosis pipeline instance
@@ -116,6 +123,11 @@ func (p *AutoDiagnosisPipeline) markResolved(alert *alert_models.ProcessedAlert)
 				zap.String("fingerprint", alert.Fingerprint), zap.Error(err))
 		}
 	}
+	// N8：resolved 收尾——周期内有诊断/处置记录时生成复盘草稿（不自动发布）。
+	if p.resolvedRetroFn != nil {
+		fp := alert.Fingerprint
+		go p.resolvedRetroFn(fp)
+	}
 }
 
 // markFiring 新故障周期开始：清除恢复标记
@@ -147,12 +159,12 @@ func (p *AutoDiagnosisPipeline) ShouldAutoDiagnose(alert *alert_models.Processed
 	if alert.Suppression.IsSuppressed {
 		return false
 	}
-	// 4. recognizable resource type
-	rt := alert.ResourceType
-	if rt != "Pod" && rt != "Node" && rt != "Deployment" {
-		return false
+	// 4. recognizable resource type（N8：扩到 StatefulSet/DaemonSet/Service）
+	switch alert.ResourceType {
+	case "Pod", "Node", "Deployment", "StatefulSet", "DaemonSet", "Service":
+		return true
 	}
-	return true
+	return false
 }
 
 // Start launches a background worker to process incoming alerts
@@ -192,6 +204,20 @@ func (p *AutoDiagnosisPipeline) Stop() {
 	p.wg.Wait()
 }
 
+// buildDiagnosisRequest 把告警字段一一映射到诊断请求（F6：此前 Resource 被塞入 Kind，
+// ResourceKind/ResourceName/AlertName/Severity 全空，只能靠 fingerprint 兜底）。
+func buildDiagnosisRequest(alert *alert_models.ProcessedAlert) diagnosisPkg.DiagnosisRequest {
+	return diagnosisPkg.DiagnosisRequest{
+		Fingerprint:  alert.Fingerprint,
+		Namespace:    alert.Namespace,
+		Resource:     alert.ResourceName,
+		ResourceKind: alert.ResourceType,
+		ResourceName: alert.ResourceName,
+		AlertName:    alert.Labels["alertname"],
+		Severity:     alert.Routing.Severity,
+	}
+}
+
 // processAlert runs the diagnosis and potential remediation for a single alert
 func (p *AutoDiagnosisPipeline) processAlert(ctx context.Context, alert *alert_models.ProcessedAlert) {
 	if alert == nil {
@@ -206,12 +232,7 @@ func (p *AutoDiagnosisPipeline) processAlert(ctx context.Context, alert *alert_m
 	if !p.ShouldAutoDiagnose(alert) {
 		return
 	}
-	// Build a diagnosis request
-	req := diagnosisPkg.DiagnosisRequest{
-		Fingerprint: alert.Fingerprint,
-		Namespace:   alert.Namespace,
-		Resource:    alert.ResourceType,
-	}
+	req := buildDiagnosisRequest(alert)
 
 	// Run in a separate goroutine so as not to block this worker
 	go func() {
@@ -226,12 +247,14 @@ func (p *AutoDiagnosisPipeline) processAlert(ctx context.Context, alert *alert_m
 			return
 		}
 
-		// 置信度不足时调用工具 Agent 深度排查（自己调工具找根因，而不是只基于静态上下文）
-		if p.deepDiagnoser != nil && maxRootCauseConfidence(res) < 0.8 {
+		// F7：证据贫瘠（只有状态描述，无日志/事件/指标/配置证据）或置信度不足时深度排查。
+		// 此前仅看置信度：nats 案例快照恰 80% 且证据只有一句状态描述，贫瘠结论直接入库供复盘引用。
+		if p.deepDiagnoser != nil && needsDeepDiagnosis(res) {
 			if p.logger != nil {
-				p.logger.Info("Auto-diagnosis confidence low, running deep tool-based diagnosis",
+				p.logger.Info("Auto-diagnosis evidence insufficient or confidence low, running deep tool-based diagnosis",
 					zap.String("fingerprint", alert.Fingerprint),
-					zap.Float64("confidence", maxRootCauseConfidence(res)))
+					zap.Float64("confidence", maxRootCauseConfidence(res)),
+					zap.Bool("evidence_poor", !hasSubstantiveEvidence(res)))
 			}
 			if deep, derr := p.deepDiagnoser(ctx, alert, res); derr != nil {
 				if p.logger != nil {
@@ -280,34 +303,34 @@ func (p *AutoDiagnosisPipeline) processAlert(ctx context.Context, alert *alert_m
 					p.logger.Warn("Auto-diagnosis cannot execute: executor not configured", zap.String("plan_id", plan.ID))
 				}
 			}
-	} else {
-		if exec != nil {
-			// AM 对持续 firing 的告警每 10s~4h 重发，每次重发都走到这里；
-			// 同一故障周期已有待审批计划时不重复落审计（2026-10-04 曾因此刷出 58.9 万条 pending 记录）。
-			// 与 markResolved 共用 cycleMu：诊断在途期间告警恢复，这里要么在作废前落库（随后被作废），
-			// 要么看到恢复标记直接放弃，不会产生「恢复后才落库」的孤儿计划。
-			p.cycleMu.Lock()
-			defer p.cycleMu.Unlock()
-			if shouldSkipPending(!p.resolvedFP[alert.Fingerprint].IsZero(), exec, alert) {
-				return
-			}
-			audit := ex.AuditLog{
-				ID:           generateAuditID(),
-				Plan:         *plan,
-				Result:       ex.ExecutionResult{Success: false, Message: "pending approval (not auto-executed)", Timestamp: time.Now()},
-				AutoExecuted: false,
-				ApprovedBy:   "",
-				Timestamp:    time.Now(),
-			}
-			if err := exec.RecordAudit(ctx, audit); err != nil && p.logger != nil {
-				p.logger.Warn("Auto-diagnosis failed to record pending plan", zap.String("plan_id", plan.ID), zap.Error(err))
-			}
 		} else {
-			if p.logger != nil {
-				p.logger.Info("Auto-diagnosis produced remediation plan but manual approval required", zap.String("plan_id", plan.ID))
+			if exec != nil {
+				// AM 对持续 firing 的告警每 10s~4h 重发，每次重发都走到这里；
+				// 同一故障周期已有待审批计划时不重复落审计（2026-10-04 曾因此刷出 58.9 万条 pending 记录）。
+				// 与 markResolved 共用 cycleMu：诊断在途期间告警恢复，这里要么在作废前落库（随后被作废），
+				// 要么看到恢复标记直接放弃，不会产生「恢复后才落库」的孤儿计划。
+				p.cycleMu.Lock()
+				defer p.cycleMu.Unlock()
+				if shouldSkipPending(!p.resolvedFP[alert.Fingerprint].IsZero(), exec, alert) {
+					return
+				}
+				audit := ex.AuditLog{
+					ID:           generateAuditID(),
+					Plan:         *plan,
+					Result:       ex.ExecutionResult{Success: false, Message: "pending approval (not auto-executed)", Timestamp: time.Now()},
+					AutoExecuted: false,
+					ApprovedBy:   "",
+					Timestamp:    time.Now(),
+				}
+				if err := exec.RecordAudit(ctx, audit); err != nil && p.logger != nil {
+					p.logger.Warn("Auto-diagnosis failed to record pending plan", zap.String("plan_id", plan.ID), zap.Error(err))
+				}
+			} else {
+				if p.logger != nil {
+					p.logger.Info("Auto-diagnosis produced remediation plan but manual approval required", zap.String("plan_id", plan.ID))
+				}
 			}
 		}
-	}
 	}()
 }
 
@@ -323,6 +346,35 @@ func maxRootCauseConfidence(res *diagnosisPkg.DiagnosisResult) float64 {
 		}
 	}
 	return m
+}
+
+// needsDeepDiagnosis 深度排查触发：证据不足 OR 置信度 < 0.8（F7）。
+func needsDeepDiagnosis(res *diagnosisPkg.DiagnosisResult) bool {
+	return !hasSubstantiveEvidence(res) || maxRootCauseConfidence(res) < 0.8
+}
+
+// hasSubstantiveEvidence 判断快照是否含实质证据：日志/指标/事件/资源细节/副本健康，
+// 而非只有"Pod 处于 CrashLoopBackOff"这类状态描述。
+func hasSubstantiveEvidence(res *diagnosisPkg.DiagnosisResult) bool {
+	if res == nil {
+		return false
+	}
+	if len(res.RecentLogs) > 0 || len(res.Metrics) > 0 {
+		return true
+	}
+	if topo := res.TopologySnapshot; topo != nil {
+		if topo.EventHistory != "" || topo.ResourceDetail != "" || topo.RevisionHistory != "" {
+			return true
+		}
+	}
+	for _, rc := range res.RootCauses {
+		for _, ev := range rc.Evidence {
+			if strings.Contains(ev, "副本健康") || strings.Contains(ev, "日志") || strings.Contains(ev, "事件") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // shouldSkipPending 落待审批计划前的判定：告警已恢复，或同一故障周期已有待审批计划。

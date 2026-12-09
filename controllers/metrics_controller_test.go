@@ -47,6 +47,14 @@ func (s *cannedMetricsQuerier) GetServiceMetrics(context.Context, string, string
 	s.record("service")
 	return s.points, s.err
 }
+func (s *cannedMetricsQuerier) GetPVCMetrics(context.Context, string, string) ([]interfaces.MetricDataPoint, error) {
+	s.record("pvc")
+	return s.points, s.err
+}
+func (s *cannedMetricsQuerier) QueryResourceMetrics(_ context.Context, kind, _, _ string) ([]interfaces.MetricDataPoint, error) {
+	s.record(kind)
+	return s.points, s.err
+}
 func (s *cannedMetricsQuerier) QueryMetricTimeseries(context.Context, string, int64, int64, int64) ([]interfaces.TimeSeriesDataPoint, error) {
 	return nil, nil
 }

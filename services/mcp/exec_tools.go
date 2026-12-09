@@ -34,6 +34,8 @@ func (s *Server) WithSelfHealing(exec interfaces.Executor, reader DiagnosisResul
 		s.tools["rollout_undo"] = s.handleRolloutUndo
 		s.tools["update_workload_image"] = s.handleUpdateWorkloadImage
 		s.tools["rollout_restart_workload"] = s.handleRolloutRestartWorkload
+		s.tools["scale_workload"] = s.handleScaleWorkload
+		s.tools["rollout_undo_workload"] = s.handleRolloutUndoWorkload
 		s.registerToolMetrics()
 	}
 	return s
@@ -69,6 +71,18 @@ func execToolDefs() []diagnosis.ToolDefinition {
 			Parameters: []diagnosis.ParamDef{
 				{Name: "namespace", Required: true, Description: "Deployment 所在命名空间"},
 				{Name: "deployment", Required: true, Description: "Deployment 名称"},
+				{Name: "replicas", Required: true, Description: "目标副本数（整数）"},
+				{Name: "fingerprint", Required: true, Description: "关联告警指纹（必填，提供诊断置信度依据）"},
+				{Name: "reason", Required: false, Description: "执行理由"},
+			},
+		},
+		{
+			Name:        "scale_workload",
+			Description: "【执行动作】提议扩缩容工作负载副本数（kind=Deployment/StatefulSet；DaemonSet 无 replicas 会被拒绝）。StatefulSet 缩容不删 PVC。调用不等于立即执行：由系统自动模式与审批机制决定。仅在负载类问题且扩缩容是合理手段时使用；nats 这类 quorum 组件副本数必须满足多数派。",
+			Parameters: []diagnosis.ParamDef{
+				{Name: "kind", Required: true, Description: "工作负载类型：Deployment/StatefulSet"},
+				{Name: "namespace", Required: true, Description: "命名空间"},
+				{Name: "name", Required: true, Description: "工作负载名称（不是 Pod 名）"},
 				{Name: "replicas", Required: true, Description: "目标副本数（整数）"},
 				{Name: "fingerprint", Required: true, Description: "关联告警指纹（必填，提供诊断置信度依据）"},
 				{Name: "reason", Required: false, Description: "执行理由"},
@@ -113,12 +127,24 @@ func execToolDefs() []diagnosis.ToolDefinition {
 		},
 		{
 			Name:        "rollout_undo",
-			Description: "【提案动作·危险】提议将指定 Deployment 回滚到历史版本（等价 kubectl rollout undo，基于 ReplicaSet revision 历史）。此动作只会生成待审批提议，永远不会自动执行，必须由人工在执行记录中批准后才生效。适用于新版本发布后出现故障需要退回旧版本的场景。",
+			Description: "【提案动作·危险】提议将指定 Deployment 回滚到历史版本（等价 kubectl rollout undo，基于 ReplicaSet revision 历史）。StatefulSet 请用 rollout_undo_workload。此动作只会生成待审批提议，永远不会自动执行，必须由人工在执行记录中批准后才生效。适用于新版本发布后出现故障需要退回旧版本的场景。",
 			Parameters: []diagnosis.ParamDef{
 				{Name: "namespace", Required: true, Description: "Deployment 所在命名空间"},
 				{Name: "deployment", Required: true, Description: "Deployment 名称"},
 				{Name: "revision", Required: false, Description: "目标版本号（整数，从 ReplicaSet 历史中查询），留空默认回滚到上一版本"},
 				{Name: "fingerprint", Required: true, Description: "关联告警指纹（必填，提供诊断置信度依据）"},
+				{Name: "reason", Required: false, Description: "提议理由"},
+			},
+		},
+		{
+			Name:        "rollout_undo_workload",
+			Description: "【提案动作·危险】提议将工作负载回滚到历史版本：Deployment 基于 ReplicaSet revision；StatefulSet 基于 ControllerRevision 恢复 spec.template（volumeClaimTemplates 有差异时拒绝，存储模板不可变）。DaemonSet 不支持（用 update_workload_image 改回旧镜像）。只生成待审批提议，绝不自动执行。先用 list_workload_revisions 查可用版本。",
+			Parameters: []diagnosis.ParamDef{
+				{Name: "kind", Required: true, Description: "工作负载类型：Deployment/StatefulSet"},
+				{Name: "namespace", Required: true, Description: "命名空间"},
+				{Name: "name", Required: true, Description: "工作负载名称"},
+				{Name: "revision", Required: false, Description: "目标版本号（整数），留空默认回滚到上一版本"},
+				{Name: "fingerprint", Required: true, Description: "关联告警指纹（必填）"},
 				{Name: "reason", Required: false, Description: "提议理由"},
 			},
 		},
@@ -170,6 +196,8 @@ var execToolNames = map[string]bool{
 	"rollout_undo":             true,
 	"update_workload_image":    true,
 	"rollout_restart_workload": true,
+	"scale_workload":           true,
+	"rollout_undo_workload":    true,
 }
 
 // IsExecTool reports whether name can modify cluster state.

@@ -20,6 +20,7 @@ type UpdateOptions struct {
 	Resolution     string
 	LessonsLearned []string
 	UpdatedBy      string
+	Reason         string
 	Format         string
 }
 
@@ -46,12 +47,13 @@ func NewCmdUpdate(f *Factory, confirm *bool, runF func(*UpdateOptions) error) *c
 	cmd.Flags().StringVar(&opts.Resolution, "resolution", "", "Corrected resolution (final value)")
 	cmd.Flags().StringSliceVar(&opts.LessonsLearned, "lessons-learned", nil, "Corrected lessons learned (repeatable or comma-separated)")
 	cmd.Flags().StringVar(&opts.UpdatedBy, "updated-by", "", "Who made the correction")
+	cmd.Flags().StringVar(&opts.Reason, "reason", "", "Why the correction is made (recorded in revision history)")
 	cmd.Flags().StringVarP(&opts.Format, "output", "o", "json", "Output format: json/table/md/yaml")
 	return cmd
 }
 
 func updateRun(opts *UpdateOptions) error {
-	req := api.UpdatePostmortemRequest{UpdatedBy: opts.UpdatedBy}
+	req := api.UpdatePostmortemRequest{UpdatedBy: opts.UpdatedBy, Reason: opts.Reason}
 	// 指针语义：未显式设置的字段保持 nil，服务端不修改。
 	if opts.RootCause != "" {
 		req.RootCause = &opts.RootCause

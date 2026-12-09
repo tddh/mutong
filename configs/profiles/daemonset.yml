@@ -10,12 +10,6 @@ metrics:
   - name: nodes_desired
     promql: 'kube_daemonset_status_desired_number_scheduled{daemonset="{{name}}",namespace="{{namespace}}"}'
     unit: "count"
-topology:
-  - relation: "RunsOn"
-    direction: "outbound"
-    label: "nodes"
-evidence:
-  - source: "k8s_events"
-    level: "Warning"
-    query: 'involvedObject.kind:"DaemonSet" AND involvedObject.name:"{{name}}"'
-    limit: 20
+  - name: nodes_updated
+    promql: 'kube_daemonset_status_updated_number_scheduled{daemonset="{{name}}",namespace="{{namespace}}"}'
+    unit: "count"

@@ -18,6 +18,7 @@ import (
 var actionTypes = []executor.ActionType{
 	executor.ActionRestartPod,
 	executor.ActionScaleDeployment,
+	executor.ActionScaleWorkload,
 	executor.ActionDeletePod,
 	executor.ActionCreateHPA,
 	executor.ActionUpdateHPA,
@@ -85,18 +86,18 @@ func NewCmdExecute(f *Factory, confirm *bool, runF func(*ExecuteOptions) error) 
 	cmd.Flags().StringVarP(&opts.Action, "action", "a", "", "Action type: "+actionTypeList())
 	cmd.Flags().StringVar(&opts.Target, "target", "", "Target resource (namespace/name)")
 	cmd.Flags().StringVarP(&opts.Namespace, "namespace", "n", "", "K8s namespace")
-	cmd.Flags().StringVar(&opts.Kind, "kind", "", "Workload kind for workload-level actions: Deployment/StatefulSet/DaemonSet (default Deployment)")
+	cmd.Flags().StringVar(&opts.Kind, "kind", "", "Workload kind for workload-level actions: Deployment/StatefulSet/DaemonSet (default Deployment; scale_workload accepts Deployment/StatefulSet only)")
 	cmd.Flags().StringVarP(&opts.Fingerprint, "fingerprint", "f", "", "Alert fingerprint this plan derives from")
 	cmd.Flags().StringVarP(&opts.Reason, "reason", "r", "", "Reason for execution")
 	cmd.Flags().StringVar(&opts.Risk, "risk", "low", "Risk level: low/medium/high")
-	cmd.Flags().Int32Var(&opts.Replicas, "replicas", 0, "Desired replicas for scale_deployment")
+	cmd.Flags().Int32Var(&opts.Replicas, "replicas", 0, "Desired replicas for scale_deployment/scale_workload")
 	cmd.Flags().Int32Var(&opts.MinReplicas, "min-replicas", 0, "HPA min replicas (create_hpa/update_hpa)")
 	cmd.Flags().Int32Var(&opts.MaxReplicas, "max-replicas", 0, "HPA max replicas (create_hpa/update_hpa)")
 	cmd.Flags().Int32Var(&opts.TargetCPU, "target-cpu", 0, "HPA target CPU utilization percentage")
 	cmd.Flags().Int32Var(&opts.TargetMemory, "target-memory", 0, "HPA target memory utilization percentage (optional)")
 	cmd.Flags().StringVar(&opts.Image, "image", "", "Target container image (update_deployment_image)")
 	cmd.Flags().StringVar(&opts.ContainerName, "container-name", "", "Target container name (image/resource-limit actions)")
-	cmd.Flags().Int64Var(&opts.Revision, "revision", 0, "Target revision for rollout_undo (0 = previous)")
+	cmd.Flags().Int64Var(&opts.Revision, "revision", 0, "Target revision for rollout_undo (0 = previous; StatefulSet uses ControllerRevision)")
 	cmd.Flags().Int64Var(&opts.ExpectedGeneration, "expected-generation", 0, "Expected metadata.generation of the target (stale-proposal guard)")
 	cmd.Flags().StringToStringVar(&opts.ConfigData, "config-data", nil, "ConfigMap/Secret data as k=v pairs (update_configmap/update_secret)")
 	cmd.Flags().StringToStringVar(&opts.Annotations, "annotations", nil, "Annotations to patch as k=v pairs (update_annotations)")

@@ -314,6 +314,12 @@ JSON 格式：
 	if prompt.LogsHighlights != "" {
 		fmt.Fprintf(&sb, "关键日志: %s\n", prompt.LogsHighlights)
 	}
+	if prompt.ChatEvidence != "" {
+		fmt.Fprintf(&sb, "\n对话确证（人工/AI 在排障对话中确认的结论，优先级高于首次诊断快照）:\n%s\n", prompt.ChatEvidence)
+	}
+	if prompt.ExecutionSummary != "" {
+		fmt.Fprintf(&sb, "\n执行记录（审计事实，叙述不得与之矛盾）:\n%s\n", prompt.ExecutionSummary)
+	}
 
 	sb.WriteString(`
 要求：
@@ -324,7 +330,8 @@ JSON 格式：
 - action_items: 至少2条，包含明确的负责人、优先级、验收标准和分类
   - category 取值为 prevent（预防）/ detect（检测）/ mitigate（缓解）
   - exit_criteria 描述该项完成的可验证标准
-- resolution: 用1-2句话总结故障的解决措施或当前状态
+- resolution: 用1-2句话总结故障的解决措施或当前状态；必须与执行记录一致，不得把人工处置说成"自行恢复"
+- 根因与处置叙述优先采用对话确证；对话确证与首次快照冲突时以对话确证为准
 - 所有内容使用中文`)
 
 	return sb.String()

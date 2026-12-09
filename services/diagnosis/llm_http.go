@@ -1205,6 +1205,17 @@ JSON 格式：
 			prompt.Timeline, prompt.AlertName, prompt.ResourceKind, prompt.ResourceName, prompt.Namespace,
 		)},
 	}
+	// N7：对话确证与执行记录同样注入 HTTP provider（与 eino 路径一致）
+	if prompt.ChatEvidence != "" || prompt.ExecutionSummary != "" {
+		var extra strings.Builder
+		if prompt.ChatEvidence != "" {
+			fmt.Fprintf(&extra, "\n\n对话确证（优先级高于首次诊断快照）:\n%s", prompt.ChatEvidence)
+		}
+		if prompt.ExecutionSummary != "" {
+			fmt.Fprintf(&extra, "\n\n执行记录（审计事实，叙述不得与之矛盾，不得把人工处置说成自行恢复）:\n%s", prompt.ExecutionSummary)
+		}
+		messages = append(messages, map[string]string{"role": "user", "content": extra.String()})
+	}
 
 	body := map[string]interface{}{
 		"model":       p.model,

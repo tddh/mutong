@@ -32,6 +32,7 @@ import (
 	alert_interfaces "gitee.com/tddh/mutong/interfaces/alert"
 	alert_models "gitee.com/tddh/mutong/models/alert"
 	oauth2model "gitee.com/tddh/mutong/models/oauth2"
+	retro_model "gitee.com/tddh/mutong/models/retrospective"
 	"gitee.com/tddh/mutong/services"
 	alert "gitee.com/tddh/mutong/services/alert"
 	audstore "gitee.com/tddh/mutong/services/audit"
@@ -145,7 +146,7 @@ func runApp(cmd *cobra.Command, args []string) {
 	}
 
 	roleSvc, userSvc, k8sresourceSvc, alertProcessor, graphDB, labelSyncer, traceSyncer, flowSyncer := initializeServices(cfg)
-	ctrls := initializeControllers(roleSvc, userSvc, k8sresourceSvc)
+	ctrls := initializeControllers(roleSvc, userSvc, k8sresourceSvc, cfg)
 	ctrls.InitCollectWithContext(ctx)
 
 	var inspectionProcessor interfaces.InspectionProcessor
@@ -405,8 +406,10 @@ func initializeServices(cfg *config.Config) (interfaces.RoleInterface, interface
 	return roleSvc, userSvc, k8sresourceSvc.(*services.K8sResoureService), alertProcessor, cfg.GetGraphDB(), labelSyncer, traceSyncer, flowSyncer
 }
 
-func initializeControllers(roleSvc interfaces.RoleInterface, userSvc interfaces.UserInterface, k8sresourceSvc interfaces.K8sResourceInterface) *controllers.Controllers {
-	return controllers.NewControllers(roleSvc, userSvc, k8sresourceSvc)
+func initializeControllers(roleSvc interfaces.RoleInterface, userSvc interfaces.UserInterface, k8sresourceSvc interfaces.K8sResourceInterface, cfg *config.Config) *controllers.Controllers {
+	ctrls := controllers.NewControllers(roleSvc, userSvc, k8sresourceSvc)
+	ctrls.K8sResourceCtrl.AllowSecretReveal = cfg.Kubernetes.AllowSecretReveal
+	return ctrls
 }
 
 func TraceIDMiddleware() gin.HandlerFunc {
@@ -1021,6 +1024,7 @@ func initializeGin(ctx context.Context, ctrls *controllers.Controllers, userSvc 
 		)
 
 		diagCtrl := controllers.NewDiagnosisController(logger, diagEngine, promSvcGlobal.AsMetricsQuerier(), chatManager, cacheTTL, k8sC, logQ, cfg.GetCache(), inspectionProcessor, k8sSvc.GetInformerFactory, time.Duration(cfg.Server.SSEWriteTimeoutSec)*time.Second)
+		diagCtrl.SetDynamicClient(restConfigForTerminal)
 
 		if cfg.ExternalSearch.Enabled {
 			cfg.Sanitizer.ApplyDefaults()
@@ -1084,6 +1088,7 @@ func initializeGin(ctx context.Context, ctrls *controllers.Controllers, userSvc 
 		}
 
 		// Wire auto-diagnosis pipeline if executor is enabled and we have an AlertService
+		deepDiagAvailable := false
 		if aSvc, ok := alertProcessor.(*alert.AlertService); ok {
 			if redisStorage != nil {
 				aSvc.WithDiagnosisCacheInvalidator(redisStorage)
@@ -1109,6 +1114,7 @@ func initializeGin(ctx context.Context, ctrls *controllers.Controllers, userSvc 
 				autoDiag.SetDiagnosisResultStore(chatManager.GetRedisStorage(), chatManager.GetPostgresStorage(), cacheTTL)
 				if deepFn := diagCtrl.NewDeepDiagnoseFunc(); deepFn != nil {
 					autoDiag.SetDeepDiagnoser(deepFn)
+					deepDiagAvailable = true
 					logger.Info("Deep tool-based diagnosis enabled for auto-diagnosis pipeline")
 				}
 				go autoDiag.Start(ctx)
@@ -1118,6 +1124,7 @@ func initializeGin(ctx context.Context, ctrls *controllers.Controllers, userSvc 
 		// Register status endpoint if we have a concrete AlertService
 		if aSvc, ok := alertProcessor.(*alert.AlertService); ok && diagEngine != nil {
 			statusCtrl := controllers.NewStatusController(logger, diagEngine, aSvc, db)
+			statusCtrl.SetDeepDiagnosisStatus(deepDiagAvailable)
 			statusCtrl.RegisterRoutes(engine)
 		}
 
@@ -1127,6 +1134,35 @@ func initializeGin(ctx context.Context, ctrls *controllers.Controllers, userSvc 
 		}
 		if k8sExec != nil {
 			retroSvc.WithExecutor(k8sExec)
+		}
+		// N8：resolved 收尾——周期内有诊断/处置记录且尚无报告时生成复盘草稿（不发布通知）。
+		if autoDiag != nil && retroSvc != nil {
+			autoDiag.SetResolvedRetroHook(func(fingerprint string) {
+				rctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+				defer cancel()
+				if existing, err := retroSvc.GetPostmortemByFingerprint(rctx, fingerprint); err == nil && existing != nil {
+					return
+				}
+				hasRecords := false
+				if k8sExec != nil {
+					if logs, err := k8sExec.GetAuditLogs(rctx, map[string]string{"fingerprint": fingerprint}); err == nil && len(logs) > 0 {
+						hasRecords = true
+					}
+				}
+				if !hasRecords && redisStorage != nil {
+					if res, err := redisStorage.GetCachedDiagnosisResult(rctx, fingerprint); err == nil && res != nil {
+						hasRecords = true
+					}
+				}
+				if !hasRecords {
+					return
+				}
+				if _, err := retroSvc.GeneratePostmortem(rctx, fingerprint); err != nil {
+					logger.Warn("Resolved retro draft generation failed", zap.String("fingerprint", fingerprint), zap.Error(err))
+					return
+				}
+				logger.Info("Resolved retro draft generated", zap.String("fingerprint", fingerprint))
+			})
 		}
 		// Wire retrospective generator to MCP server
 		if diagCtrl != nil && retroSvc != nil {
@@ -1149,6 +1185,31 @@ func initializeGin(ctx context.Context, ctrls *controllers.Controllers, userSvc 
 				b, _ := json.Marshal(summary)
 				return string(b), nil
 			})
+			diagCtrl.SetRetrospectiveUpdater(
+				func(ctx context.Context, fingerprint string, req retrospective_svc.UpdatePostmortemRequest) (string, error) {
+					report, err := retroSvc.UpdatePostmortem(ctx, fingerprint, req)
+					if err != nil {
+						return "", err
+					}
+					summary := map[string]interface{}{
+						"report_id":  report.ID,
+						"root_cause": report.RootCause.Final,
+						"resolution": report.Resolution.Final,
+						"updated_by": req.UpdatedBy,
+						"reason":     req.Reason,
+						"message":    "复盘报告已修正（AI 原始输出保留，修正已留痕）",
+					}
+					b, _ := json.Marshal(summary)
+					return string(b), nil
+				},
+				func(ctx context.Context, fingerprint string) (*retro_model.PostmortemModel, error) {
+					model, err := retroSvc.GetPostmortemByFingerprint(ctx, fingerprint)
+					if err != nil {
+						return nil, nil
+					}
+					return model, nil
+				},
+			)
 		}
 		retroCtrl := controllers.NewRetrospectiveController(logger, retroSvc)
 		retroCtrl.RegisterRoutes(engine)

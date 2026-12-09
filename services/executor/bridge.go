@@ -95,6 +95,10 @@ func (b *RemediationBridge) CreatePlanFromDiagnosis(result *diagModel.DiagnosisR
 		action = exModel.ActionUpdateDeploymentImage
 	case "rollout_restart_workload":
 		action = exModel.ActionRolloutRestart
+	case "scale_workload":
+		action = exModel.ActionScaleWorkload
+	case "rollout_undo_workload":
+		action = exModel.ActionRolloutUndo
 	// 兼容 LLM 诊断输出的旧命名
 	case "Restart":
 		action = exModel.ActionRestartPod
@@ -138,7 +142,7 @@ func (b *RemediationBridge) CreatePlanFromDiagnosis(result *diagModel.DiagnosisR
 	case exModel.ActionUpdateDeploymentImage, exModel.ActionUpdateResourceLimits:
 		// 诊断不产出目标镜像 / 具体资源值
 		return nil, false
-	case exModel.ActionScaleDeployment:
+	case exModel.ActionScaleDeployment, exModel.ActionScaleWorkload:
 		// 诊断不产出明确副本数，避免缩容到 0
 		return nil, false
 	case exModel.ActionRolloutRestart:
@@ -180,7 +184,7 @@ func (b *RemediationBridge) CreatePlanFromDiagnosis(result *diagModel.DiagnosisR
 	// Kind 仅 workload 级动作携带；Pod/Node 级动作留空（执行器按动作而非 Kind 分派）
 	switch action {
 	case exModel.ActionRolloutRestart, exModel.ActionRolloutUndo, exModel.ActionUpdateDeploymentImage,
-		exModel.ActionUpdateResourceLimits, exModel.ActionScaleDeployment:
+		exModel.ActionUpdateResourceLimits, exModel.ActionScaleDeployment, exModel.ActionScaleWorkload:
 		plan.Kind = root.ResourceType
 	}
 

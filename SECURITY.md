@@ -97,7 +97,7 @@
 ### 数据保护
 
 - **Token 不可逆存储**：PAT/SAT 以 `crypto/rand` 生成，只存 SHA-256 哈希，支持过期与撤销（`services/auth/token.go`）。
-- **Secret 脱敏**：资源详情与图谱接口返回前删除 Secret 的 `data` / `stringData`（`services/getResource.go` 的 `redactResourceDefineString`）。
+- **Secret 脱敏（默认）+ 受控例外**：资源详情与图谱接口返回前删除 Secret 的 `data` / `stringData`（`services/getResource.go` 的 `redactResourceDefineString`）；MCP 工具 `inspect_resource` 对 Secret 只返回 `data_keys`，明文永不进 LLM 上下文。唯一例外：live 端点 `GET /api/v1/k8s/resources/live/get?reveal=true`，三重门控（仅 Secret + admin 角色 + 配置开关 `kubernetes.allowSecretReveal`，默认 false）+ 每用户 10 次/分限流 + 全量审计（含拒绝，落 `secret_access_audit` 表，无 PG 时降级日志）。注意：脱敏只在返回层，采集链路明文落盘 BigCache/Nebula/Kafka 属既有事实，存储层脱敏另立专项。
 - **XSS 防护**：`/device` 页面 `html.EscapeString`（`controllers/oauth2/device.go`）；诊断 Markdown 经 `marked.parse` 后由 DOMPurify 清洗（`view/src/diagnosis/diagnosis.js`）。
 - **外部搜索脱敏**：出站查询做 PII 脱敏（占位符 + 内存映射账本）+ 泛化/截断 + 高 PII 与禁用词阻断，Tavily 与 GitHub 入站结果均做 prompt injection 过滤（`services/diagnosis/sanitizer.go`、`services/mcp/search_tools.go`）。审计钩子 `AuditLogFunc` 在 `cmd/main.go` 传入日志闭包，调用元数据写服务端日志。**未闭合项**：审计元数据仍未落库（无 `external_search_audit` 表）；`Restore()` 无调用方。详见 [docs/external-search-plan.md §0](docs/external-search-plan.md)。
 - **静态资源收敛**：只服务前端构建产物目录（按二进制同级 `view/dist` 定位，候选目录须含 `index.html`，可用 `MUTONG_VIEW_DIR` 显式覆盖），不暴露 `view/` 源码树（`cmd/main.go` 的 `resolveViewDir` / `registerStaticRoutes`）。

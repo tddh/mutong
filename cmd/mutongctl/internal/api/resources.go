@@ -276,6 +276,56 @@ func (a *ResourcesAPI) ResourceDefine(resourceID string) (map[string]any, error)
 	return m, nil
 }
 
+// LiveList 实时列表（GET /api/v1/k8s/resources/live/list），绕开图快照。
+// 返回 {items, totalCount}；kind 必填，namespace/cluster/limit 可选。
+func (a *ResourcesAPI) LiveList(kind, namespace, cluster string, limit int) (map[string]any, error) {
+	params := map[string]string{"kind": kind}
+	if namespace != "" {
+		params["namespace"] = namespace
+	}
+	if cluster != "" {
+		params["cluster"] = cluster
+	}
+	if limit > 0 {
+		params["limit"] = strconv.Itoa(limit)
+	}
+	data, err := a.getRaw(BuildPath("/api/v1/k8s/resources/live/list", params))
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// LiveGet 实时详情（GET /api/v1/k8s/resources/live/get），返回 resource_define 本体。
+// reveal 仅对 Secret 有效，且需服务端 admin+配置开关放行；默认只回 keys。
+func (a *ResourcesAPI) LiveGet(kind, name, namespace, cluster string, reveal bool) (map[string]any, error) {
+	params := map[string]string{"kind": kind, "name": name}
+	if namespace != "" {
+		params["namespace"] = namespace
+	}
+	if cluster != "" {
+		params["cluster"] = cluster
+	}
+	if reveal {
+		params["reveal"] = "true"
+	}
+	data, err := a.getRaw(BuildPath("/api/v1/k8s/resources/live/get", params))
+	if err != nil {
+		return nil, err
+	}
+	var wrapper struct {
+		ResourceDefine map[string]any `json:"resource_define"`
+	}
+	if err := json.Unmarshal(data, &wrapper); err != nil {
+		return nil, err
+	}
+	return wrapper.ResourceDefine, nil
+}
+
 func (a *ResourcesAPI) getRaw(path string) (json.RawMessage, error) {
 	data, err := a.client.Do(context.Background(), "GET", path, nil)
 	if err != nil {

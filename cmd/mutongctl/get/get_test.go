@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"gitee.com/tddh/mutong/cmd/mutongctl/internal/api"
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/client"
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/iostreams"
 )
@@ -160,7 +161,16 @@ func TestNewCmdGet(t *testing.T) {
 	if cmd.Use != "get" {
 		t.Errorf("expected Use 'get', got '%s'", cmd.Use)
 	}
-	if len(cmd.Commands()) != 2 {
-		t.Errorf("expected 2 subcommands, got %d", len(cmd.Commands()))
+	names := map[string]bool{}
+	for _, sub := range cmd.Commands() {
+		names[sub.Name()] = true
+	}
+	if !names["pod"] || !names["node"] {
+		t.Error("missing legacy get subcommands pod/node")
+	}
+	for _, k := range api.LiveKinds {
+		if !names[k.Command] {
+			t.Errorf("missing get subcommand %q", k.Command)
+		}
 	}
 }

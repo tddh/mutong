@@ -16,6 +16,7 @@ import (
 	"go.uber.org/zap"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	"gitee.com/tddh/mutong/interfaces"
 	"gitee.com/tddh/mutong/models/diagnosis"
@@ -86,6 +87,11 @@ func (c *DiagnosisController) SetRetrospectiveGenerator(gen func(ctx context.Con
 	c.mcpSrv.WithRetrospectiveGenerator(mcp.RetroGenerator(gen))
 }
 
+// SetRetrospectiveUpdater 注入报告修正/读取能力，启用对话内 update_retrospective 与 generate 防重。
+func (c *DiagnosisController) SetRetrospectiveUpdater(updater mcp.RetroUpdater, fetcher mcp.RetroFetcher) {
+	c.mcpSrv.WithRetrospectiveUpdater(updater, fetcher)
+}
+
 func (c *DiagnosisController) SetExternalSearch(tavily *search.TavilyClient, github *search.GitHubClient, sanitizer *diagnosis_svc.Sanitizer, auditFn mcp.AuditLogFunc) {
 	c.mcpSrv.WithExternalSearch(tavily, github, sanitizer, auditFn)
 }
@@ -93,6 +99,11 @@ func (c *DiagnosisController) SetExternalSearch(tavily *search.TavilyClient, git
 // SetSelfHealing 注入自愈执行器与诊断结果读取器，启用执行类 MCP 工具（安全组）
 func (c *DiagnosisController) SetSelfHealing(exec interfaces.Executor, reader mcp.DiagnosisResultReader) {
 	c.mcpSrv.WithSelfHealing(exec, reader)
+}
+
+// SetDynamicClient 注入 dynamic client，启用 inspect_resource 任意 Kind 实时读取分支。
+func (c *DiagnosisController) SetDynamicClient(cfg *rest.Config) {
+	c.mcpSrv.WithDynamicClient(cfg)
 }
 
 func (c *DiagnosisController) sseWriteLine(w http.ResponseWriter, flusher http.Flusher) func(string) {
@@ -261,7 +272,11 @@ func (c *DiagnosisController) executeMCPTool(ctx *gin.Context) {
 		args = make(map[string]string)
 	}
 
-	result, err := c.mcpSrv.ExecuteTool(ctx.Request.Context(), name, args)
+	toolCtx := mcp.WithToolIdentity(ctx.Request.Context(), mcp.ToolIdentity{
+		UserUUID: GetUserUUID(ctx),
+		Role:     GetUserRole(ctx),
+	})
+	result, err := c.mcpSrv.ExecuteTool(toolCtx, name, args)
 	if err != nil {
 		c.logger.Error("MCP tool execution failed",
 			zap.String("tool", name),
@@ -467,6 +482,7 @@ func (c *DiagnosisController) streamLLMResponse(session *diagnosis_svc.ChatSessi
 - 必须携带告警的 fingerprint 参数（来自 get_active_alerts / get_alert_detail / 当前上下文）
 - delete_pod 仅可用于有控制器管理（Deployment/StatefulSet/DaemonSet）的 Pod；修改 ConfigMap/Secret 等其它危险操作不可用；高风险动作只能用上述提案式工具，生成提议后提醒用户到执行记录中审批
 - 未经用户同意或未明确根因时，不要主动调用执行类工具
+- 复盘报告已有内容有误时用 update_retrospective 修正（需 operator+，必须给 reason 引用对话确证证据）；不要反复 generate_retrospective 产出多版报告
 
 ## 回答要求
 - 基于查询结果给出具体分析，不要泛泛而谈
@@ -881,6 +897,7 @@ func (c *DiagnosisController) askChat(ginCtx *gin.Context) {
 - 必须携带告警的 fingerprint 参数（来自 get_active_alerts / get_alert_detail / 当前上下文）
 - delete_pod 仅可用于有控制器管理（Deployment/StatefulSet/DaemonSet）的 Pod；修改 ConfigMap/Secret 等其它危险操作不可用；高风险动作只能用上述提案式工具，生成提议后提醒用户到执行记录中审批
 - 未经用户同意或未明确根因时，不要主动调用执行类工具
+- 复盘报告已有内容有误时用 update_retrospective 修正（需 operator+，必须给 reason 引用对话确证证据）；不要反复 generate_retrospective 产出多版报告
 
 ## 回答要求
 - 基于查询结果给出具体分析，不要泛泛而谈
@@ -1096,6 +1113,7 @@ func (c *DiagnosisController) askChatWithEino(ginCtx *gin.Context, req askChatRe
 - 必须携带告警的 fingerprint 参数（来自 get_active_alerts / get_alert_detail / 当前上下文）
 - delete_pod 仅可用于有控制器管理（Deployment/StatefulSet/DaemonSet）的 Pod；修改 ConfigMap/Secret 等其它危险操作不可用；高风险动作只能用上述提案式工具，生成提议后提醒用户到执行记录中审批
 - 未经用户同意或未明确根因时，不要主动调用执行类工具
+- 复盘报告已有内容有误时用 update_retrospective 修正（需 operator+，必须给 reason 引用对话确证证据）；不要反复 generate_retrospective 产出多版报告
 
 ## 回答要求
 - 基于查询结果给出具体分析，不要泛泛而谈
@@ -1183,6 +1201,13 @@ func (c *DiagnosisController) askChatWithEino(ginCtx *gin.Context, req askChatRe
 	outerCtx, outerCancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer outerCancel()
 	outerCtx = diagnosis_svc.WithLLMSource(outerCtx, diagnosis_svc.LLMSourceChat)
+	// C13：把登录用户身份注入工具 ctx，update_retrospective 据此记 UpdatedBy 并做角色门禁。
+	chatUserID, _ := GetUserID(ginCtx)
+	outerCtx = mcp.WithToolIdentity(outerCtx, mcp.ToolIdentity{
+		UserUUID: GetUserUUID(ginCtx),
+		UserID:   chatUserID,
+		Role:     GetUserRole(ginCtx),
+	})
 
 	c.logger.Info(
 		"Eino agent streaming started",
@@ -1258,8 +1283,10 @@ func (c *DiagnosisController) askChatWithEino(ginCtx *gin.Context, req askChatRe
 		answer := assistantText.String()
 		if answer != "" {
 			allMessages = append(allMessages, diagnosis_svc.ChatMessage{
-				Role:    "assistant",
-				Content: answer,
+				ID:        fmt.Sprintf("msg_answer_%d", time.Now().UnixNano()),
+				Role:      "assistant",
+				Content:   answer,
+				Timestamp: time.Now(),
 			})
 		}
 		if pgStore := c.chatManager.GetPostgresStorage(); pgStore != nil {

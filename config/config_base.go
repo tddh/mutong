@@ -63,9 +63,7 @@ type Config struct {
 }
 
 type ResourceProfile struct {
-	Metrics  []MetricProfile   `yaml:"metrics" json:"metrics,omitempty"`
-	Topology []TopologyProfile `yaml:"topology" json:"topology,omitempty"`
-	Evidence []EvidenceProfile `yaml:"evidence" json:"evidence,omitempty"`
+	Metrics []MetricProfile `yaml:"metrics" json:"metrics,omitempty"`
 }
 
 type MetricProfile struct {
@@ -74,29 +72,12 @@ type MetricProfile struct {
 	Unit   string `yaml:"unit" json:"unit,omitempty"`
 }
 
-type TopologyProfile struct {
-	Relation   string `yaml:"relation" json:"relation"`
-	Direction  string `yaml:"direction" json:"direction"`
-	Label      string `yaml:"label" json:"label,omitempty"`
-	MaxResults int    `yaml:"maxResults" json:"maxResults,omitempty"`
-}
-
-type EvidenceProfile struct {
-	Source   string `yaml:"source" json:"source"`
-	Index    string `yaml:"index" json:"index,omitempty"`
-	Query    string `yaml:"query" json:"query,omitempty"`
-	Level    string `yaml:"level" json:"level,omitempty"`
-	Limit    int    `yaml:"limit" json:"limit,omitempty"`
-	Fallback string `yaml:"fallback" json:"fallback,omitempty"`
-}
-
 // ResourceProfileFile 表示单个资源类型的画像配置文件格式
-// 用于 configs/profiles/ 目录下的独立 profile YAML 文件
+// 用于 configs/profiles/ 目录下的独立 profile YAML 文件。
+// topology/evidence 段已删除（X1：全仓库无消费方）；外部文件若仍含这两段，yaml 解析忽略未知字段。
 type ResourceProfileFile struct {
-	Kind     string            `yaml:"kind" json:"kind"`
-	Metrics  []MetricProfile   `yaml:"metrics" json:"metrics,omitempty"`
-	Topology []TopologyProfile `yaml:"topology" json:"topology,omitempty"`
-	Evidence []EvidenceProfile `yaml:"evidence" json:"evidence,omitempty"`
+	Kind    string          `yaml:"kind" json:"kind"`
+	Metrics []MetricProfile `yaml:"metrics" json:"metrics,omitempty"`
 }
 
 // OpenTelemetryConf holds the configuration for OpenTelemetry tracing integration
@@ -322,6 +303,8 @@ type AlertSourceConfig struct {
 type KubeConfig struct {
 	Config   string         `yaml:"config" json:"config,omitempty"`
 	Clusters []ClusterEntry `yaml:"clusters" json:"clusters,omitempty"`
+	// AllowSecretReveal 允许 admin 经 live 端点读取 Secret 明文（默认 false；关闭时 reveal 请求 403）。
+	AllowSecretReveal bool `yaml:"allowSecretReveal" json:"allowSecretReveal"`
 }
 
 type ClusterEntry struct {

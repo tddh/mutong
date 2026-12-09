@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
@@ -21,9 +22,12 @@ import (
 	"gitee.com/tddh/mutong/interfaces"
 	alert_interfaces "gitee.com/tddh/mutong/interfaces/alert"
 	"gitee.com/tddh/mutong/models/diagnosis"
+	retro_model "gitee.com/tddh/mutong/models/retrospective"
+	"gitee.com/tddh/mutong/pkg/k8sgvr"
 	"gitee.com/tddh/mutong/services"
 	"gitee.com/tddh/mutong/services/alert"
 	diagnosis_svc "gitee.com/tddh/mutong/services/diagnosis"
+	retro_svc "gitee.com/tddh/mutong/services/retrospective"
 )
 
 var (
@@ -45,9 +49,12 @@ type Server struct {
 	cache           interfaces.Cache
 	tools           map[string]ToolHandler
 	vectorRetriever *diagnosis_svc.VectorRetriever
+	dynamicClient   dynamic.Interface
 	inspectionSvc   interfaces.InspectionProcessor
 	informerGetter  func() dynamicinformer.DynamicSharedInformerFactory
 	retroGen        RetroGenerator
+	retroUpdater    RetroUpdater
+	retroFetcher    RetroFetcher
 	executor        interfaces.Executor
 	diagReader      DiagnosisResultReader
 	embedder        Embedder // 可选：自然语言检索把 query 转向量；nil 时仅支持 fingerprint 检索
@@ -67,6 +74,23 @@ func (s *Server) WithEmbedder(e Embedder) *Server {
 type ToolHandler func(ctx context.Context, args map[string]string) (string, error)
 
 type RetroGenerator func(ctx context.Context, fingerprint string) (string, error)
+
+// RetroUpdater 修正已有复盘报告（对话内 update_retrospective 工具用）。
+type RetroUpdater func(ctx context.Context, fingerprint string, req retro_svc.UpdatePostmortemRequest) (string, error)
+
+// RetroFetcher 读取已有复盘报告（generate 防重用）；不存在时返回 nil, nil。
+type RetroFetcher func(ctx context.Context, fingerprint string) (*retro_model.PostmortemModel, error)
+
+// WithRetrospectiveUpdater 注入报告修正与读取能力，启用 update_retrospective 工具。
+func (s *Server) WithRetrospectiveUpdater(updater RetroUpdater, fetcher RetroFetcher) *Server {
+	s.retroUpdater = updater
+	s.retroFetcher = fetcher
+	if s.retroUpdater != nil {
+		s.tools["update_retrospective"] = s.handleUpdateRetrospective
+		s.registerToolMetrics()
+	}
+	return s
+}
 
 func (s *Server) WithRetrospectiveGenerator(gen RetroGenerator) *Server {
 	s.retroGen = gen
@@ -227,11 +251,13 @@ func (s *Server) ListTools() []diagnosis.ToolDefinition {
 		},
 		{
 			Name:        "inspect_resource",
-			Description: "检查指定 Kubernetes 资源的实时状态（运行状态、容器状态、条件、副本数等），并附带 Prometheus 指标。直接从 K8s API 查询，不依赖缓存。用于排查单个资源的具体问题。Pod 在 API 中不存在时自动回退图历史：返回已删除 Pod 的删除前快照、历史归属链与历史事件（终态结论，无需换参数重试）。",
+			Description: "检查指定 Kubernetes 资源的实时状态（运行状态、容器状态、条件、副本数等），并附带 Prometheus 指标。直接从 K8s API 查询，不依赖缓存。用于排查单个资源的具体问题。Pod 在 API 中不存在时自动回退图历史：返回已删除 Pod 的删除前快照、历史归属链与历史事件（终态结论，无需换参数重试）。内置 5 种之外的 Kind（ConfigMap/PVC/Ingress/Job/CronJob/ServiceAccount/Namespace/PV 及任意 CRD）走实时详情分支：返回完整定义（Secret 强制脱敏只给 keys）。",
 			Parameters: []diagnosis.ParamDef{
-				{Name: "resource_type", Required: true, Description: "资源类型：Pod/Deployment/Node/StatefulSet/DaemonSet"},
+				{Name: "resource_type", Required: true, Description: "资源类型：Pod/Deployment/Node/StatefulSet/DaemonSet，或 ConfigMap/Secret/PersistentVolumeClaim/Ingress/Job/CronJob 等任意 Kind"},
 				{Name: "resource_name", Required: true, Description: "资源名称"},
-				{Name: "namespace", Required: false, Description: "Kubernetes 命名空间"},
+				{Name: "namespace", Required: false, Description: "Kubernetes 命名空间（集群级 Kind 可省）"},
+				{Name: "api_group", Required: false, Description: "CRD 的 API group（可选，缩小 discovery 范围）"},
+				{Name: "api_version", Required: false, Description: "CRD 的 API version（可选）"},
 			},
 		},
 		{
@@ -351,10 +377,22 @@ func (s *Server) ListTools() []diagnosis.ToolDefinition {
 		},
 		{
 			Name:        "generate_retrospective",
-			Description: "根据告警指纹（fingerprint）生成故障复盘分析报告。包含根因分析、因果链、影响评估、经验教训和改进项。通常用于告警恢复后进行复盘。",
+			Description: "根据告警指纹（fingerprint）生成故障复盘分析报告。包含根因分析、因果链、影响评估、经验教训和改进项。通常用于告警恢复后进行复盘。同一 fingerprint 已有报告时默认返回旧报告（不重复生成）；确需重生成传 regenerate=true。报告内容有误请用 update_retrospective 修正，不要反复 generate。",
 			Parameters: []diagnosis.ParamDef{
 				{Name: "fingerprint", Required: true, Description: "告警指纹（fingerprint），可从 get_active_alerts 或 get_alert_detail 获取"},
 				{Name: "include_business_impact", Required: false, Description: "是否包含业务影响分析（默认 true）"},
+				{Name: "regenerate", Required: false, Description: "已有报告时是否强制重新生成（true/false，默认 false 返回旧报告）"},
+			},
+		},
+		{
+			Name:        "update_retrospective",
+			Description: "修正已有复盘报告的结论字段（根因/处置/经验教训），保留 AI 原始输出并记录修正人与原因。对话中确认报告有误时用本工具，不要反复 generate_retrospective。需要 operator 及以上角色。",
+			Parameters: []diagnosis.ParamDef{
+				{Name: "fingerprint", Required: true, Description: "告警指纹（fingerprint）"},
+				{Name: "root_cause", Required: false, Description: "修正后的根因结论（最终版）"},
+				{Name: "resolution", Required: false, Description: "修正后的处置过程（最终版）"},
+				{Name: "lessons_learned", Required: false, Description: "修正后的经验教训，多条用 | 分隔"},
+				{Name: "reason", Required: true, Description: "修正原因（引用对话中确证的证据，如配置内容/执行记录）"},
 			},
 		},
 		{
@@ -750,7 +788,7 @@ func (s *Server) handleInspectResource(ctx context.Context, args map[string]stri
 	if resourceType == "" || resourceName == "" {
 		return "", fmt.Errorf("resource_type and resource_name are required")
 	}
-	if s.k8sClient == nil {
+	if s.k8sClient == nil && s.dynamicClient == nil {
 		return "", fmt.Errorf("k8s client not configured")
 	}
 
@@ -892,7 +930,13 @@ func (s *Server) handleInspectResource(ctx context.Context, args map[string]stri
 		result.WriteString(fmt.Sprintf("可用节点数: %d\n", ds.Status.NumberAvailable))
 
 	default:
-		return "", fmt.Errorf("不支持的资源类型: %s (支持 Pod/Deployment/Node/StatefulSet/DaemonSet)", resourceType)
+		// N1 步骤 4：任意 Kind 实时详情（cm/pvc/ingress/job/CRD…），Secret 强制脱敏。
+		detail, derr := s.inspectLiveKind(ctx, resourceType, resourceName, namespace, args["api_group"], args["api_version"])
+		if derr != nil {
+			return "", derr
+		}
+		result.WriteString(detail)
+		return result.String(), nil
 	}
 
 	if s.metricsQuerier != nil && resourceType != "Node" {
@@ -993,13 +1037,15 @@ func (s *Server) getMetricsForResource(ctx context.Context, resourceType, resour
 		}
 		b, _ := json.MarshalIndent(data, "", "  ")
 		return string(b), nil
-	default:
-		data, err := s.metricsQuerier.GetPodMetrics(ctx, namespace, resourceName)
+	case "PersistentVolumeClaim", "PVC":
+		data, err := s.metricsQuerier.GetPVCMetrics(ctx, namespace, resourceName)
 		if err != nil {
 			return "", err
 		}
 		b, _ := json.MarshalIndent(data, "", "  ")
 		return string(b), nil
+	default:
+		return "", fmt.Errorf("unsupported resource type for metrics: %s (支持 Pod/Node/Deployment/StatefulSet/DaemonSet/Service/PersistentVolumeClaim)", resourceType)
 	}
 }
 
@@ -1374,43 +1420,8 @@ func (s *Server) resolveCRDGVR(apiGroup, kind, explicitVersion string) (schema.G
 }
 
 func resourceTypeToGVR(resourceType string) (schema.GroupVersionResource, bool) {
-	switch resourceType {
-	case "Pod":
-		return schema.GroupVersionResource{Group: "", Version: "v1", Resource: "pods"}, true
-	case "Service":
-		return schema.GroupVersionResource{Group: "", Version: "v1", Resource: "services"}, true
-	case "Node":
-		return schema.GroupVersionResource{Group: "", Version: "v1", Resource: "nodes"}, true
-	case "ConfigMap":
-		return schema.GroupVersionResource{Group: "", Version: "v1", Resource: "configmaps"}, true
-	case "Secret":
-		return schema.GroupVersionResource{Group: "", Version: "v1", Resource: "secrets"}, true
-	case "PersistentVolumeClaim":
-		return schema.GroupVersionResource{Group: "", Version: "v1", Resource: "persistentvolumeclaims"}, true
-	case "PersistentVolume":
-		return schema.GroupVersionResource{Group: "", Version: "v1", Resource: "persistentvolumes"}, true
-	case "ServiceAccount":
-		return schema.GroupVersionResource{Group: "", Version: "v1", Resource: "serviceaccounts"}, true
-	case "Namespace":
-		return schema.GroupVersionResource{Group: "", Version: "v1", Resource: "namespaces"}, true
-	case "Deployment":
-		return schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}, true
-	case "StatefulSet":
-		return schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "statefulsets"}, true
-	case "DaemonSet":
-		return schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "daemonsets"}, true
-	case "ReplicaSet":
-		return schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "replicasets"}, true
-	case "Ingress":
-		return schema.GroupVersionResource{Group: "networking.k8s.io", Version: "v1", Resource: "ingresses"}, true
-	case "Job":
-		return schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"}, true
-	case "CronJob":
-		return schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "cronjobs"}, true
-	}
-	return schema.GroupVersionResource{}, false
+	return k8sgvr.ForKind(k8sgvr.NormalizeKind(resourceType))
 }
-
 func (s *Server) handleGetResourceMetrics(ctx context.Context, args map[string]string) (string, error) {
 	if s.metricsQuerier == nil {
 		return "", fmt.Errorf("metrics querier not configured")
@@ -1455,6 +1466,11 @@ func (s *Server) handleGetResourceMetrics(ctx context.Context, args map[string]s
 			return "", fmt.Errorf("namespace is required for Service")
 		}
 		results, err = s.metricsQuerier.GetServiceMetrics(ctx, namespace, resourceName)
+	case "PersistentVolumeClaim", "PVC":
+		if namespace == "" {
+			return "", fmt.Errorf("namespace is required for PersistentVolumeClaim")
+		}
+		results, err = s.metricsQuerier.GetPVCMetrics(ctx, namespace, resourceName)
 	default:
 		return "", fmt.Errorf("unsupported resource type: %s", resourceType)
 	}
@@ -1873,5 +1889,56 @@ func (s *Server) handleGenerateRetrospective(ctx context.Context, args map[strin
 	if s.retroGen == nil {
 		return "", fmt.Errorf("retrospective generator not configured")
 	}
+	// 防重：同 fingerprint 已有报告默认返回旧报告，避免反复 generate 产出多版错误结论。
+	if s.retroFetcher != nil && !strings.EqualFold(args["regenerate"], "true") {
+		if existing, err := s.retroFetcher(ctx, fingerprint); err == nil && existing != nil {
+			var report retro_model.PostmortemReport
+			if json.Unmarshal([]byte(existing.ReportJSON), &report) == nil {
+				out, _ := json.Marshal(map[string]interface{}{
+					"report_id":  report.ID,
+					"existing":   true,
+					"root_cause": report.RootCause.Final,
+					"resolution": report.Resolution.Final,
+					"message":    "该告警已有复盘报告，返回现有报告；内容有误请用 update_retrospective 修正，确需重生成传 regenerate=true",
+				})
+				return string(out), nil
+			}
+		}
+	}
 	return s.retroGen(ctx, fingerprint)
+}
+
+// handleUpdateRetrospective 对话内修正复盘报告：身份门禁 operator+，UpdatedBy 记登录用户。
+func (s *Server) handleUpdateRetrospective(ctx context.Context, args map[string]string) (string, error) {
+	fingerprint := args["fingerprint"]
+	if fingerprint == "" {
+		return "", fmt.Errorf("fingerprint is required")
+	}
+	if s.retroUpdater == nil {
+		return "", fmt.Errorf("retrospective updater not configured")
+	}
+	id, ok := ToolIdentityFrom(ctx)
+	if !ok {
+		return "", fmt.Errorf("update_retrospective 需要登录用户身份（当前调用无身份）")
+	}
+	if !id.CanWriteReports() {
+		return "", fmt.Errorf("update_retrospective 需要 operator 及以上角色（当前 %s）", id.Role)
+	}
+	req := retro_svc.UpdatePostmortemRequest{UpdatedBy: id.UserUUID, Reason: args["reason"]}
+	if v := args["root_cause"]; v != "" {
+		req.RootCause = &v
+	}
+	if v := args["resolution"]; v != "" {
+		req.Resolution = &v
+	}
+	if v := args["lessons_learned"]; v != "" {
+		req.LessonsLearned = strings.Split(v, "|")
+	}
+	if req.RootCause == nil && req.Resolution == nil && req.LessonsLearned == nil {
+		return "", fmt.Errorf("至少提供一个修正字段（root_cause/resolution/lessons_learned）")
+	}
+	if req.Reason == "" {
+		return "", fmt.Errorf("reason is required（说明修正依据）")
+	}
+	return s.retroUpdater(ctx, fingerprint, req)
 }

@@ -10,12 +10,9 @@ metrics:
   - name: replicas_desired
     promql: 'kube_statefulset_replicas{statefulset="{{name}}",namespace="{{namespace}}"}'
     unit: "count"
-topology:
-  - relation: "OwnedBy"
-    direction: "outbound"
-    label: "namespace"
-evidence:
-  - source: "k8s_events"
-    level: "Warning"
-    query: 'involvedObject.kind:"StatefulSet" AND involvedObject.name:"{{name}}"'
-    limit: 20
+  - name: replicas_updated
+    promql: 'kube_statefulset_status_replicas_updated{statefulset="{{name}}",namespace="{{namespace}}"}'
+    unit: "count"
+  - name: rollout_complete
+    promql: '(kube_statefulset_status_current_revision{statefulset="{{name}}",namespace="{{namespace}}"} == kube_statefulset_status_update_revision{statefulset="{{name}}",namespace="{{namespace}}"})'
+    unit: "boolean"

@@ -450,7 +450,13 @@ func TestNewCmdRetro(t *testing.T) {
 	if cmd.Use != "retro" {
 		t.Errorf("expected Use 'retro', got '%s'", cmd.Use)
 	}
-	if len(cmd.Commands()) != 9 {
-		t.Errorf("expected 9 subcommands, got %d", len(cmd.Commands()))
+	names := map[string]bool{}
+	for _, sub := range cmd.Commands() {
+		names[sub.Name()] = true
+	}
+	for _, want := range []string{"generate", "list", "get", "export", "search", "timeline", "causal-chain", "update", "revisions", "resource"} {
+		if !names[want] {
+			t.Errorf("missing retro subcommand %q", want)
+		}
 	}
 }

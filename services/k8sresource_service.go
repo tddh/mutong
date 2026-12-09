@@ -50,6 +50,9 @@ type K8sResoureService struct {
 	informerFactory   dynamicinformer.DynamicSharedInformerFactory
 	factoryReady      chan struct{}
 	factoryReadyOnce  sync.Once
+
+	secretAuditOnce sync.Once
+	secretAuditErr  error
 }
 
 func (d *K8sResoureService) markResourceReady() {

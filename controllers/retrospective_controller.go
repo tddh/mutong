@@ -34,6 +34,7 @@ func (c *RetrospectiveController) RegisterRoutes(app *gin.Engine) {
 	api.PUT("/postmortem/:fingerprint", c.updatePostmortem)
 	api.GET("/postmortem/:fingerprint/text", c.getPostmortemText)
 	api.GET("/history/:fingerprint", c.getPostmortemHistory)
+	api.GET("/revisions/:fingerprint", c.listRevisions)
 	api.GET("/knowledge/search", c.searchKnowledge)
 	api.GET("/resource/:resourceUID/postmortems", c.getPostmortemsByResource)
 }
@@ -144,6 +145,22 @@ func (c *RetrospectiveController) getPostmortemHistory(ctx *gin.Context) {
 		return
 	}
 	ctx.JSON(http.StatusOK, model)
+}
+
+// listRevisions 返回复盘报告的修正留痕（谁/何时/改了什么/为什么）。
+func (c *RetrospectiveController) listRevisions(ctx *gin.Context) {
+	fingerprint := ctx.Param("fingerprint")
+	if fingerprint == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "fingerprint is required"})
+		return
+	}
+	revs, err := c.service.ListRevisions(ctx.Request.Context(), fingerprint)
+	if err != nil {
+		c.logger.Error("Failed to list postmortem revisions", zap.Error(err))
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	ctx.JSON(http.StatusOK, revs)
 }
 
 func (c *RetrospectiveController) searchKnowledge(ctx *gin.Context) {

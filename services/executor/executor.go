@@ -271,7 +271,7 @@ func (e *K8sExecutor) Execute(ctx context.Context, plan ex.ExecutionPlan) (*ex.E
 	// 指标标签在入口即归一为封闭枚举，外部原值不进 label
 	metricAction := normalizeExecutorAction(action)
 	metricKind := normalizeExecutorKind(action, plan.Kind)
-	if action != ex.ActionRestartPod && action != ex.ActionScaleDeployment && action != ex.ActionDeletePod &&
+	if action != ex.ActionRestartPod && action != ex.ActionScaleDeployment && action != ex.ActionScaleWorkload && action != ex.ActionDeletePod &&
 		action != ex.ActionCreateHPA && action != ex.ActionUpdateHPA &&
 		action != ex.ActionUpdateConfigMap && action != ex.ActionUpdateSecret &&
 		action != ex.ActionUpdateResourceLimits && action != ex.ActionUpdateDeploymentImage &&
@@ -315,8 +315,8 @@ func (e *K8sExecutor) Execute(ctx context.Context, plan ex.ExecutionPlan) (*ex.E
 			recordExecutorOutcome(metricAction, metricKind, execResultRejected)
 			return &ex.ExecutionResult{Success: false, Message: kErr.Error(), Timestamp: time.Now()}, kErr
 		}
-		if action == ex.ActionRolloutUndo && kind != "Deployment" {
-			m := fmt.Sprintf("rollout_undo 当前仅支持 Deployment（%s 的回滚涉存储模板风险，二期实现）", kind)
+		if action == ex.ActionRolloutUndo && kind == "DaemonSet" {
+			m := "rollout_undo 不支持 DaemonSet（无副本历史语义，请用 update_workload_image 改回旧镜像）"
 			recordExecutorOutcome(metricAction, metricKind, execResultRejected)
 			return &ex.ExecutionResult{Success: false, Message: m, Timestamp: time.Now()}, fmt.Errorf("%s", m)
 		}
@@ -355,6 +355,13 @@ func (e *K8sExecutor) Execute(ctx context.Context, plan ex.ExecutionPlan) (*ex.E
 			msg = "pod deleted"
 		}
 	case ex.ActionScaleDeployment:
+		// F3：scale 实现硬编码 Deployments().GetScale/UpdateScale，kind 非 Deployment 会误改同名 Deployment。
+		// 本期仅放行 Deployment（空值兼容历史审计）；sts 扩缩容由 scale_workload 正规实现（N3）。
+		if k := planKind(plan); k != "Deployment" {
+			m := fmt.Sprintf("scale_deployment 仅支持 Deployment，kind=%s 拒绝（StatefulSet 请用 scale_workload）", k)
+			recordExecutorOutcome(metricAction, metricKind, execResultRejected)
+			return &ex.ExecutionResult{Success: false, Message: m, Timestamp: time.Now()}, fmt.Errorf("%s", m)
+		}
 		// Use the requested replicas from the ExecutionPlan to scale the Deployment
 		// Replicas value is optional; if 0, Kubernetes will scale to 0
 		err = e.scaleDeployment(ctx, plan.Namespace, plan.ResourceName, plan.Replicas)
@@ -363,6 +370,21 @@ func (e *K8sExecutor) Execute(ctx context.Context, plan ex.ExecutionPlan) (*ex.E
 		} else {
 			success = true
 			msg = fmt.Sprintf("scaled deployment %s/%s to %d replicas", plan.Namespace, plan.ResourceName, plan.Replicas)
+		}
+	case ex.ActionScaleWorkload:
+		// N3：按 kind 分发扩缩容；DaemonSet 无 replicas 语义，明确拒绝。
+		kind := planKind(plan)
+		if kind == "DaemonSet" {
+			m := "scale_workload 不支持 DaemonSet（无 replicas 字段，副本数由节点数决定）"
+			recordExecutorOutcome(metricAction, metricKind, execResultRejected)
+			return &ex.ExecutionResult{Success: false, Message: m, Timestamp: time.Now()}, fmt.Errorf("%s", m)
+		}
+		err = e.scaleWorkload(ctx, kind, plan.Namespace, plan.ResourceName, plan.Replicas)
+		if err != nil {
+			msg = err.Error()
+		} else {
+			success = true
+			msg = fmt.Sprintf("scaled %s %s/%s to %d replicas", kind, plan.Namespace, plan.ResourceName, plan.Replicas)
 		}
 	case ex.ActionCreateHPA:
 		// Create HorizontalPodAutoscaler for the target Deployment
@@ -461,12 +483,17 @@ func (e *K8sExecutor) Execute(ctx context.Context, plan ex.ExecutionPlan) (*ex.E
 		}
 	case ex.ActionRolloutUndo:
 		var rev int64
-		rev, err = e.rolloutUndoDeployment(ctx, plan.Namespace, plan.ResourceName, plan.Revision)
+		kind := planKind(plan)
+		if kind == "StatefulSet" {
+			rev, err = e.rolloutUndoStatefulSet(ctx, plan.Namespace, plan.ResourceName, plan.Revision)
+		} else {
+			rev, err = e.rolloutUndoDeployment(ctx, plan.Namespace, plan.ResourceName, plan.Revision)
+		}
 		if err != nil {
 			msg = err.Error()
 		} else {
 			success = true
-			msg = fmt.Sprintf("rolled back deployment %s/%s to revision %d", plan.Namespace, plan.ResourceName, rev)
+			msg = fmt.Sprintf("rolled back %s %s/%s to revision %d", kind, plan.Namespace, plan.ResourceName, rev)
 		}
 	}
 

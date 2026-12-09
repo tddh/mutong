@@ -101,6 +101,13 @@ mutongctl list services [-n namespace]
 mutongctl get pod <name> -n namespace
 mutongctl get node <name>
 
+# 实时读取任意 Kind（live 端点，非图快照；cm/secret/pvc/pv/ingress/job/cronjob/sa/ns/rs）
+mutongctl list configmaps -n runai-backend            # 别名 cm
+mutongctl list pvc -n runai-backend [--limit 200]
+mutongctl get configmap <name> -n namespace -o yaml   # 完整内容（如 nats routes 文本）
+mutongctl get secret <name> -n namespace              # 默认只返回 data_keys
+mutongctl get secret <name> -n namespace --reveal     # 明文：需 admin + 服务端 kubernetes.allowSecretReveal=true，审计留痕
+
 # 拓扑查询
 mutongctl topo get <uid> --depth 2 [-o json]
 mutongctl topo search --name "nginx" [--namespace ns]   # 服务端模糊匹配（前 10 条；-n 是 --name 短标志）
@@ -162,7 +169,8 @@ mutongctl retro export <fingerprint> > report.md
 mutongctl retro search "Pod OOMKilled" [--fault-type xxx] [--resource-kind Pod] [--namespace ns] [--limit 20]
 mutongctl retro timeline <fingerprint>        # 事件时间线
 mutongctl retro causal-chain <fingerprint>    # 因果链分析
-mutongctl retro update <fingerprint> --root-cause "..." --resolution "..." --updated-by me --confirm   # 人工修订
+mutongctl retro update <fingerprint> --root-cause "..." --resolution "..." --updated-by me --reason "修正依据" --confirm   # 人工修订（留痕）
+mutongctl retro revisions <fingerprint>       # 修正历史（谁/何时/改了什么/为什么）
 mutongctl retro resource <resource-uid> [--limit 10]   # 按资源查复盘
 ```
 

@@ -70,6 +70,7 @@ type UpdatePostmortemRequest struct {
 	LessonsLearned []string                   `json:"lessons_learned"`
 	ActionItems    []retrospective.ActionItem `json:"action_items"`
 	UpdatedBy      string                     `json:"updated_by"`
+	Reason         string                     `json:"reason,omitempty"`
 }
 
 // SearchKnowledgeResult wraps GET /retrospective/knowledge/search: {results,count}.
@@ -188,6 +189,19 @@ func (a *RetrospectiveAPI) Update(fingerprint string, req UpdatePostmortemReques
 		return nil, err
 	}
 	return &report, nil
+}
+
+// Revisions 返回复盘报告的修正留痕（GET /retrospective/revisions/:fingerprint）。
+func (a *RetrospectiveAPI) Revisions(fingerprint string) ([]retrospective.PostmortemRevision, error) {
+	data, err := a.client.Do(context.Background(), "GET", "/api/v1/retrospective/revisions/"+fingerprint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("getting postmortem revisions: %w", err)
+	}
+	var revs []retrospective.PostmortemRevision
+	if err := json.Unmarshal(data, &revs); err != nil {
+		return nil, err
+	}
+	return revs, nil
 }
 
 // ByResource returns postmortems linked to a resource UID.

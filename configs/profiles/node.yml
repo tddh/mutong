@@ -10,13 +10,3 @@ metrics:
   - name: disk_usage_percent
     promql: '(1 - node_filesystem_avail_bytes{instance="{{name}}",mountpoint="/"} / node_filesystem_size_bytes{instance="{{name}}",mountpoint="/"}) * 100'
     unit: "percent"
-topology:
-  - relation: "RunsOn"
-    direction: "inbound"
-    label: "pods_on_node"
-    maxResults: 20
-evidence:
-  - source: "k8s_events"
-    level: "Warning"
-    query: 'involvedObject.kind:"Node" AND involvedObject.name:"{{name}}"'
-    limit: 20

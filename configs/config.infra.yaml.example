@@ -54,6 +54,9 @@ executor:
     scale_deployment:
       risk: medium
       autoThreshold: 0.85
+    scale_workload:
+      risk: medium
+      autoThreshold: 0.85
     delete_pod:
       risk: high
       autoThreshold: 1.0

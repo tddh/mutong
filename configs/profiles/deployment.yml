@@ -13,15 +13,3 @@ metrics:
   - name: rollout_status
     promql: 'kube_deployment_status_observed_generation{deployment="{{name}}",namespace="{{namespace}}"} == kube_deployment_metadata_generation{deployment="{{name}}",namespace="{{namespace}}"}'
     unit: "boolean"
-topology:
-  - relation: "OwnedBy"
-    direction: "outbound"
-    label: "namespace"
-  - relation: "OwnedBy"
-    direction: "inbound"
-    label: "replicasets"
-evidence:
-  - source: "k8s_events"
-    level: "Warning"
-    query: 'involvedObject.kind:"Deployment" AND involvedObject.name:"{{name}}"'
-    limit: 20

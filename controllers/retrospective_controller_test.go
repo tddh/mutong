@@ -31,7 +31,7 @@ func newRetroDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&retro_model.PostmortemModel{}, &retro_model.PostmortemResourceLink{}); err != nil {
+	if err := db.AutoMigrate(&retro_model.PostmortemModel{}, &retro_model.PostmortemResourceLink{}, &retro_model.PostmortemRevision{}); err != nil {
 		t.Fatal(err)
 	}
 	return db

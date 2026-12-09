@@ -3,6 +3,7 @@ package list
 import (
 	"github.com/spf13/cobra"
 
+	"gitee.com/tddh/mutong/cmd/mutongctl/internal/api"
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/client"
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/iostreams"
 )
@@ -24,5 +25,8 @@ func NewCmdList(f *Factory) *cobra.Command {
 	cmd.AddCommand(NewCmdListStatefulSets(f, nil))
 	cmd.AddCommand(NewCmdListDaemonSets(f, nil))
 	cmd.AddCommand(NewCmdListServices(f, nil))
+	for _, k := range api.LiveKinds {
+		cmd.AddCommand(NewCmdListLive(f, k, nil))
+	}
 	return cmd
 }

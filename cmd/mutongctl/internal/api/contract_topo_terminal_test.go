@@ -26,7 +26,9 @@ func newContractClient(srv *httptest.Server) *client.Client {
 //     node maps as built at services/getResource.go:263-273.
 //   - SuggestResources: services/getResource.go:383-388 map literal {id,label,kind,namespace}.
 type stubK8sSvc struct {
-	gotQuery map[string]string
+	gotQuery   map[string]string
+	lastReveal bool
+	audit      []string
 }
 
 func (s *stubK8sSvc) Get(interfaces.RequestContext) (interface{}, error) { return nil, nil }
@@ -79,6 +81,23 @@ func (s *stubK8sSvc) SuggestResources(rc interfaces.RequestContext) (interface{}
 	return []map[string]interface{}{
 		{"id": "uid-1", "label": "nginx", "kind": "Pod", "namespace": "default"},
 	}, nil
+}
+func (s *stubK8sSvc) ListLiveResources(rc interfaces.RequestContext) (interface{}, error) {
+	s.gotQuery = rc.QueryParams
+	return map[string]interface{}{
+		"items": []map[string]interface{}{
+			{"name": "nats-config", "namespace": rc.QueryDefault("namespace", ""), "kind": rc.Query("kind")},
+		},
+		"totalCount": 1,
+	}, nil
+}
+func (s *stubK8sSvc) GetLiveResource(rc interfaces.RequestContext, reveal bool) (interface{}, error) {
+	s.gotQuery = rc.QueryParams
+	s.lastReveal = reveal
+	return map[string]interface{}{"resource_define": map[string]interface{}{"kind": rc.Query("kind"), "revealed": reveal}}, nil
+}
+func (s *stubK8sSvc) SecretRevealAudit(user, kind, ns, name, cluster, clientIP string, allowed bool, reason string) {
+	s.audit = append(s.audit, user+"/"+kind+"/"+name+"/"+reason)
 }
 func (s *stubK8sSvc) ConsumeKafkaMessages()                           {}
 func (s *stubK8sSvc) ConsumeKafkaMessagesWithContext(context.Context) {}

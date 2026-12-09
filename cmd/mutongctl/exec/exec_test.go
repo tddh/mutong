@@ -9,6 +9,7 @@ import (
 
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/client"
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/iostreams"
+	"gitee.com/tddh/mutong/models/executor"
 )
 
 // 门禁契约：破坏性命令未带 --confirm 时 RunE 必须报错（exit_code=2 提示），
@@ -77,10 +78,22 @@ func TestExecToggleInvalidAutoMode(t *testing.T) {
 	}
 }
 
-// execute 帮助的动作列表必须来自 models/executor.ActionType 常量（13 种）。
+// execute 帮助的动作列表必须来自 models/executor.ActionType 常量，且包含全部已支持动作。
 func TestExecExecuteActionHelpFromConstants(t *testing.T) {
-	if len(actionTypes) != 13 {
-		t.Fatalf("expected 13 action types, got %d", len(actionTypes))
+	want := []executor.ActionType{
+		executor.ActionRestartPod, executor.ActionScaleDeployment, executor.ActionScaleWorkload,
+		executor.ActionDeletePod, executor.ActionCreateHPA, executor.ActionUpdateHPA,
+		executor.ActionUpdateConfigMap, executor.ActionUpdateSecret, executor.ActionUpdateResourceLimits,
+		executor.ActionUpdateDeploymentImage, executor.ActionUpdateAnnotations, executor.ActionUpdateLabels,
+		executor.ActionRolloutRestart, executor.ActionRolloutUndo,
+	}
+	if len(actionTypes) != len(want) {
+		t.Fatalf("actionTypes = %d, want %d", len(actionTypes), len(want))
+	}
+	for i, a := range want {
+		if actionTypes[i] != a {
+			t.Errorf("actionTypes[%d] = %q, want %q", i, actionTypes[i], a)
+		}
 	}
 	ios, _, _ := iostreams.Test()
 	f := &Factory{IO: ios, Client: client.NewClient("http://localhost", "", "")}

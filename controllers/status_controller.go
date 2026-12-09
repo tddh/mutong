@@ -14,10 +14,12 @@ import (
 )
 
 type StatusController struct {
-	logger       *zap.Logger
-	diagEngine   *diagnosis_svc.Engine
-	alertService *alert_svc.AlertService
-	graphDB      interfaces.GraphDB
+	logger            *zap.Logger
+	diagEngine        *diagnosis_svc.Engine
+	alertService      *alert_svc.AlertService
+	graphDB           interfaces.GraphDB
+	deepDiagAvailable bool
+	deepDiagChecked   bool
 }
 
 func NewStatusController(
@@ -32,6 +34,12 @@ func NewStatusController(
 		alertService: alertService,
 		graphDB:      graphDB,
 	}
+}
+
+// SetDeepDiagnosisStatus 显式暴露深度排查可用性（N8：provider 不支持工具调用时不再静默降级）。
+func (c *StatusController) SetDeepDiagnosisStatus(available bool) {
+	c.deepDiagAvailable = available
+	c.deepDiagChecked = true
 }
 
 func (c *StatusController) RegisterRoutes(app *gin.Engine) {
@@ -49,10 +57,14 @@ func (c *StatusController) GetDiagnosisStatus(ctx *gin.Context) {
 		})
 		return
 	}
-	ctx.JSON(http.StatusOK, gin.H{
+	payload := gin.H{
 		"llm":       c.diagEngine.GetLLMStatus(),
 		"diagnosis": c.diagEngine.GetDiagnosisStats(),
-	})
+	}
+	if c.deepDiagChecked {
+		payload["deep_diagnosis"] = gin.H{"available": c.deepDiagAvailable}
+	}
+	ctx.JSON(http.StatusOK, payload)
 }
 
 func (c *StatusController) GetSuppressionStatus(ctx *gin.Context) {

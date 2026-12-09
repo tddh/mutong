@@ -10,6 +10,8 @@ const (
 	ActionRestartPod ActionType = "restart_pod"
 	// ActionScaleDeployment scales a Deployment
 	ActionScaleDeployment ActionType = "scale_deployment"
+	// ActionScaleWorkload 按 kind 扩缩容工作负载（Deployment/StatefulSet；DaemonSet 无 replicas 拒绝）
+	ActionScaleWorkload ActionType = "scale_workload"
 	// ActionDeletePod deletes a Pod
 	ActionDeletePod ActionType = "delete_pod"
 	// ActionCreateHPA creates a HorizontalPodAutoscaler for a Deployment

@@ -89,6 +89,21 @@ func (s *contractMetricsQuerier) GetServiceMetrics(_ context.Context, _, _ strin
 	return s.points, nil
 }
 
+func (s *contractMetricsQuerier) GetPVCMetrics(_ context.Context, _, _ string) ([]interfaces.MetricDataPoint, error) {
+	return s.points, nil
+}
+
+func (s *contractMetricsQuerier) QueryResourceMetrics(_ context.Context, kind, namespace, name string) ([]interfaces.MetricDataPoint, error) {
+	// 控制器已统一走通用查询；按 kind 分发到与原 per-kind 方法相同的记录字段，契约断言不变。
+	switch kind {
+	case "Node":
+		s.nodeName = name
+	case "Pod":
+		s.podNS, s.podName = namespace, name
+	}
+	return s.points, nil
+}
+
 func (s *contractMetricsQuerier) QueryMetricTimeseries(_ context.Context, expr string, _, _, _ int64) ([]interfaces.TimeSeriesDataPoint, error) {
 	s.expr = expr
 	return nil, nil

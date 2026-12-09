@@ -277,6 +277,12 @@ func (s *Service) GeneratePostmortem(ctx context.Context, fingerprint string) (*
 
 	s.enrichFromExecutionRecords(ctx, report, fingerprint)
 
+	// N7：对话确证引入（优先级高于首次快照），并记录证据来源
+	s.enrichFromChatEvidence(ctx, report, alert, fingerprint)
+	if report.AIDiagnosis != nil && fingerprint != "" {
+		report.EvidenceSources = append(report.EvidenceSources, "diagnosis:"+fingerprint)
+	}
+
 	if s.llmProvider != nil {
 		s.enrichWithLLM(report, alert, fingerprint)
 	}
@@ -680,6 +686,7 @@ type UpdatePostmortemRequest struct {
 	LessonsLearned []string                   `json:"lessons_learned"`
 	ActionItems    []retrospective.ActionItem `json:"action_items"`
 	UpdatedBy      string                     `json:"updated_by"`
+	Reason         string                     `json:"reason"`
 }
 
 // UpdatePostmortem 更新复盘报告的 LLM 生成字段（人工修正）
@@ -721,7 +728,55 @@ func (s *Service) UpdatePostmortem(ctx context.Context, fingerprint string, req 
 		return nil, fmt.Errorf("failed to update postmortem: %w", err)
 	}
 
+	// 留痕：每次修正追加一条 revision（字段级 before/after），供 /revisions 查询。
+	s.appendRevision(ctx, fingerprint, req, &report)
+
 	return &report, nil
+}
+
+// appendRevision 记录一次修正的字段级变更；失败只告警，不影响修正本身。
+func (s *Service) appendRevision(ctx context.Context, fingerprint string, req UpdatePostmortemRequest, report *retrospective.PostmortemReport) {
+	changes := map[string]interface{}{}
+	if req.RootCause != nil {
+		changes["root_cause"] = map[string]string{"final": report.RootCause.Final}
+	}
+	if req.Resolution != nil {
+		changes["resolution"] = map[string]string{"final": report.Resolution.Final}
+	}
+	if req.LessonsLearned != nil {
+		changes["lessons_learned"] = req.LessonsLearned
+	}
+	if req.ActionItems != nil {
+		changes["action_items"] = req.ActionItems
+	}
+	if len(changes) == 0 {
+		return
+	}
+	payload, err := json.Marshal(changes)
+	if err != nil {
+		return
+	}
+	rev := retrospective.PostmortemRevision{
+		Fingerprint: fingerprint,
+		UpdatedBy:   req.UpdatedBy,
+		Reason:      req.Reason,
+		Changes:     string(payload),
+	}
+	if err := s.db.WithContext(ctx).Create(&rev).Error; err != nil {
+		s.logger.Warn("Failed to record postmortem revision", zap.String("fingerprint", fingerprint), zap.Error(err))
+	}
+}
+
+// ListRevisions 返回某告警复盘报告的修正历史（新→旧）。
+func (s *Service) ListRevisions(ctx context.Context, fingerprint string) ([]retrospective.PostmortemRevision, error) {
+	var revs []retrospective.PostmortemRevision
+	if err := s.db.WithContext(ctx).
+		Where("fingerprint = ?", fingerprint).
+		Order("id DESC").
+		Find(&revs).Error; err != nil {
+		return nil, fmt.Errorf("list postmortem revisions: %w", err)
+	}
+	return revs, nil
 }
 
 // migrateToEditableField 兼容旧格式：将 string 类型转为 EditableField
@@ -1327,6 +1382,8 @@ func (s *Service) enrichWithLLM(report *retrospective.PostmortemReport, alert *a
 		AffectedServices: report.ImpactedSvc,
 		MetricsSummary:   metricsSummary,
 		LogsHighlights:   logsHighlights,
+		ChatEvidence:     chatEvidenceText(report),
+		ExecutionSummary: executionSummaryText(report),
 	})
 	if err != nil {
 		s.logger.Warn("LLM postmortem insights failed, using rules",
@@ -1362,7 +1419,12 @@ func (s *Service) enrichWithLLM(report *retrospective.PostmortemReport, alert *a
 		report.ActionItems = items
 	}
 	if insights.Resolution != "" {
-		report.Resolution.Final = insights.Resolution
+		// N7：LLM 叙述不得与执行记录矛盾——有成功执行记录时保留审计事实，LLM 文本仅作补充。
+		if hasSuccessfulExecution(report) {
+			report.Resolution.Final = fmt.Sprintf("%s\n\n执行记录事实: %s", insights.Resolution, executionSummaryText(report))
+		} else {
+			report.Resolution.Final = insights.Resolution
+		}
 	}
 }
 

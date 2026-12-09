@@ -52,26 +52,8 @@ func (c *MonitoringController) GetResourceMetrics(ctx *gin.Context) {
 		return
 	}
 
-	var results []interfaces.MetricDataPoint
-	var err error
-
-	switch resourceType {
-	case "Pod":
-		results, err = c.metricsQuerier.GetPodMetrics(ctx.Request.Context(), namespace, name)
-	case "Node":
-		results, err = c.metricsQuerier.GetNodeMetrics(ctx.Request.Context(), name)
-	case "Deployment":
-		results, err = c.metricsQuerier.GetDeploymentMetrics(ctx.Request.Context(), namespace, name)
-	case "StatefulSet":
-		results, err = c.metricsQuerier.GetStatefulSetMetrics(ctx.Request.Context(), namespace, name)
-	case "DaemonSet":
-		results, err = c.metricsQuerier.GetDaemonSetMetrics(ctx.Request.Context(), namespace, name)
-	case "Service":
-		results, err = c.metricsQuerier.GetServiceMetrics(ctx.Request.Context(), namespace, name)
-	default:
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "unsupported resource type: " + resourceType})
-		return
-	}
+	// N5：统一走映射表驱动的通用查询，新增 profile/Kind 自动生效，不再硬编码 6 种。
+	results, err := c.metricsQuerier.QueryResourceMetrics(ctx.Request.Context(), resourceType, namespace, name)
 
 	if err != nil {
 		c.logger.Error("Failed to get metrics", zap.Error(err), zap.String("resourceType", resourceType), zap.String("namespace", namespace), zap.String("name", name))

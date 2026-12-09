@@ -39,6 +39,12 @@ func (s *stubMetricsQuerier) GetDaemonSetMetrics(_ context.Context, _, _ string)
 func (s *stubMetricsQuerier) GetServiceMetrics(_ context.Context, _, _ string) ([]interfaces.MetricDataPoint, error) {
 	return nil, s.err
 }
+func (s *stubMetricsQuerier) GetPVCMetrics(_ context.Context, _, _ string) ([]interfaces.MetricDataPoint, error) {
+	return nil, s.err
+}
+func (s *stubMetricsQuerier) QueryResourceMetrics(_ context.Context, _, _, _ string) ([]interfaces.MetricDataPoint, error) {
+	return nil, s.err
+}
 func (s *stubMetricsQuerier) QueryMetricTimeseries(_ context.Context, expr string, _, _, _ int64) ([]interfaces.TimeSeriesDataPoint, error) {
 	s.lastExpr = expr
 	return nil, s.err

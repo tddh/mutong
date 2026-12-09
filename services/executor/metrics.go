@@ -46,10 +46,10 @@ var executorExecutionDurationSeconds = prometheus.NewHistogramVec(prometheus.His
 	Buckets: executorDurationBuckets,
 }, []string{"action"})
 
-// normalizeExecutorAction 把外部 action 归一为 13 个已知常量，未知值落到 unknown。
+// normalizeExecutorAction 把外部 action 归一为已知常量，未知值落到 unknown。
 func normalizeExecutorAction(action ex.ActionType) string {
 	switch action {
-	case ex.ActionRestartPod, ex.ActionScaleDeployment, ex.ActionDeletePod,
+	case ex.ActionRestartPod, ex.ActionScaleDeployment, ex.ActionScaleWorkload, ex.ActionDeletePod,
 		ex.ActionCreateHPA, ex.ActionUpdateHPA,
 		ex.ActionUpdateConfigMap, ex.ActionUpdateSecret,
 		ex.ActionUpdateResourceLimits, ex.ActionUpdateDeploymentImage,
@@ -71,6 +71,9 @@ func executorActionKinds(action ex.ActionType) []string {
 		ex.ActionUpdateAnnotations, ex.ActionUpdateLabels:
 		// 这些动作的实现固定作用于 Deployment，与 plan.Kind 无关
 		return []string{execKindDeployment}
+	case ex.ActionScaleWorkload:
+		// 按 planKind 分派（Deployment/StatefulSet；DaemonSet 在契约层拒绝）
+		return []string{execKindDeployment, execKindStatefulSet, execKindOther}
 	case ex.ActionUpdateDeploymentImage, ex.ActionRolloutRestart, ex.ActionRolloutUndo:
 		// 按 planKind 分派，可作用于三种工作负载
 		return []string{execKindDeployment, execKindStatefulSet, execKindDaemonSet, execKindOther}
@@ -95,6 +98,15 @@ func normalizeExecutorKind(action ex.ActionType, rawKind string) string {
 	case ex.ActionScaleDeployment, ex.ActionUpdateResourceLimits,
 		ex.ActionUpdateAnnotations, ex.ActionUpdateLabels:
 		return execKindDeployment
+	case ex.ActionScaleWorkload:
+		switch rawKind {
+		case "":
+			return execKindDeployment
+		case execKindDeployment, execKindStatefulSet:
+			return rawKind
+		default:
+			return execKindOther
+		}
 	case ex.ActionUpdateDeploymentImage, ex.ActionRolloutRestart, ex.ActionRolloutUndo:
 		switch rawKind {
 		case "":

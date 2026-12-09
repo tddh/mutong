@@ -592,6 +592,7 @@ func (c *Config) migrateDiagnosisTables() error {
 		&alert_model.StatsModel{},
 		&alert_model.InhibitionRecord{},
 		&retrospective_model.PostmortemModel{},
+		&retrospective_model.PostmortemRevision{},
 		&retrospective_model.DecisionRecord{},
 		&retrospective_model.IncidentKnowledge{},
 		&retrospective_model.AutoRetrospectiveTask{},
@@ -1693,9 +1694,7 @@ func (c *Config) loadResourceProfiles() {
 		// 直接定义的 ResourceProfiles 优先（不覆盖已有 key）
 		if _, exists := c.ResourceProfiles[pf.Kind]; !exists {
 			c.ResourceProfiles[pf.Kind] = ResourceProfile{
-				Metrics:  pf.Metrics,
-				Topology: pf.Topology,
-				Evidence: pf.Evidence,
+				Metrics: pf.Metrics,
 			}
 			c.Logger.Debug("loaded resource profile", zap.String("kind", pf.Kind), zap.String("file", f))
 		}

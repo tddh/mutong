@@ -72,21 +72,42 @@ func SinceParam(s string) (string, error) {
 // NormalizeKind 把用户输入的资源类型规范化为服务端要求的首字母大写形式
 // （pod→Pod、statefulset→StatefulSet 等）。未知类型原样返回，由服务端报错。
 func NormalizeKind(kind string) string {
-	switch strings.ToLower(strings.TrimSpace(kind)) {
+	k := strings.TrimSpace(kind)
+	switch strings.ToLower(k) {
 	case "pod":
 		return "Pod"
 	case "node":
 		return "Node"
-	case "deployment":
+	case "deployment", "deploy":
 		return "Deployment"
-	case "statefulset":
+	case "statefulset", "sts":
 		return "StatefulSet"
-	case "daemonset":
+	case "daemonset", "ds":
 		return "DaemonSet"
-	case "service":
+	case "service", "svc":
 		return "Service"
+	case "configmap", "cm":
+		return "ConfigMap"
+	case "secret":
+		return "Secret"
+	case "persistentvolumeclaim", "pvc":
+		return "PersistentVolumeClaim"
+	case "persistentvolume", "pv":
+		return "PersistentVolume"
+	case "ingress", "ing":
+		return "Ingress"
+	case "job":
+		return "Job"
+	case "cronjob":
+		return "CronJob"
+	case "serviceaccount", "sa":
+		return "ServiceAccount"
+	case "namespace", "ns":
+		return "Namespace"
+	case "replicaset", "rs":
+		return "ReplicaSet"
 	default:
-		return kind
+		return k
 	}
 }
 

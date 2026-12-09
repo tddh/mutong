@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"gitee.com/tddh/mutong/interfaces"
+	"gitee.com/tddh/mutong/pkg/k8sgvr"
 	"gitee.com/tddh/mutong/services/httpclient"
 )
 
@@ -375,6 +376,28 @@ func getDefaultMapping() map[string][]MetricQueryConfig {
 				ForUI:            true,
 				ForLLM:           true,
 			},
+			{
+				ResourceKind:  "StatefulSet",
+				MetricName:    "kube_statefulset_status_replicas_updated",
+				QueryTemplate: "kube_statefulset_status_replicas_updated{namespace=\"%s\",statefulset=\"%s\"}",
+				LabelKey:      "statefulset",
+				Description:   "StatefulSet 已更新到目标版本的副本数",
+				Unit:          "个",
+				Category:      "rollout",
+				ForUI:         true,
+				ForLLM:        true,
+			},
+			{
+				ResourceKind:  "StatefulSet",
+				MetricName:    "statefulset_rollout_complete",
+				QueryTemplate: "(kube_statefulset_status_current_revision{namespace=\"%s\",statefulset=\"%s\"} == kube_statefulset_status_update_revision{namespace=\"%s\",statefulset=\"%s\"})",
+				LabelKey:      "statefulset",
+				Description:   "StatefulSet 滚动是否完成（current_revision == update_revision）",
+				Unit:          "boolean",
+				Category:      "rollout",
+				ForUI:         true,
+				ForLLM:        true,
+			},
 		},
 		"DaemonSet": {
 			{
@@ -399,6 +422,17 @@ func getDefaultMapping() map[string][]MetricQueryConfig {
 				ThresholdWarning: 0,
 				ForUI:            true,
 				ForLLM:           true,
+			},
+			{
+				ResourceKind:  "DaemonSet",
+				MetricName:    "kube_daemonset_status_updated_number_scheduled",
+				QueryTemplate: "kube_daemonset_status_updated_number_scheduled{namespace=\"%s\",daemonset=\"%s\"}",
+				LabelKey:      "daemonset",
+				Description:   "DaemonSet 已更新到目标版本的节点数",
+				Unit:          "个",
+				Category:      "rollout",
+				ForUI:         true,
+				ForLLM:        true,
 			},
 		},
 		"Service": {
@@ -668,6 +702,11 @@ func (s *QueryService) GetServiceMetrics(ctx context.Context, namespace, name st
 	return s.QueryMetric(ctx, "Service", namespace, name)
 }
 
+// GetPVCMetrics 获取指定 PVC 的容量/使用率（模板键 persistentvolumeclaim，与 pvc.yml 对齐）
+func (s *QueryService) GetPVCMetrics(ctx context.Context, namespace, name string) ([]QueryResult, error) {
+	return s.QueryMetric(ctx, "PVC", namespace, name)
+}
+
 // GetDeploymentCPUUtilization 获取指定 Deployment 的 CPU 利用率（百分比）
 func (s *QueryService) GetDeploymentCPUUtilization(ctx context.Context, namespace, deployment string) (float64, error) {
 	results, err := s.QueryMetric(ctx, "Deployment", namespace, deployment)
@@ -926,6 +965,22 @@ func (a *metricsQuerierAdapter) GetDaemonSetMetrics(ctx context.Context, namespa
 
 func (a *metricsQuerierAdapter) GetServiceMetrics(ctx context.Context, namespace, name string) ([]interfaces.MetricDataPoint, error) {
 	results, err := a.svc.GetServiceMetrics(ctx, namespace, name)
+	if err != nil {
+		return nil, err
+	}
+	return convertToMetricDataPoints(results), nil
+}
+
+func (a *metricsQuerierAdapter) GetPVCMetrics(ctx context.Context, namespace, name string) ([]interfaces.MetricDataPoint, error) {
+	results, err := a.svc.GetPVCMetrics(ctx, namespace, name)
+	if err != nil {
+		return nil, err
+	}
+	return convertToMetricDataPoints(results), nil
+}
+
+func (a *metricsQuerierAdapter) QueryResourceMetrics(ctx context.Context, kind, namespace, name string) ([]interfaces.MetricDataPoint, error) {
+	results, err := a.svc.QueryMetric(ctx, k8sgvr.NormalizeKind(kind), namespace, name)
 	if err != nil {
 		return nil, err
 	}

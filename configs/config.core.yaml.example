@@ -13,6 +13,10 @@ kubernetes:
   # 单文件模式（向后兼容，与 clusters 二选一）
   # config: kubeconfig
 
+  # Secret 明文受控读取开关（默认 false）：开启后 admin 可经 live/get?reveal=true 读 Secret 明文，
+  # 每次访问（含拒绝）落 secret_access_audit 审计，每用户 10 次/分限流。
+  # allowSecretReveal: false
+
   # 多集群模式（推荐）
   clusters:
     # - name: "prod-bj"               # 集群标识，全局唯一

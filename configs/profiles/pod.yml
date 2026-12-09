@@ -14,19 +14,3 @@ metrics:
   - name: restart_count
     promql: 'kube_pod_container_status_restarts_total{pod="{{name}}",namespace="{{namespace}}"}'
     unit: "count"
-topology:
-  - relation: "OwnedBy"
-    direction: "outbound"
-    label: "controller"
-  - relation: "RunsOn"
-    direction: "outbound"
-    label: "node"
-  - relation: "SvcToPods"
-    direction: "inbound"
-    label: "services"
-evidence:
-  - source: "elasticsearch"
-    index: "k8s-logs-*"
-    query: 'kubernetes.pod.name:"{{name}}" AND kubernetes.namespace:"{{namespace}}" AND log.level:"error"'
-    limit: 50
-    fallback: "k8s_events"

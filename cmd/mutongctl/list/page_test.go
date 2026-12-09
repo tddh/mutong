@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"gitee.com/tddh/mutong/cmd/mutongctl/internal/api"
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/client"
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/iostreams"
 )
@@ -73,11 +74,21 @@ func TestListNodesNoTruncationNote(t *testing.T) {
 	}
 }
 
-// 六个 list 命令都必须注册 --page/--page-size。
+// 图查询类 list 命令必须注册 --page/--page-size；live 类命令走 --limit（服务端无分页语义）。
 func TestListCommandsHavePageFlags(t *testing.T) {
+	live := map[string]bool{}
+	for _, k := range api.LiveKinds {
+		live[k.Command] = true
+	}
 	f := &Factory{}
 	cmds := NewCmdList(f)
 	for _, sub := range cmds.Commands() {
+		if live[sub.Name()] {
+			if sub.Flags().Lookup("limit") == nil {
+				t.Errorf("list %s missing --limit flag", sub.Name())
+			}
+			continue
+		}
 		if sub.Flags().Lookup("page") == nil || sub.Flags().Lookup("page-size") == nil {
 			t.Errorf("list %s missing pagination flags", sub.Name())
 		}

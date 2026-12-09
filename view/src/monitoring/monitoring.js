@@ -13,6 +13,7 @@ createApp({
     const loading = ref(false)
     const error = ref(null)
     const allResources = ref([])
+    const resourceTypes = ref(['Pod', 'Node', 'Deployment', 'StatefulSet', 'DaemonSet', 'Service'])
 
     const namespaces = computed(() =>
       [...new Set(allResources.value.map((r) => r.namespace).filter(Boolean))].sort(),
@@ -144,11 +145,23 @@ createApp({
 
     onMounted(async () => {
       await loadResources()
+      // N5：资源类型下拉从 catalog 动态取表，新增 profile 的 Kind 自动出现
+      try {
+        const res = await fetch('/api/v1/monitoring/catalog')
+        if (res.ok) {
+          const catalog = await res.json()
+          const kinds = [...new Set((catalog || []).map((c) => c.resourceType).filter(Boolean))].sort()
+          if (kinds.length) resourceTypes.value = kinds
+        }
+      } catch (err) {
+        console.error('Failed to load metric catalog:', err)
+      }
     })
 
     return {
       selectedNs,
       selectedType,
+      resourceTypes,
       selectedResource,
       metrics,
       loading,

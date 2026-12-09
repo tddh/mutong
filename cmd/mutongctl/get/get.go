@@ -3,6 +3,7 @@ package get
 import (
 	"github.com/spf13/cobra"
 
+	"gitee.com/tddh/mutong/cmd/mutongctl/internal/api"
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/client"
 	"gitee.com/tddh/mutong/cmd/mutongctl/internal/iostreams"
 )
@@ -19,5 +20,8 @@ func NewCmdGet(f *Factory) *cobra.Command {
 	}
 	cmd.AddCommand(NewCmdGetPod(f, nil))
 	cmd.AddCommand(NewCmdGetNode(f, nil))
+	for _, k := range api.LiveKinds {
+		cmd.AddCommand(NewCmdGetLive(f, k, nil))
+	}
 	return cmd
 }

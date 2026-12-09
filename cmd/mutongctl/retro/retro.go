@@ -25,6 +25,7 @@ func NewCmdRetro(f *Factory, confirm *bool) *cobra.Command {
 	cmd.AddCommand(NewCmdTimeline(f, nil))
 	cmd.AddCommand(NewCmdCausalChain(f, nil))
 	cmd.AddCommand(NewCmdUpdate(f, confirm, nil))
+	cmd.AddCommand(NewCmdRevisions(f, nil))
 	cmd.AddCommand(NewCmdResource(f, nil))
 	return cmd
 }

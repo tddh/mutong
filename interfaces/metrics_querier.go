@@ -9,6 +9,9 @@ type MetricsQuerier interface {
 	GetStatefulSetMetrics(ctx context.Context, namespace, name string) ([]MetricDataPoint, error)
 	GetDaemonSetMetrics(ctx context.Context, namespace, name string) ([]MetricDataPoint, error)
 	GetServiceMetrics(ctx context.Context, namespace, name string) ([]MetricDataPoint, error)
+	GetPVCMetrics(ctx context.Context, namespace, name string) ([]MetricDataPoint, error)
+	// QueryResourceMetrics 通用按 Kind 查询（映射表驱动，新增 profile 自动生效）。
+	QueryResourceMetrics(ctx context.Context, kind, namespace, name string) ([]MetricDataPoint, error)
 	QueryMetricTimeseries(ctx context.Context, expr string, start, end int64, step int64) ([]TimeSeriesDataPoint, error)
 	GetMetricCatalog(ctx context.Context, forUI, forLLM bool) ([]MetricCatalogEntry, error)
 	CheckHealth(ctx context.Context) error

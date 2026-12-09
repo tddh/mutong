@@ -26,12 +26,7 @@
                     <div class="control-group">
                         <label>资源类型</label>
                         <select v-model="selectedType" class="search-input">
-                            <option value="Pod">Pod</option>
-                            <option value="Node">Node</option>
-                            <option value="Deployment">Deployment</option>
-                            <option value="StatefulSet">StatefulSet</option>
-                            <option value="DaemonSet">DaemonSet</option>
-                            <option value="Service">Service</option>
+                            <option v-for="t in resourceTypes" :key="t" :value="t">{{ t }}</option>
                         </select>
                     </div>
                     <div class="control-group">

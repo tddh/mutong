@@ -32,6 +32,9 @@ type PostmortemInsightsPrompt struct {
 	AffectedServices []string `json:"affected_services,omitempty"`
 	MetricsSummary   string   `json:"metrics_summary,omitempty"`
 	LogsHighlights   string   `json:"logs_highlights,omitempty"`
+	// N7：对话确证与执行记录（优先级：对话确证 > 深度诊断 > 首次快照）
+	ChatEvidence     string `json:"chat_evidence,omitempty"`
+	ExecutionSummary string `json:"execution_summary,omitempty"`
 }
 
 type PostmortemInsightsResult struct {

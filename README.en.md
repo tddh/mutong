@@ -186,7 +186,8 @@ Implements the Model Context Protocol (MCP) with 22 diagnosis tools + 7 executio
 | `search_knowledge_base` | Search the web for real-time technical information (Tavily, returns an AI summary + article links) |
 | `search_github_issues` | Search GitHub Issues for known bugs and fixes |
 | `list_alerts` | Simplified active alert list |
-| `generate_retrospective` | Generate a postmortem report (conditionally enabled) |
+| `generate_retrospective` | Generate a postmortem report (conditionally enabled); returns the existing report for the same fingerprint unless `regenerate=true` |
+| `update_retrospective` | Correct an existing postmortem (root cause/resolution/lessons) with reason; operator+ role, caller identity recorded, revision history kept |
 
 **Execution-class tools (self-healing proposals; an alert fingerprint is mandatory, calls without supporting diagnosis are rejected outright; pending proposals are deduplicated per alert cycle and voided once the alert resolves)**:
 
@@ -195,10 +196,12 @@ Implements the Model Context Protocol (MCP) with 22 diagnosis tools + 7 executio
 | `restart_pod_safe` | Safe group (auto gate) | Safely restart a Pod (graceful Eviction first, Delete fallback) |
 | `rollout_restart` | Safe group (auto gate) | Rolling restart of a Deployment (triggered via template annotation) |
 | `scale_deployment` | Safe group (auto gate) | Scale Deployment replicas (protected by `maxReplicas`) |
+| `scale_workload` | Safe group (auto gate) | Scale Deployment/StatefulSet replicas by kind (DaemonSet rejected; StatefulSet scale-down keeps PVCs) |
 | `update_deployment_image` | Proposal group (mandatory human approval) | Propose a container image change (post-execution verification, automatic rollback on failure) |
 | `adjust_resource_limits` | Proposal group (mandatory human approval) | Propose CPU/memory requests/limits adjustments (post-execution verification, automatic rollback on failure) |
 | `delete_pod` | Proposal group (mandatory human approval) | Propose deleting a Pod so the controller recreates it (only for controller-managed Pods) |
 | `rollout_undo` | Proposal group (mandatory human approval) | Propose rolling a Deployment back to a previous revision (ReplicaSet revision, specific revision supported) |
+| `rollout_undo_workload` | Proposal group (mandatory human approval) | Propose rollback for Deployment (ReplicaSet) or StatefulSet (ControllerRevision restores spec.template; rejected when volumeClaimTemplates differ); DaemonSet rejected |
 
 > Safe-group calls enter the existing gate (auto mode + diagnosis confidence threshold). Proposal-group tools only create pending-approval records and are **never auto-executed under any circumstances** — a human must approve them in the execution records before they take effect.
 
@@ -716,13 +719,15 @@ Vite dev proxy configuration (applied automatically by `just dev-ui`):
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/v1/k8s/resources/{name}` | Get details of a specific resource |
+| GET | `/api/v1/k8s/resources/{name}` | Catch-all live resource query (legacy) |
 | GET | `/api/v1/k8s/resources/graph/nodes` | Get all resource nodes |
 | GET | `/api/v1/k8s/resources/graph/edges` | Get all resource relationships |
 | GET | `/api/v1/k8s/resources/graph/metadata` | Get resource type and namespace metadata |
 | GET | `/api/v1/k8s/resources/graph/search` | Search resource relationships |
 | GET | `/api/v1/k8s/resources/graph/resource-define` | Get resource type definitions |
 | GET | `/api/v1/k8s/resources/graph/suggest` | Resource search autocomplete suggestions |
+| GET | `/api/v1/k8s/resources/live/list` | Live list of any Kind (`kind` required; `namespace`/`cluster`/`limit` optional), bypasses the graph snapshot |
+| GET | `/api/v1/k8s/resources/live/get` | Live full definition of one resource (`kind`+`name`; Secret redacted to keys unless `reveal=true` with admin + `kubernetes.allowSecretReveal`) |
 
 ### Alert Management API
 

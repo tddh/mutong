@@ -48,7 +48,7 @@ describe('流式 shell 与对齐契约', () => {
     const files = [
       ...readdirSync(resolve(root, 'styles')).filter((f) => f.endsWith('.css')).map((f) => `styles/${f}`),
       'resource-table.css',
-      ...['monitoring', 'topology', 'diagnosis', 'terminal', 'inspection-history', 'retrospective-history']
+      ...['monitoring', 'topology', 'diagnosis', 'terminal', 'inspection-history', 'retrospective-history', 'retrospective']
         .map((d) => readdirSync(resolve(root, d)).filter((f) => f.endsWith('.css')).map((f) => `${d}/${f}`))
         .flat(),
     ]

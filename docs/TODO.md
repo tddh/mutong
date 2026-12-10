@@ -232,6 +232,7 @@
   *2026-12-10 P2 首批：①`Pager` 受控分页条抽为共享组件（DataTable 内部复用去重）；②告警页接入排序（名称/严重级别/数量/开始时间/业务应用，默认开始时间倒序，aria-sort 与 DataTable 同口径）与分页（每页 50，行号跨页连续，筛选/排序变化回第一页）；整页挂载测试 5 用例入闸（alerts.paging.test.ts）。**剩余**巡检历史/资源表格换用 DataTable+Pager 统一口径、表单验证反馈、键盘快捷键、无障碍增强。*
   *2026-12-10 P2 二批（1+2+3 一次完成）：①巡检历史/资源表格页码条统一换共享 `Pager`（资源表格删自绘页码 52 行，排序头补 aria-sort）；②复盘历史编辑表单即时校验——诊断结论/解决措施/经验教训/改进项描述非空、截止日期 YYYY-MM-DD 且真实存在，输入即红框（.is-invalid）+行内小字（.field-error，danger 语义档），保存前拦截；③快捷键最小集——告警页与资源表格 `/` 聚焦搜索（输入态不劫持，placeholder 提示），告警页 `Esc` 关详情抽屉；测试 4 用例入闸（p2-interactions.test.ts）。**无障碍专项经用户裁定不做**（内部运维台无读屏用户），新代码顺手带 aria；⌘K 命令面板维持 §9 搁置。本项剩余：动画过渡、平板/手机断点细调。*
   *已知偏差（2026-12-10 目视）：状态页四接口均返回空对象 `{}` 时仍渲染五面板（字段为「—」），未进空态；空态仅在接口失败或无任何字段时触发，属可接受降级。*
+  *2026-12-10 复盘分析页重建（用户批准「开工，复盘分析一次搞定」）：按效果图 `artifacts/ui-samples/retrospective.html` 落地五面板叙事——元信息条（等级/时长/检测方式/MTTD/状态）+ 事件时间线 / 根因分析 / 影响面（左 2）+ 行动项 / 经验教训（右 1），窄屏退单列。数据全接现有 API（timeline/causal-chain/postmortem/history），根因取 EditableField.final 优先；行动项换共享 DataTable（事项含负责人副行/期限/状态徽标），「N 条已指派」口径保留；`?alert_fingerprint=` 直达自动分析；三态（骨架/EmptyState 带出口/error-banner 重试按来源分流）。旧版 2722 行 h() 长卷（G6 业务拓扑/因果图、日志、看板）删除，编辑与版本对照留在历史复盘页（「去编辑」跳转）。新增 `retrospective.css`（全语义 token）；挂载测试重写 11 用例（retrospective.smoke.test.ts）。*
 
 - [ ] **用户/角色 CRUD**：当前仅 `GET /api/v1/users` 和 `GET /api/v1/roles`，需补充 POST/PUT/DELETE + DB 表操作
   *涉及文件：`controllers/user_controller.go`、`controllers/role_controller.go`、`services/user_service.go`、`services/role_service.go`、`models/`*

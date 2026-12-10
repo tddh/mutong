@@ -1,0 +1,189 @@
+/* 复盘分析页局部样式：五面板叙事布局（效果图 artifacts/ui-samples/retrospective.html）。
+   壳/面板/表格/徽标/三态一律复用 components.css 的 .m-* 共享类；
+   本文件只补页面独有的 2:1 网格、时间线、影响条与经验列表。色值全部语义 token。 */
+
+.retro-fp-form {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: stretch;
+  flex-wrap: wrap;
+  margin-bottom: var(--sp-5);
+}
+.retro-fp-form .m-input {
+  flex: 1;
+  min-width: 260px;
+}
+
+/* 元信息条：等级 / 持续时长 / 检测方式 / MTTD / 状态 */
+.retro-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-5);
+}
+.retro-meta-item {
+  background: var(--surface-card);
+  border: 1px solid var(--border-default);
+  border-radius: var(--card-radius);
+  padding: var(--sp-3) var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.retro-meta-k {
+  font-size: var(--fs-200);
+  color: var(--text-muted);
+}
+.retro-meta-v {
+  font-size: var(--fs-500);
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+
+/* 主网格：左 2 右 1（时间线/根因/影响面 | 行动项/经验教训），窄屏退单列 */
+.retro-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--sp-4);
+  align-items: start;
+}
+.retro-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+.retro-col .m-panel {
+  margin-bottom: 0;
+}
+@media (max-width: 1100px) {
+  .retro-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 事件时间线：竖排节点，severity 决定圆点语义色 */
+.retro-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.retro-timeline li {
+  position: relative;
+  padding: 0 0 var(--sp-4) var(--sp-5);
+  border-left: 2px solid var(--border-split);
+  margin-left: 5px;
+  font-size: var(--fs-300);
+  color: var(--text-primary);
+  line-height: 1.55;
+}
+.retro-timeline li:last-child {
+  border-left-color: transparent;
+  padding-bottom: 0;
+}
+.retro-timeline li::before {
+  content: '';
+  position: absolute;
+  left: -6px;
+  top: 4px;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--r-full);
+  background: var(--text-muted);
+  border: 2px solid var(--surface-card);
+}
+.retro-timeline li[data-tone='critical']::before,
+.retro-timeline li[data-tone='error']::before {
+  background: var(--st-danger-fg);
+}
+.retro-timeline li[data-tone='warning']::before {
+  background: var(--st-warning-fg);
+}
+.retro-timeline li[data-tone='pass']::before {
+  background: var(--st-success-fg);
+}
+.retro-timeline li[data-tone='info']::before {
+  background: var(--accent);
+}
+.retro-tt {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  font-size: var(--fs-200);
+  margin-right: var(--sp-2);
+  white-space: nowrap;
+}
+.retro-timeline b {
+  font-weight: 600;
+}
+.retro-timeline .retro-sub {
+  color: var(--text-secondary);
+  font-size: var(--fs-200);
+}
+
+/* 影响面横条：label + 轨道 + 计数 */
+.retro-bar-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) 0;
+  font-size: var(--fs-300);
+}
+.retro-bar-label {
+  color: var(--text-secondary);
+}
+.retro-bar-value {
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.retro-bar-seg[data-tone='danger'] {
+  background: var(--st-danger-fg);
+}
+.retro-bar-seg[data-tone='warning'] {
+  background: var(--st-warning-fg);
+}
+
+/* 经验教训列表 */
+.retro-lessons {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  font-size: var(--fs-300);
+  color: var(--text-primary);
+  line-height: 1.6;
+}
+.retro-lessons li::marker {
+  color: var(--accent);
+}
+
+/* 报告未生成时的引导卡 */
+.retro-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-6) var(--sp-4);
+  text-align: center;
+}
+.retro-cta-desc {
+  color: var(--text-secondary);
+  font-size: var(--fs-300);
+  max-width: 560px;
+  line-height: 1.6;
+}
+
+/* 行动项表格内的次要行（负责人） */
+.retro-owner-sub {
+  font-size: var(--fs-200);
+  color: var(--text-muted);
+  margin-top: 2px;
+}

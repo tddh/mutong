@@ -46,7 +46,7 @@ describe('主题语义层', () => {
     }
   })
 
-  it('图表与图形结构色两主题都是 6 位 hex（retrospective.js:619 会拼 color + "10"）', () => {
+  it('图表与图形结构色两主题都是 6 位 hex（G6/force-graph 会拼 color + "10"，见 topo-graph.js 与历史复盘页）', () => {
     const keys = [
       ...Array.from({ length: 12 }, (_, i) => `--chart-${i + 1}`),
       '--graph-canvas-bg',

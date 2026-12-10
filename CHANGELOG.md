@@ -4,6 +4,8 @@
 
 ### Added
 
+- 告警状态对账 `alert.reconcile`（2026-12-10）：以 vmalert remoteWrite 落入 VM 的 `ALERTS{alertstate="firing"}` 为权威活跃集，定时比对本地 firing，身份键（alertname|namespace|pod|container|cluster）不在权威集且静默超 graceMin 者标 resolved，兜底发送端漏发/AM 超时丢弃恢复；权威集查询失败或为空不动数据；配置 enabled/prometheusUrl/intervalSec/graceMin（见 config.alert.yaml.example）
+- 告警链路可观测（2026-12-10）：webhook 入口日志 Debug→Info（groupKey/status/alertCount）；新增 `alert_webhook_in_flight` gauge 与 `alert_webhook_deadline_exceeded_total` counter；`alerts_process_errors_total{stage}` 枚举增加 deadline；对账每轮刷新 alerts_active gauge
 - mutongctl 契约全面对齐（CLI 21 个命令模块）：既有命令修复 logs search 参数名 q→query、logs pod namespace 必填、--since 支持 15m/1h/2d 自动换算整数分钟、metrics kind 大小写规范化、inspect list 补 start/end 与 {reports,count} 包装解析、alert suppression 解 {ruleEngine} 包装、system status/stats overview/retro get/retro search/inspect trend DTO 对齐服务端真实结构、告警 DTO 改 models/alert.ProcessedAlert（富化字段为真实字段）、terminal WebSocket 携带登录 token、exec audit 补 fingerprint 过滤与 timestamp、查询参数统一 url.Values 转义（PromQL 含 +/&/空格不再出错）、长任务（巡检执行/复盘生成/诊断）统一 5 分钟超时
 - mutongctl 新增命令：exec approve/toggle/diagnose-and-execute（强制 --confirm + admin 门禁，409 三语义透出）、diagnose rerun/tools/mcp/chat（context/ask/会话管理）、inspect rules CRUD+toggle、metrics catalog/health、alert sources/health、topo suggest/edges/metadata/define（search 改服务端模糊匹配）、retro update/resource、stats total/backfill、trace query/spans/services、terminal namespaces/pods/containers、biz calls/app、auth me、logs warn/info；list 六命令支持 --page/--page-size 与 totalCount 截断提示；get pod/node 改按 totalCount 循环翻页查找（此前单页 500 截断会误报 not found）
 - mutongctl 输出与护栏：-o table 实现真实对齐表格（此前为提示语+JSON 假实现），默认输出保持 json 不变；403 统一提示 admin 角色/--admin-key；新增三层契约测试（A 层真实 models marshal→CLI 解析、B 层真实 controller+httptest、C 层路由覆盖+豁免表，支持嵌套 group 前缀递归解析），CI go test ./... 自动入闸；修复 Justfile cli-skill-dst 变量嵌套不展开导致 skill 分发到字面量目录的既有 bug
@@ -29,6 +31,9 @@
 
 ### Fixed
 
+- 告警抑制器锁序死锁（2026-12-09 事故根因，`services/alert/suppressor.go`）：checkCausalSuppression 持 indexMu 读锁期间再取 activeMu 读锁，与 updateActiveAlerts/evictStaleAlerts 的 activeMu→indexMu 写序交叉等锁，firing/resolved 并发碰撞时 worker 永久挂起 → webhook 不回复 → Alertmanager 重试耗尽丢弃 resolved（线上 7932 次通知失败、10 条孤儿 firing）。现统一 activeMu→indexMu 锁序：读锁内快照下游指纹后再读活跃表；并发死锁复现测试入闸
+- webhook 挂死防线（2026-12-10）：Process 单批整体 deadline 8s，到点返回已完成部分、未完成 worker 后台继续落库；富化路径图库查询改 ExecuteWithTimeout 1.5s 服务端上限（NebulaGraphAdapter 新增 ExecuteAndCheckTimeout），图库病态时富化降级而非挂起
+- 资源表格搜索（`services/getResource.go`）：GetAllResources 此前忽略 search 参数、仅前端在首 500 条内二次过滤（不选类型搜不到目标）；现分页前按 name/kind/namespace 模糊过滤，search 入缓存键，totalCount/分页随之正确；回归测试入闸
 - 执行前一致性守卫误拦（`services/executor/workload.go`、`services/mcp/workload_tools.go`、`services/mcp/exec_tools.go`）：此前比较 `resourceVersion`，而控制器更新 Deployment status（如 ImagePullBackOff/ProgressDeadlineExceeded）也会递增 rv，导致提案后一分钟内审批被误判「目标已变更」拒绝。提案现记录 `metadata.generation`（仅 spec 变化递增），执行前优先比较 generation；旧提案无 generation 时回退 rv，保持兼容；已陈旧的存量提案仍会被 rv 分支拒绝，需重新生成提案后再审批。新增 generation 匹配/漂移/不一致三组回归测试，以及三种 kind 的版本采集测试。
 - 已删除 Pod 三态取证（`services/mcp/server.go`、`graph_tools.go`、`services/diagnosis/graph_read.go`）：换镜像/滚动更新后旧 Pod 被删除，告警仍指向旧 Pod 时 `inspect_resource`/`get_ownership_chain` 此前直接 NotFound 或误判「无控制器归属（裸 Pod）」→ 现按三态返回终态结论：API 存活走原路径；API NotFound 且图有节点走历史链（`QueryDeletedOwnershipChain`，child 放开 is_deleted、owner 限存活）附删除前快照+历史事件；图无记录明确「无法取证」。已删除路径绝不输出裸 Pod 判定；`get_pod_logs` NotFound 改终态成功返回引导 ES 历史日志；三处聊天 sysMsg 加防重复搜索规则（NotFound 是终态、禁止换参数重查、取证各查一次）
 - AI 诊断对话 markdown 渲染（`view/src/diagnosis/diagnosis.js`）：流式纯换行 chunk 被 `trim()` 过滤丢弃，段落/标题结构破坏（`##` 粘进上一行渲染成普通文本）→ 保留空白 chunk；中文模型常输出无空格标题（`##结论`），CommonMark 不认 → `renderMarkdown` 入口规整（跳过围栏代码块，`(?=[^\s#])` 防回溯改坏规范标题）

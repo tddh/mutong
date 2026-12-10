@@ -104,10 +104,22 @@ Alertmanager / 外部系统
      未设 MUTONG_WEBHOOK_SECRET 时默认拒绝，除非 MUTONG_WEBHOOK_ALLOW_UNSIGNED=true
    • external：X-Alert-Token 常量时间比对，或依赖 IP 白名单；两者都未配置则拒绝
    ▼
-AlertService.Process → processSingleAlert（并发处理每条告警）
-   enricher.Enrich(2s 超时，失败降级) → suppressor.CheckSuppression → router.Route
+AlertService.Process → processSingleAlert（并发处理每条告警；单批整体 deadline 8s，
+   到点返回已完成部分、未完成 worker 后台继续落库，保证 webhook 回复不超 AM 通知超时）
+   enricher.Enrich(失败降级；图库查询走 ExecuteWithTimeout 1.5s 服务端上限)
+   → suppressor.CheckSuppression → router.Route
    → storage.Save → aggregator.Add → notifier.Notify（未抑制时）
    → go autoDiagnosisPipeline.OnAlertProcessed
+
+**锁序约定（2026-12-10 死锁修复）**：suppressor 的 activeMu → indexMu 为唯一合法嵌套顺序；
+checkCausalSuppression 先在 activeMu 读锁内快照下游指纹再读活跃表，禁止持 indexMu 反向取
+activeMu（旧实现交叉等锁致 worker 永久挂起、webhook 不回复、AM 丢弃 resolved）。
+
+**状态对账（alert.reconcile，2026-12-10 新增）**：以 vmalert remoteWrite 落入 VM 的
+`ALERTS{alertstate="firing"}` 为权威活跃集，定时（intervalSec，默认 60s）比对本地 firing；
+身份键 alertname|namespace|pod|container|cluster 不在权威集且静默超 graceMin（默认 10min）
+者标 resolved（兜底发送端漏发/丢弃恢复）。权威集查询失败或为空时不做任何标记。
+prometheusUrl 空回退 prometheus.url；enabled=false 关闭。
 
 抑制检查顺序（suppressor.CheckSuppression）：severity 豁免 → criticality 豁免
    → 拓扑路径抑制 → 声明式规则（routing.inhibition.rules：source/target 条件
@@ -132,6 +144,9 @@ controllers 拒绝分支经 `alert.RecordWebhookInvalid` 计数）、`diagnosis_
 `topology_sync_errors_total` / `topology_sync_duration_seconds`（ForceSyncResources 每轮口径，不计单条写边失败；informer 未就绪的启动中止只记日志不计 errors），
 `executor_pending_plans`（待审批计划 gauge，30s 从审计存储 CountPending 刷新，启动即 0）。
 以上 CounterVec 封闭枚举全部启动预创建零值序列。
+2026-12-10 新增：`alert_webhook_in_flight`（在途 webhook 批次 gauge，持续 >0 = handler 挂死）、
+`alert_webhook_deadline_exceeded_total`（触整体 deadline 返回部分结果的批次计数）；
+`alerts_process_errors_total{stage}` 枚举增加 deadline。
 P2 LLM 与工具指标（2026-12-04）：`llm_calls_total{origin,result}`（origin=chat/diagnosis/postmortem/other，result=success/error，
 Eino `TokenTrackingChatModel` 与 HTTP provider 各调用出口统一埋点，覆盖界面对话、自动诊断与复盘；启动预创建 8 条零值序列）、
 `llm_tokens_total{token_type}`（input/output，只累加响应真实 usage，

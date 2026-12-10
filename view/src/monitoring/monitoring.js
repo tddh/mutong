@@ -1,3 +1,4 @@
+import '../utils/vue-compiler.js'
 import { createApp, ref, computed, watch, onMounted } from 'vue'
 import { NavBar } from '../components/SharedComponents.js'
 import '../styles/common.css'

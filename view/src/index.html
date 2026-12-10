@@ -9,7 +9,11 @@
     <div id="app">
         <nav-bar></nav-bar>
         <div class="container">
-            <page-header title="运维仪表盘" :desc="desc"></page-header>
+            <page-header title="运维仪表盘" :desc="desc">
+                <template #actions>
+                    <m-btn variant="default" icon="refresh" @click="loadAll">刷新</m-btn>
+                </template>
+            </page-header>
 
             <div class="error-banner" v-if="error">
                 <span>概览数据加载失败：{{ error }}</span>
@@ -25,22 +29,69 @@
                 </div>
             </div>
             <div class="m-stat-grid" v-else-if="!error">
-                <stat-card title="资源总数" :value="stats.resources.total" tone="accent" icon="table"></stat-card>
+                <!-- 资源/节点/Pod/被抑制无历史存储：不造曲线、不编 delta，只给真实派生说明 -->
+                <stat-card title="资源总数" :value="stats.resources.total" tone="accent" icon="table"
+                    :hint="clusterCount !== null ? `覆盖 ${clusterCount} 个集群` : ''"></stat-card>
                 <stat-card title="节点数" :value="stats.resources.nodes" tone="success" icon="cluster"></stat-card>
                 <stat-card title="Pod 数" :value="stats.resources.pods" tone="alt" icon="topology"></stat-card>
-                <stat-card title="活跃告警" :value="stats.alerts.active" :tone="stats.alerts.active > 0 ? 'danger' : 'neutral'" icon="alert"></stat-card>
+                <!-- 活跃告警卡：sparkline 用近 24h 每小时触发的真实分桶 -->
+                <spark-stat-card title="活跃告警" :value="stats.alerts.active"
+                    :tone="stats.alerts.active > 0 ? 'danger' : 'neutral'" icon="alert"
+                    :spark="alertsSec.data ? alertsSec.data.buckets.map(b => b.count) : []"
+                    color="var(--st-danger-fg)"
+                    :hint="alertsSec.data ? '近 24h 每小时触发' : ''"></spark-stat-card>
                 <stat-card title="被抑制" :value="stats.alerts.suppressed" tone="warning" icon="inspect"></stat-card>
-                <stat-card title="巡检异常" :value="stats.inspection.issues" :tone="stats.inspection.issues > 0 ? 'warning' : 'neutral'" icon="status"></stat-card>
+                <!-- 巡检异常卡：sparkline 用 inspection.trend 的每日异常数（真实历史） -->
+                <spark-stat-card title="巡检异常" :value="stats.inspection.issues"
+                    :tone="stats.inspection.issues > 0 ? 'warning' : 'neutral'" icon="status"
+                    :spark="trendSec.data || []"
+                    color="var(--st-warning-fg)"
+                    :hint="trendSec.data && trendSec.data.length >= 2 ? '近 30 日每日异常数' : ''"></spark-stat-card>
             </div>
 
-            <h2 class="m-section-title">快捷入口</h2>
-            <div class="m-quick-grid">
-                <a class="m-quick" href="/view/topology/index.html"><m-icon name="topology"></m-icon><span>资源拓扑</span><m-icon class="m-quick-arrow" name="arrow" :size="14"></m-icon></a>
-                <a class="m-quick" href="/view/alerts/index.html"><m-icon name="alert"></m-icon><span>告警管理</span><m-icon class="m-quick-arrow" name="arrow" :size="14"></m-icon></a>
-                <a class="m-quick" href="/view/inspection/index.html"><m-icon name="inspect"></m-icon><span>巡检中心</span><m-icon class="m-quick-arrow" name="arrow" :size="14"></m-icon></a>
-                <a class="m-quick" href="/view/resource-table.html"><m-icon name="table"></m-icon><span>资源表格</span><m-icon class="m-quick-arrow" name="arrow" :size="14"></m-icon></a>
-                <a class="m-quick" href="/view/terminal/index.html"><m-icon name="terminal"></m-icon><span>Web 终端</span><m-icon class="m-quick-arrow" name="arrow" :size="14"></m-icon></a>
-                <a class="m-quick" href="/view/status/index.html"><m-icon name="status"></m-icon><span>系统状态</span><m-icon class="m-quick-arrow" name="arrow" :size="14"></m-icon></a>
+            <h2 class="m-section-title">运行态势</h2>
+            <div class="m-grid-2">
+                <m-panel title="告警严重度分布" hint="近 24h 活跃">
+                    <m-skeleton v-if="alertsSec.loading" :rows="3"></m-skeleton>
+                    <div v-else-if="alertsSec.error" class="error-banner">
+                        <span>告警数据加载失败：{{ alertsSec.error }}</span>
+                        <m-btn size="sm" @click="alertsSec.load()">重试</m-btn>
+                    </div>
+                    <severity-donut v-else :data="alertsSec.data.sev"></severity-donut>
+                </m-panel>
+
+                <m-panel title="告警趋势" hint="每小时触发数 · 红≥4 橙≥2">
+                    <m-skeleton v-if="alertsSec.loading" :rows="3"></m-skeleton>
+                    <div v-else-if="alertsSec.error" class="error-banner">
+                        <span>告警数据加载失败：{{ alertsSec.error }}</span>
+                        <m-btn size="sm" @click="alertsSec.load()">重试</m-btn>
+                    </div>
+                    <hourly-bars v-else :buckets="alertsSec.data.buckets"></hourly-bars>
+                </m-panel>
+
+                <m-panel title="集群健康" hint="节点 Ready 比例 · 实时探测">
+                    <template #actions>
+                        <m-btn size="sm" icon="refresh" title="重新探测" @click="clustersSec.load()"></m-btn>
+                    </template>
+                    <m-skeleton v-if="clustersSec.loading" :rows="4"></m-skeleton>
+                    <div v-else-if="clustersSec.error" class="error-banner">
+                        <span>集群数据加载失败：{{ clustersSec.error }}</span>
+                        <m-btn size="sm" @click="clustersSec.load()">重试</m-btn>
+                    </div>
+                    <cluster-health v-else :rows="clustersSec.data"></cluster-health>
+                </m-panel>
+
+                <m-panel title="最近事件" hint="告警 / 巡检 / 修复 · 近 7 日">
+                    <template #actions>
+                        <m-btn size="sm" icon="refresh" title="刷新事件" @click="eventsSec.load()"></m-btn>
+                    </template>
+                    <m-skeleton v-if="eventsSec.loading" :rows="5"></m-skeleton>
+                    <div v-else-if="eventsSec.error" class="error-banner">
+                        <span>事件数据加载失败：{{ eventsSec.error }}</span>
+                        <m-btn size="sm" @click="eventsSec.load()">重试</m-btn>
+                    </div>
+                    <event-timeline v-else :events="eventsSec.data"></event-timeline>
+                </m-panel>
             </div>
         </div>
     </div>

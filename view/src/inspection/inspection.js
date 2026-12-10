@@ -3,8 +3,8 @@ import { NavBar } from '../components/SharedComponents.js'
 import { API } from '../utils/api.js'
 import '../styles/common.css'
 
-const SEVERITY_COLORS = { critical: '#cf1322', warning: '#faad14', info: '#1890ff' }
-const SEVERITY_BG = { critical: '#fff1f0', warning: '#fff7e6', info: '#e6f7ff' }
+const SEVERITY_COLORS = { critical: 'var(--sev-critical-fg)', warning: 'var(--sev-warning-fg)', info: 'var(--sev-info-fg)' }
+const SEVERITY_BG = { critical: 'var(--sev-critical-bg)', warning: 'var(--sev-warning-bg)', info: 'var(--sev-info-bg)' }
 
 function severityBadge(severity) {
   const s = (severity || '').toLowerCase()
@@ -17,8 +17,8 @@ function severityBadge(severity) {
         borderRadius: '4px',
         fontSize: '12px',
         fontWeight: 600,
-        color: SEVERITY_COLORS[s] || '#666',
-        background: SEVERITY_BG[s] || '#f5f5f5',
+        color: SEVERITY_COLORS[s] || 'var(--st-neutral-fg)',
+        background: SEVERITY_BG[s] || 'var(--st-neutral-bg)',
       },
     },
     (severity || '').toUpperCase(),
@@ -88,7 +88,7 @@ createApp({
                   'tr',
                   {
                     key: `${issue.ruleName}-${idx}`,
-                    style: { borderBottom: '1px solid #f0f0f0' },
+                    style: { borderBottom: '1px solid var(--border-subtle)' },
                   },
                   [
                     h('td', tdStyle, severityBadge(issue.severity)),
@@ -107,7 +107,7 @@ createApp({
         ])
       : null
 
-    return h('div', [
+    return h('div', { class: 'm-page-root' }, [
       h(NavBar),
       h('div', { class: 'container' }, [
         h(
@@ -123,7 +123,7 @@ createApp({
               {
                 class: 'btn',
                 style:
-                  'padding:8px 16px;background:var(--primary-color);color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:14px;',
+                  'padding:8px 16px;background:var(--primary-color);color:var(--text-on-accent);border:none;border-radius:4px;cursor:pointer;font-size:14px;',
                 onClick: this.runInspection,
                 disabled: this.running,
               },
@@ -159,7 +159,7 @@ createApp({
                   issueTable,
                 ],
               )
-            : h('div', { class: 'card', style: 'text-align:center;color:#666;' }, '暂无巡检报告'),
+            : h('div', { class: 'card', style: 'text-align:center;color:var(--text-secondary);' }, '暂无巡检报告'),
       ]),
     ])
   },

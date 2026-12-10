@@ -1,106 +1,115 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 import { mount } from '@vue/test-utils'
 import { NavBar } from '../components/SharedComponents.js'
+import { NAV_MORE, NAV_PRIMARY } from '../components/nav.config.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const comp = readFileSync(resolve(here, '..', 'styles', 'components.css'), 'utf-8')
 
-/* 下拉菜单此前纯靠 CSS :hover 展开，鼠标从按钮移向面板时穿过 6px 缝隙，
-   :hover 当场断裂、菜单还没碰到就消失。现在开合走组件状态，
-   交互与样式契约都钉在这里。 */
-describe('更多菜单的交互', () => {
-  beforeEach(() => {
-    vi.useFakeTimers()
-  })
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
-  // 必须挂进 document.body：组件用 contains(e.target) 判定"点击在外部"，
-  // 游离在文档外的 wrapper 会让每次点击都被当成外部点击。
-  const setup = () => mount(NavBar, { attachTo: document.body })
-
-  it('点击展开、再点收起，aria-expanded 跟着走', async () => {
-    const w = setup()
-    await w.find('.nav-more-btn').trigger('click')
-    expect(w.find('.nav-more').classes()).toContain('is-open')
-    expect(w.find('.nav-more-btn').attributes('aria-expanded')).toBe('true')
-    await w.find('.nav-more-btn').trigger('click')
-    expect(w.find('.nav-more').classes()).not.toContain('is-open')
-    expect(w.find('.nav-more-btn').attributes('aria-expanded')).toBe('false')
+/* B 风格导航为左侧边栏：12 个入口分两组直显，原「更多」下拉整套删除
+   （hover 桥接、延迟收起、窄视口翻转测量都不再有存在理由）。
+   这里钉的是新形态的交互与样式契约。 */
+describe('侧边栏入口渲染', () => {
+  it('主入口与次级入口分组直显，共 12 项且顺序与 nav.config 一致', () => {
+    const w = mount(NavBar)
+    const groups = w.findAll('.nav-links')
+    expect(groups).toHaveLength(2)
+    const hrefs = w.findAll('.nav-links a').map((n) => n.attributes('href'))
+    expect(hrefs).toEqual([...NAV_PRIMARY, ...NAV_MORE].map((i) => i.href))
     w.unmount()
   })
 
-  it('移出后延迟收起，这段时间里移回则保持展开', async () => {
-    const w = setup()
-    const more = w.find('.nav-more')
-    await more.trigger('mouseenter')
-    expect(more.classes()).toContain('is-open')
-
-    await more.trigger('mouseleave')
-    vi.advanceTimersByTime(100)
-    await more.trigger('mouseenter')
-    vi.advanceTimersByTime(1000)
-    await w.vm.$nextTick()
-    expect(more.classes(), '斜向移动不该让菜单半路收起').toContain('is-open')
-
-    await more.trigger('mouseleave')
-    vi.advanceTimersByTime(400)
-    await w.vm.$nextTick()
-    expect(more.classes()).not.toContain('is-open')
+  it('次级组带分组标题，主组不带', () => {
+    const w = mount(NavBar)
+    const groups = w.findAll('.nav-links')
+    expect(groups[0].find('.nav-group-title').exists()).toBe(false)
+    expect(groups[1].find('.nav-group-title').exists()).toBe(true)
     w.unmount()
   })
 
-  it('点击菜单外或按 Esc 都能收起', async () => {
-    const w = setup()
-    await w.find('.nav-more-btn').trigger('click')
-    expect(w.find('.nav-more').classes()).toContain('is-open')
-    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    await w.vm.$nextTick()
-    expect(w.find('.nav-more').classes()).not.toContain('is-open')
-
-    await w.find('.nav-more-btn').trigger('click')
-    expect(w.find('.nav-more').classes()).toContain('is-open')
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    await w.vm.$nextTick()
-    expect(w.find('.nav-more').classes()).not.toContain('is-open')
+  it('当前路径对应入口标 active，其余不标', () => {
+    const w = mount(NavBar)
+    const active = w.findAll('.nav-links a.active')
+    // jsdom 默认路径为 /，不匹配任何入口
+    expect(active).toHaveLength(0)
     w.unmount()
   })
 
-  it('unmount 后摘掉全局监听，不留悬挂回调', async () => {
-    const w = setup()
-    await w.find('.nav-more-btn').trigger('click')
+  it('下拉遗留物已彻底移除，不再渲染 nav-more/nav-pop', () => {
+    const w = mount(NavBar)
+    expect(w.find('.nav-more').exists()).toBe(false)
+    expect(w.find('.nav-pop').exists()).toBe(false)
+    expect(w.find('.nav-more-btn').exists()).toBe(false)
+    expect(w.html()).not.toContain('aria-haspopup')
     w.unmount()
-    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    expect(true).toBe(true)
+  })
+
+  it('收起开关存在且可切换，状态持久化到 localStorage', async () => {
+    localStorage.removeItem('mutong.nav.collapsed')
+    const w = mount(NavBar)
+    const btn = w.find('.nav-collapse')
+    expect(btn.exists()).toBe(true)
+    expect(w.find('.navbar').classes()).not.toContain('collapsed')
+    await btn.trigger('click')
+    expect(w.find('.navbar').classes()).toContain('collapsed')
+    expect(localStorage.getItem('mutong.nav.collapsed')).toBe('1')
+    // 收起态文字摘除、图标保留，入口 title 兜底可读
+    expect(w.find('.nav-links a span').isVisible()).toBe(false)
+    expect(w.find('.nav-links a').attributes('title')).toBeTruthy()
+    await btn.trigger('click')
+    expect(w.find('.navbar').classes()).not.toContain('collapsed')
+    expect(localStorage.getItem('mutong.nav.collapsed')).toBe('0')
+    w.unmount()
+  })
+
+  it('挂载时读取持久化的收起态', () => {
+    localStorage.setItem('mutong.nav.collapsed', '1')
+    const w = mount(NavBar)
+    expect(w.find('.navbar').classes()).toContain('collapsed')
+    w.unmount()
+    localStorage.removeItem('mutong.nav.collapsed')
   })
 })
 
-describe('下拉的样式契约', () => {
+describe('侧边栏的样式契约', () => {
   const strip = comp.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ')
+  const rule = (sel: string) => strip.match(new RegExp(`${sel.replace(/[.()]/g, '\\$&')}\\s*\\{[^}]*\\}`))?.[0] ?? ''
 
-  it('面板常驻 DOM 由 is-open 驱动，不再 display:none 配合 :hover', () => {
-    const body = strip.match(/:where\(\.nav-pop\)\s*\{[^}]*\}/)?.[0] ?? ''
-    expect(body).not.toContain('display: none')
-    expect(body).toContain('visibility: hidden')
-    expect(strip).toContain(':where(.nav-more.is-open .nav-pop)')
-    expect(strip).not.toContain(':where(.nav-more:hover .nav-pop)')
+  it('侧栏宽度走 --nav-w 单源，全高 sticky 独立滚动', () => {
+    const nav = rule(':where(.navbar)')
+    expect(nav).toContain('width: var(--nav-w)')
+    expect(nav).toContain('position: sticky')
+    expect(nav).toContain('height: 100vh')
+    expect(nav).toContain('overflow-y: auto')
+    // 侧栏是 body 的横向 flex 子项，不得被压缩
+    expect(nav).toContain('flex: none')
   })
 
-  it('按钮与面板之间必须有桥接，否则 :hover 会在缝隙处断裂', () => {
-    expect(strip).toMatch(/:where\(\.nav-pop\)::before\s*\{[^}]*bottom:\s*100%/i)
-    // 定位本身不得再制造空隙；间距交给 margin-top + 桥接条
-    expect(strip).not.toMatch(/\.nav-pop\)\s*\{[^}]*top:\s*calc\(100%\s*\+/)
+  it('入口纵向排布，字号走 13px 档（侧栏比顶栏 pill 更紧凑）', () => {
+    expect(rule(':where(.nav-links)')).toContain('flex-direction: column')
+    expect(rule(':where(.nav-links a)')).toContain('--fs-300')
+    expect(rule(':where(.nav-brand)')).toContain('--fs-500')
   })
 
-  it('导航字号已整体提一档（pill 15px、brand 20px）', () => {
-    const pill = strip.match(/:where\(\.nav-links a\), :where\(\.nav-more-btn\)\s*\{[^}]*\}/)
-    expect(pill ? pill[0] : '').toContain('--fs-450')
-    const brand = strip.match(/:where\(\.nav-brand\)\s*\{[^}]*\}/)
-    expect(brand ? brand[0] : '').toContain('--fs-600')
+  it('窄屏退回顶部横栏，高度交给 --nav-height 供页面 calc 扣除', () => {
+    const media = strip.match(/@media \(max-width: 900px\)\s*\{[\s\S]*?\}\s*\}/)?.[0] ?? ''
+    expect(media, '缺少窄屏导航媒体查询').toBeTruthy()
+    expect(media).toContain('width: 100%')
+    expect(media).toContain('height: var(--nav-height)')
+    expect(media).toContain('flex-direction: row')
+  })
+
+  it('下拉桥接与翻转样式已随组件删除，不留死规则', () => {
+    expect(strip).not.toContain('.nav-pop')
+    expect(strip).not.toContain('.nav-more')
+  })
+
+  it('收起态走 --nav-w-rail 图标轨，窄屏顶栏不启用收起', () => {
+    expect(rule(':where(.navbar.collapsed)')).toContain('width: var(--nav-w-rail)')
+    const media = strip.match(/@media \(max-width: 900px\)\s*\{[\s\S]*?\}\s*\}/)?.[0] ?? ''
+    expect(media).toContain(':where(.nav-collapse) { display: none; }')
   })
 })

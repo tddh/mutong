@@ -1,58 +1,47 @@
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import '../utils/vue-compiler.js'
+import { onMounted, ref } from 'vue'
 import { useAuth } from '../stores/auth.js'
 import { useTheme } from '../composables/useTheme.js'
 import { Icon } from './icons.js'
 import { NAV_MORE, NAV_PRIMARY } from './nav.config.js'
 
-/* 由 nav.config.js 驱动，链接不再硬编码在模板里。
-   12 项平铺在 1280px 会溢出，故 8 项直显、4 项收进"更多"。
-   下拉开合走 JS 状态而非纯 :hover：面板与按钮之间必然留有视觉间距，
-   纯 CSS 下鼠标穿过那段间距时 :hover 当场断裂，菜单还没碰到就消失；
-   触屏没有 hover，点击也必须能用。 */
+/* 由 nav.config.js 驱动，链接不硬编码在模板里。
+   B 风格改为左侧边栏：12 个入口分两组直显（主入口 + 次级），
+   原「更多」下拉及其 hover 桥接、窄视口翻转测量整套删除——纵向空间足够，
+   下拉那套开合状态机不再有存在理由。窄屏 ≤900px 由 CSS 退回顶部横栏，组件不感知。 */
 export const NavBar = {
   name: 'NavBar',
   components: { Icon },
   template: `
-    <nav class="navbar">
-      <div class="nav-inner">
-        <div class="nav-brand" @click="home">牧童 · 重明</div>
-        <div class="nav-links">
-          <a v-for="it in primary" :key="it.href" :href="it.href" :class="{ active: isActive(it.href) }">
-            <Icon :name="it.icon" :size="16" /><span>{{ it.label }}</span>
-          </a>
-          <div
-            v-if="more.length"
-            ref="moreEl"
-            class="nav-more"
-            :class="{ 'has-active': moreActive, 'is-open': moreOpen }"
-            @mouseenter="openMore"
-            @mouseleave="closeSoon"
-          >
-            <button
-              class="nav-more-btn"
-              type="button"
-              aria-haspopup="true"
-              :aria-expanded="moreOpen"
-              @click="toggleMore"
-            >
-              <span>更多</span><Icon name="chevron" :size="14" />
-            </button>
-            <div class="nav-pop" :class="{ 'pop-right': popRight }">
-              <a v-for="it in more" :key="it.href" :href="it.href" :class="{ active: isActive(it.href) }">
-                <Icon :name="it.icon" :size="16" /><span>{{ it.label }}</span>
-              </a>
-            </div>
-          </div>
-        </div>
-        <div class="nav-actions">
-          <button class="theme-toggle" type="button" @click="toggleTheme"
-                  :title="isDark ? '切换到浅色' : '切换到暗色'"
-                  :aria-label="isDark ? '切换到浅色' : '切换到暗色'">
-            <Icon :name="isDark ? 'moon' : 'sun'" :size="18" :stroke="1.8" />
-          </button>
-          <a v-if="auth.isAuthenticated" href="#" @click.prevent="logout">{{ auth.user?.username || '登出' }}</a>
-          <a v-else href="/view/login.html">登录</a>
-        </div>
+    <nav class="navbar" :class="{ collapsed }">
+      <div class="nav-head">
+        <div v-show="!collapsed" class="nav-brand" @click="home">牧童 · 重明</div>
+        <button class="nav-collapse" type="button" @click="toggleCollapsed"
+                :title="collapsed ? '展开侧栏' : '收起侧栏'"
+                :aria-label="collapsed ? '展开侧栏' : '收起侧栏'"
+                :aria-expanded="String(!collapsed)">
+          <Icon name="collapse" :size="18" :stroke="1.8" />
+        </button>
+      </div>
+      <div class="nav-links">
+        <a v-for="it in primary" :key="it.href" :href="it.href" :title="it.label" :class="{ active: isActive(it.href) }">
+          <Icon :name="it.icon" :size="16" /><span v-show="!collapsed">{{ it.label }}</span>
+        </a>
+      </div>
+      <div v-if="more.length" class="nav-links">
+        <div class="nav-group-title">更多</div>
+        <a v-for="it in more" :key="it.href" :href="it.href" :title="it.label" :class="{ active: isActive(it.href) }">
+          <Icon :name="it.icon" :size="16" /><span v-show="!collapsed">{{ it.label }}</span>
+        </a>
+      </div>
+      <div class="nav-actions">
+        <button class="theme-toggle" type="button" @click="toggleTheme"
+                :title="isDark ? '切换到浅色' : '切换到暗色'"
+                :aria-label="isDark ? '切换到浅色' : '切换到暗色'">
+          <Icon :name="isDark ? 'moon' : 'sun'" :size="18" :stroke="1.8" />
+        </button>
+        <a v-if="auth.isAuthenticated" href="#" :title="auth.user?.username || '登出'" @click.prevent="logout"><Icon name="close" :size="16" /><span v-show="!collapsed">{{ auth.user?.username || '登出' }}</span></a>
+        <a v-else href="/view/login.html" title="登录"><Icon name="arrow" :size="16" /><span v-show="!collapsed">登录</span></a>
       </div>
     </nav>
   `,
@@ -60,9 +49,6 @@ export const NavBar = {
     const auth = useAuth()
     const { isDark, toggleTheme } = useTheme()
     const currentPath = ref(typeof window === 'undefined' ? '' : window.location.pathname)
-    const primary = NAV_PRIMARY
-    const more = NAV_MORE
-    const moreActive = computed(() => more.some((it) => it.href === currentPath.value))
     const home = () => {
       window.location.href = '/view/index.html'
     }
@@ -70,61 +56,26 @@ export const NavBar = {
     const logout = () => {
       auth.logout()
     }
-
-    const moreEl = ref(null)
-    const moreOpen = ref(false)
-    // 窄视口下左对齐面板会伸出右缘（visibility:hidden 仍占滚动溢出），改为右对齐
-    const popRight = ref(false)
-    let closeTimer = 0
-    const alignPop = () => {
-      const host = moreEl.value
-      const pop = host && host.querySelector('.nav-pop')
-      if (!pop) return
-      const left = host.getBoundingClientRect().left
-      popRight.value = left + pop.offsetWidth > document.documentElement.clientWidth - 8
+    /* 侧栏收起态持久化：全站多页独立挂载，localStorage 是唯一跨页共享通道。
+       真源是 nav 的 collapsed class，与 useTheme 的 data-theme 模式同构。 */
+    const COLLAPSE_KEY = 'mutong.nav.collapsed'
+    const collapsed = ref(false)
+    try {
+      collapsed.value = localStorage.getItem(COLLAPSE_KEY) === '1'
+    } catch {
+      /* 隐私模式下 localStorage 抛错，退回展开态 */
     }
-    watch(moreOpen, (open) => {
-      if (open) nextTick(alignPop)
-    })
-    const openMore = () => {
-      clearTimeout(closeTimer)
-      moreOpen.value = true
-    }
-    // 斜向移动时短暂越过边缘不该立刻收起，留 180ms 余量
-    const closeSoon = () => {
-      clearTimeout(closeTimer)
-      closeTimer = setTimeout(() => {
-        moreOpen.value = false
-      }, 180)
-    }
-    const toggleMore = () => {
-      clearTimeout(closeTimer)
-      moreOpen.value = !moreOpen.value
-    }
-    const onDocClick = (e) => {
-      if (moreEl.value && !moreEl.value.contains(e.target)) {
-        clearTimeout(closeTimer)
-        moreOpen.value = false
+    const toggleCollapsed = () => {
+      collapsed.value = !collapsed.value
+      try {
+        localStorage.setItem(COLLAPSE_KEY, collapsed.value ? '1' : '0')
+      } catch {
+        /* 不持久但本页仍可切换 */
       }
-    }
-    const onKey = (e) => {
-      if (e.key !== 'Escape') return
-      clearTimeout(closeTimer)
-      moreOpen.value = false
     }
 
     onMounted(async () => {
-      document.addEventListener('click', onDocClick)
-      window.addEventListener('keydown', onKey)
-      window.addEventListener('resize', alignPop)
-      alignPop()
       await auth.init()
-    })
-    onUnmounted(() => {
-      clearTimeout(closeTimer)
-      document.removeEventListener('click', onDocClick)
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('resize', alignPop)
     })
 
     return {
@@ -134,15 +85,10 @@ export const NavBar = {
       logout,
       isDark,
       toggleTheme,
-      primary,
-      more,
-      moreActive,
-      moreEl,
-      moreOpen,
-      openMore,
-      closeSoon,
-      toggleMore,
-      popRight,
+      primary: NAV_PRIMARY,
+      more: NAV_MORE,
+      collapsed,
+      toggleCollapsed,
     }
   },
 }

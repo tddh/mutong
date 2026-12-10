@@ -1,5 +1,5 @@
 import G6 from '@antv/g6'
-import { readTheme, tok } from '../styles/theme.js'
+import { readTheme } from '../styles/theme.js'
 
 /* 复盘两页共用的 G6 拓扑/因果链渲染。此前两份 ~115 行实现完全相同且各自写死色号、
    tooltip 用 innerHTML 直拼 LLM 生成的 label（存储型 XSS）。
@@ -17,10 +17,10 @@ function graphColors() {
   const t = readTheme()
   return {
     rootCause: t.sev.critical,
-    upstream: tok('--chart-7', '#fa8c16'),
-    downstream: tok('--chart-1', '#1890ff'),
-    intermediate: tok('--chart-7', '#fa8c16'),
-    effect: tok('--chart-1', '#1890ff'),
+    upstream: t.chart[6],
+    downstream: t.chart[0],
+    intermediate: t.chart[6],
+    effect: t.chart[0],
     nodeFill: t.nodeFill,
     nodeStroke: t.nodeStroke,
     label: t.text,

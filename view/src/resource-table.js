@@ -3,30 +3,33 @@ import { NavBar } from './components/SharedComponents.js'
 import './styles/common.css'
 import './resource-table.css'
 
+/* kind 徽标是**分类色**不是状态色：每种资源一个可区分色相，走 --chart-1..12 随主题切换。
+   Pod 原先用浅红 #ff7875 只是分类色相，不得映射成 --st-danger-fg——那会让所有 Pod
+   看起来都在告警。Event 原为中性灰，保留 --st-neutral-fg。 */
 const COLORS = {
-  Pod: '#ff7875',
-  Service: '#52c41a',
-  Deployment: '#1890ff',
-  ReplicaSet: '#faad14',
-  StatefulSet: '#722ed1',
-  DaemonSet: '#13c2c2',
-  ConfigMap: '#eb2f96',
-  Secret: '#73d13d',
-  PersistentVolumeClaim: '#fa8c16',
-  Namespace: '#597ef7',
-  Node: '#f759ab',
-  Label: '#9254de',
-  Event: '#8c8c8c',
-  Endpoints: '#36cfc9',
-  EndpointSlice: '#36cfc9',
-  PersistentVolume: '#fa8c16',
-  ServiceAccount: '#ff7a45',
-  Role: '#9254de',
-  ClusterRole: '#9254de',
-  Certificate: '#ff85c0',
-  CiliumEndpoint: '#2f54eb',
-  ValidatingWebhookConfiguration: '#faad14',
-  Result: '#b7eb8f',
+  Pod: 'var(--chart-4)',
+  Service: 'var(--chart-2)',
+  Deployment: 'var(--chart-1)',
+  ReplicaSet: 'var(--chart-3)',
+  StatefulSet: 'var(--chart-5)',
+  DaemonSet: 'var(--chart-6)',
+  ConfigMap: 'var(--chart-9)',
+  Secret: 'var(--chart-2)',
+  PersistentVolumeClaim: 'var(--chart-7)',
+  Namespace: 'var(--chart-8)',
+  Node: 'var(--chart-9)',
+  Label: 'var(--chart-5)',
+  Event: 'var(--st-neutral-fg)',
+  Endpoints: 'var(--chart-6)',
+  EndpointSlice: 'var(--chart-6)',
+  PersistentVolume: 'var(--chart-7)',
+  ServiceAccount: 'var(--chart-7)',
+  Role: 'var(--chart-5)',
+  ClusterRole: 'var(--chart-5)',
+  Certificate: 'var(--chart-9)',
+  CiliumEndpoint: 'var(--chart-8)',
+  ValidatingWebhookConfiguration: 'var(--chart-3)',
+  Result: 'var(--chart-2)',
 }
 
 createApp({
@@ -63,7 +66,7 @@ createApp({
 
     const totalPages = computed(() => Math.ceil(totalCount.value / pageSize))
 
-    const getKindColor = (kind) => COLORS[kind] || '#999'
+    const getKindColor = (kind) => COLORS[kind] || 'var(--text-muted)'
 
     const applyFilter = () => {
       currentPage.value = 1
@@ -295,10 +298,10 @@ createApp({
         'th',
         {
           style:
-            'background:#fafafa;padding:12px;text-align:left;font-weight:600;color:#333;cursor:pointer;user-select:none;',
+            'background:var(--surface-sunken);padding:12px;text-align:left;font-weight:600;color:var(--text-primary);cursor:pointer;user-select:none;',
           onClick: () => s.sortBy(f),
         },
-        [l, h('span', { style: 'margin-left:4px;color:#999;' }, s.sortIcon(f))],
+        [l, h('span', { style: 'margin-left:4px;color:var(--text-muted);' }, s.sortIcon(f))],
       ),
     )
     headerCells.push(h('th', null, '标签'))
@@ -337,7 +340,7 @@ createApp({
               {
                 href: `/view/terminal/index.html?namespace=${encodeURIComponent(r.namespace)}&pod=${encodeURIComponent(r.name)}`,
                 style:
-                  'display:inline-block;padding:4px 8px;background:#1890ff;color:white;border-radius:4px;font-size:12px;text-decoration:none;white-space:nowrap;',
+                  'display:inline-block;padding:4px 8px;background:var(--accent);color:var(--accent-on);border-radius:4px;font-size:12px;text-decoration:none;white-space:nowrap;',
                 title: '打开终端',
               },
               '💻 Terminal',
@@ -354,7 +357,7 @@ createApp({
         h('tr', [
           h(
             'td',
-            { colspan: 8, style: 'text-align:center;padding:60px;color:#999;' },
+            { colspan: 8, style: 'text-align:center;padding:60px;color:var(--text-muted);' },
             '没有找到匹配的资源',
           ),
         ]),
@@ -379,7 +382,7 @@ createApp({
                 { style: 'width:100%;border-collapse:collapse;font-size:14px;min-width:900px;' },
                 [
                   h('thead', null, [
-                    h('tr', { style: 'border-bottom:2px solid #e8e8e8;' }, headerCells),
+                    h('tr', { style: 'border-bottom:2px solid var(--border-default);' }, headerCells),
                   ]),
                   h('tbody', null, rows),
                 ],
@@ -394,14 +397,14 @@ createApp({
               [
                 h(
                   'span',
-                  { style: 'color:#666;font-size:14px;' },
+                  { style: 'color:var(--text-secondary);font-size:14px;' },
                   '共 ' + s.totalCount + ' 条记录',
                 ),
                 h(
                   'button',
                   {
                     style:
-                      'padding:6px 12px;border:1px solid #d9d9d9;background:white;border-radius:4px;cursor:pointer;font-size:14px;',
+                      'padding:6px 12px;border:1px solid var(--border-default);background:var(--surface-card);color:var(--text-secondary);border-radius:4px;cursor:pointer;font-size:14px;',
                     disabled: s.currentPage === 1,
                     onClick: () => {
                       if (s.currentPage > 1) {
@@ -419,7 +422,7 @@ createApp({
                     'button',
                     {
                       style:
-                        'padding:6px 12px;border:1px solid #d9d9d9;background:white;border-radius:4px;cursor:pointer;font-size:14px;',
+                        'padding:6px 12px;border:1px solid var(--border-default);background:var(--surface-card);color:var(--text-secondary);border-radius:4px;cursor:pointer;font-size:14px;',
                       disabled: s.currentPage >= s.totalPages,
                       onClick: () => {
                         if (s.currentPage < s.totalPages) {
@@ -434,19 +437,19 @@ createApp({
             ),
           ])
 
-    return h('div', null, [
+    return h('div', { class: 'm-page-root' }, [
       h(NavBar),
       h('div', { class: 'container' }, [
         h(
           'div',
           {
             class: 'header',
-            style: 'padding:20px;border-bottom:1px solid #e8e8e8;background:#fafafa;',
+            style: 'padding:20px;border-bottom:1px solid var(--border-default);background:var(--surface-sunken);',
           },
           [
             h(
               'h1',
-              { style: 'font-size:24px;color:#333;margin-bottom:16px;' },
+              { style: 'font-size:24px;color:var(--text-primary);margin-bottom:16px;' },
               'Kubernetes资源表格',
             ),
             h(
@@ -457,7 +460,7 @@ createApp({
               },
               [
                 h('div', { style: 'display:flex;flex-direction:column;gap:4px;' }, [
-                  h('label', { style: 'font-size:14px;color:#666;font-weight:500;' }, '命名空间'),
+                  h('label', { style: 'font-size:14px;color:var(--text-secondary);font-weight:500;' }, '命名空间'),
                   h(
                     'select',
                     {
@@ -467,13 +470,13 @@ createApp({
                         s.debouncedApplyFilter()
                       },
                       style:
-                        'padding:8px 12px;border:1px solid #d9d9d9;border-radius:4px;font-size:14px;min-width:150px;',
+                        'padding:8px 12px;border:1px solid var(--border-strong);border-radius:4px;font-size:14px;min-width:150px;background:var(--surface-card);color:var(--text-primary);',
                     },
                     nsOpts,
                   ),
                 ]),
                 h('div', { style: 'display:flex;flex-direction:column;gap:4px;' }, [
-                  h('label', { style: 'font-size:14px;color:#666;font-weight:500;' }, '资源类型'),
+                  h('label', { style: 'font-size:14px;color:var(--text-secondary);font-weight:500;' }, '资源类型'),
                   h(
                     'select',
                     {
@@ -483,13 +486,13 @@ createApp({
                         s.debouncedApplyFilter()
                       },
                       style:
-                        'padding:8px 12px;border:1px solid #d9d9d9;border-radius:4px;font-size:14px;min-width:150px;',
+                        'padding:8px 12px;border:1px solid var(--border-strong);border-radius:4px;font-size:14px;min-width:150px;background:var(--surface-card);color:var(--text-primary);',
                     },
                     kindOpts,
                   ),
                 ]),
                 h('div', { style: 'display:flex;flex-direction:column;gap:4px;' }, [
-                  h('label', { style: 'font-size:14px;color:#666;font-weight:500;' }, '搜索'),
+                  h('label', { style: 'font-size:14px;color:var(--text-secondary);font-weight:500;' }, '搜索'),
                   h('input', {
                     type: 'text',
                     value: s.searchTerm,
@@ -501,7 +504,7 @@ createApp({
                     },
                     placeholder: '输入资源名称...',
                     style:
-                      'padding:8px 12px;border:1px solid #d9d9d9;border-radius:4px;font-size:14px;min-width:150px;',
+                      'padding:8px 12px;border:1px solid var(--border-strong);border-radius:4px;font-size:14px;min-width:150px;background:var(--surface-card);color:var(--text-primary);',
                   }),
                 ]),
                 h('div', { style: 'display:flex;gap:8px;' }, [
@@ -509,7 +512,7 @@ createApp({
                     'button',
                     {
                       style:
-                        'padding:8px 16px;border:none;border-radius:4px;font-size:14px;cursor:pointer;background:#1890ff;color:white;',
+                        'padding:8px 16px;border:none;border-radius:4px;font-size:14px;cursor:pointer;background:var(--accent);color:var(--accent-on);',
                       onClick: s.applyFilter,
                     },
                     '应用过滤',
@@ -518,7 +521,7 @@ createApp({
                     'button',
                     {
                       style:
-                        'padding:8px 16px;border:none;border-radius:4px;font-size:14px;cursor:pointer;background:#52c41a;color:white;',
+                        'padding:8px 16px;border:none;border-radius:4px;font-size:14px;cursor:pointer;background:var(--st-success-fg);color:var(--text-inverse);',
                       onClick: s.fetchResources,
                     },
                     '刷新数据',

@@ -378,7 +378,7 @@ createApp({
         gap: '12px',
         padding: '10px 20px',
         borderBottom: '1px solid var(--border-color)',
-        background: '#fafbfc',
+        background: 'var(--surface-inset)',
         alignItems: 'center',
         flexWrap: 'wrap',
       }
@@ -394,7 +394,7 @@ createApp({
         borderRadius: '4px',
         fontSize: '13px',
         outline: 'none',
-        background: '#fff',
+        background: 'var(--surface-card)',
         minWidth: '120px',
       }
       const selectStyle = { ...inputStyle, cursor: 'pointer' }
@@ -501,7 +501,7 @@ createApp({
               borderRadius: '4px',
               fontSize: '12px',
               color: 'var(--text-secondary)',
-              background: '#f5f5f5',
+              background: 'var(--st-neutral-bg)',
             },
           },
           '-',
@@ -540,7 +540,7 @@ createApp({
               fontWeight: 600,
               color: 'var(--text-secondary)',
               padding: '8px 0 4px',
-              borderTop: rows.length > 0 ? '1px solid #f0f0f0' : 'none',
+              borderTop: rows.length > 0 ? '1px solid var(--border-subtle)' : 'none',
               letterSpacing: '0.5px',
             },
           },
@@ -572,7 +572,7 @@ createApp({
         'div',
         {
           style: {
-            background: '#fff',
+            background: 'var(--surface-card)',
             border: '1px solid var(--border-color)',
             borderRadius: '6px',
             padding: '12px',
@@ -743,7 +743,7 @@ createApp({
                 'div',
                 {
                   style: {
-                    background: '#fff',
+                    background: 'var(--surface-card)',
                     border: '1px solid var(--border-color)',
                     borderRadius: '6px',
                     padding: '12px',
@@ -800,7 +800,7 @@ createApp({
         const subs = a.alerts || a.children || a.SubAlerts || []
         if (subs.length > 0) {
           const childRows = subs.map((c, idx) =>
-            h('tr', { key: idx, style: { borderBottom: '1px solid #f0f0f0' } }, [
+            h('tr', { key: idx, style: { borderBottom: '1px solid var(--border-subtle)' } }, [
               h('td', { style: { padding: '6px 0', fontSize: '12px' } }, [
                 severityBadge(c.labels?.severity || '-'),
                 ' ' + (c.labels?.alertname || '-'),
@@ -839,7 +839,7 @@ createApp({
             h('div', { style: { fontSize: '14px' } }, 'AI 诊断执行中...'),
             h(
               'div',
-              { style: { fontSize: '12px', marginTop: '4px', color: '#bbb' } },
+              { style: { fontSize: '12px', marginTop: '4px', color: 'var(--text-muted)' } },
               '这可能需要几秒钟',
             ),
           ],
@@ -850,8 +850,8 @@ createApp({
           'div',
           {
             style: {
-              background: '#fff2f0',
-              border: '1px solid #ffccc7',
+              background: 'var(--st-danger-bg)',
+              border: '1px solid var(--st-danger-bd)',
               borderRadius: 'var(--card-radius)',
               padding: '16px',
               color: 'var(--error-color)',
@@ -869,7 +869,7 @@ createApp({
                   marginTop: '12px',
                   padding: '6px 16px',
                   background: 'var(--primary-color)',
-                  color: '#fff',
+                  color: 'var(--text-on-accent)',
                   border: 'none',
                   borderRadius: '4px',
                   cursor: 'pointer',
@@ -904,7 +904,7 @@ createApp({
                 style: {
                   padding: '8px 24px',
                   background: 'var(--primary-color)',
-                  color: '#fff',
+                  color: 'var(--text-on-accent)',
                   border: 'none',
                   borderRadius: '6px',
                   cursor: 'pointer',
@@ -913,7 +913,7 @@ createApp({
                   transition: 'background 0.2s',
                 },
                 onMouseenter: (e) => {
-                  e.currentTarget.style.background = '#40a9ff'
+                  e.currentTarget.style.background = 'var(--accent-hover)'
                 },
                 onMouseleave: (e) => {
                   e.currentTarget.style.background = 'var(--primary-color)'
@@ -947,7 +947,7 @@ createApp({
               onMouseenter: (e) => {
                 if (!this.rerunningDiagnosis) {
                   e.currentTarget.style.background = 'var(--primary-color)'
-                  e.currentTarget.style.color = '#fff'
+                  e.currentTarget.style.color = 'var(--text-on-accent)'
                 }
               },
               onMouseleave: (e) => {
@@ -970,7 +970,7 @@ createApp({
                   fontSize: '13px',
                   lineHeight: '1.6',
                   color: 'var(--text-primary)',
-                  background: '#fff',
+                  background: 'var(--surface-card)',
                   padding: '12px',
                   borderRadius: '6px',
                   border: '1px solid var(--border-color)',
@@ -1076,7 +1076,7 @@ createApp({
               'div',
               {
                 style: {
-                  background: '#fafbfc',
+                  background: 'var(--surface-inset)',
                   border: '1px solid var(--border-color)',
                   borderRadius: '8px',
                   padding: '14px',
@@ -1154,7 +1154,7 @@ createApp({
                 'div',
                 {
                   style: {
-                    background: '#fff',
+                    background: 'var(--surface-card)',
                     border: '1px solid var(--border-color)',
                     borderRadius: '6px',
                     padding: '12px',
@@ -1175,7 +1175,7 @@ createApp({
                 ? 'var(--warning-color)'
                 : 'var(--error-color)'
           const confBg =
-            cause.confidence >= 0.8 ? '#e6f7ee' : cause.confidence >= 0.5 ? '#fff7e6' : '#fff1f0'
+            cause.confidence >= 0.8 ? 'var(--st-success-bg)' : cause.confidence >= 0.5 ? 'var(--st-warning-bg)' : 'var(--st-danger-bg)'
           const children = [
             h(
               'div',
@@ -1251,7 +1251,7 @@ createApp({
             {
               key: idx,
               style: {
-                background: '#fff',
+                background: 'var(--surface-card)',
                 border: '1px solid var(--border-color)',
                 borderRadius: '6px',
                 padding: '12px',
@@ -1316,10 +1316,10 @@ createApp({
                 : 'var(--error-color)'
           const riskBg =
             rem.risk_level === 'low'
-              ? '#e6f7ee'
+              ? 'var(--st-success-bg)'
               : rem.risk_level === 'medium'
-                ? '#fff7e6'
-                : '#fff1f0'
+                ? 'var(--st-warning-bg)'
+                : 'var(--st-danger-bg)'
           const children = [
             h(
               'div',
@@ -1430,7 +1430,7 @@ createApp({
             {
               key: idx,
               style: {
-                background: '#fff',
+                background: 'var(--surface-card)',
                 border: '1px solid var(--border-color)',
                 borderRadius: '6px',
                 padding: '12px',
@@ -1453,7 +1453,7 @@ createApp({
                 justifyContent: 'space-between',
                 alignItems: 'center',
                 padding: '8px 12px',
-                background: '#fff',
+                background: 'var(--surface-card)',
                 borderRadius: '4px',
                 marginBottom: idx < r.metrics.length - 1 ? '6px' : 0,
                 border: '1px solid var(--border-color)',
@@ -1500,7 +1500,7 @@ createApp({
               key: idx,
               style: {
                 padding: '6px 10px',
-                background: '#fff',
+                background: 'var(--surface-card)',
                 borderRadius: '4px',
                 marginBottom: idx < Math.min(r.recentLogs.length, 10) - 1 ? '4px' : 0,
                 border: '1px solid var(--border-color)',
@@ -1546,7 +1546,7 @@ createApp({
                 textAlign: 'center',
                 padding: '12px 0',
                 fontSize: '11px',
-                color: '#bbb',
+                color: 'var(--text-muted)',
                 borderTop: '1px solid var(--border-color)',
                 marginTop: '8px',
               },
@@ -1578,23 +1578,23 @@ createApp({
                 },
                 style: {
                   padding: '10px 28px',
-                  background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-                  color: '#fff',
+                  background: 'var(--accent)',
+                  color: 'var(--text-on-accent)',
                   border: 'none',
                   borderRadius: '8px',
                   cursor: 'pointer',
                   fontSize: '14px',
                   fontWeight: 600,
                   transition: 'transform 0.2s, box-shadow 0.2s',
-                  boxShadow: '0 2px 8px rgba(102,126,234,0.3)',
+                  boxShadow: 'var(--shadow-sm)',
                 },
                 onMouseenter: (e) => {
                   e.currentTarget.style.transform = 'translateY(-1px)'
-                  e.currentTarget.style.boxShadow = '0 4px 12px rgba(102,126,234,0.4)'
+                  e.currentTarget.style.boxShadow = 'var(--elev-3)'
                 },
                 onMouseleave: (e) => {
                   e.currentTarget.style.transform = 'translateY(0)'
-                  e.currentTarget.style.boxShadow = '0 2px 8px rgba(102,126,234,0.3)'
+                  e.currentTarget.style.boxShadow = 'var(--shadow-sm)'
                 },
               },
               '🤖 进入 AI 对话进行深度排查',
@@ -1609,7 +1609,7 @@ createApp({
           const rOk = r.success
           const rAuto = rec.autoExecuted
           const rStatus = rAuto ? (rOk ? '已自动执行成功' : '已自动执行失败') : (rOk ? '已执行' : '待审批/未执行')
-          const rColor = rOk ? '#52c41a' : (rAuto ? '#ff4d4f' : '#faad14')
+          const rColor = rOk ? 'var(--st-success-fg)' : (rAuto ? 'var(--st-danger-fg)' : 'var(--st-warning-fg)')
           const target = p.target || (p.namespace ? p.namespace + '/' + p.resourceName : p.resourceName)
           const actText = actionText(p.action)
           const riskText = p.risk || ''
@@ -1619,13 +1619,13 @@ createApp({
           const pending = rMsg.includes('pending approval') || rMsg.includes('approval required')
           let verifyBadge = null
           if (!pending && rMsg.includes('执行验证失败已自动回滚')) {
-            verifyBadge = { text: '⛔ 验证失败·已自动回滚', color: '#ff4d4f' }
+            verifyBadge = { text: '⛔ 验证失败·已自动回滚', color: 'var(--st-danger-fg)' }
           } else if (!pending && rMsg.includes('执行验证失败')) {
-            verifyBadge = { text: '❌ 验证失败·需人工', color: '#ff4d4f' }
+            verifyBadge = { text: '❌ 验证失败·需人工', color: 'var(--st-danger-fg)' }
           } else if (!pending && rMsg.includes('执行验证通过')) {
-            verifyBadge = { text: '🟢 验证通过', color: '#52c41a' }
+            verifyBadge = { text: '🟢 验证通过', color: 'var(--st-success-fg)' }
           } else if (rOk) {
-            verifyBadge = { text: '⏳ 后台验证中', color: '#1677ff' }
+            verifyBadge = { text: '⏳ 后台验证中', color: 'var(--accent)' }
           }
           const detailParts = []
           if (p.kind) detailParts.push('类型: ' + p.kind)
@@ -1640,7 +1640,7 @@ createApp({
             key: idx,
             style: {
               padding: '12px',
-              background: '#fff',
+              background: 'var(--surface-card)',
               border: '1px solid var(--border-color)',
               borderRadius: '6px',
               marginBottom: idx < this.executionRecords.length - 1 ? '8px' : 0,
@@ -1672,8 +1672,8 @@ createApp({
                       padding: '4px 14px',
                       fontSize: '12px',
                       fontWeight: 600,
-                      background: this.approvingId === rec.id ? '#d9d9d9' : '#faad14',
-                      color: '#fff',
+                      background: this.approvingId === rec.id ? 'var(--surface-disabled)' : 'var(--st-warning-fg)',
+                      color: 'var(--text-inverse)',
                       border: 'none',
                       borderRadius: '4px',
                       cursor: this.approvingId === rec.id ? 'not-allowed' : 'pointer',
@@ -1681,7 +1681,7 @@ createApp({
                   }, this.approvingId === rec.id ? '执行中…' : '✅ 批准执行'),
                 ])
               : null,
-            h('div', { style: { fontSize: '11px', color: '#bbb', marginTop: '4px' } }, rec.timestamp ? new Date(rec.timestamp).toLocaleString() : ''),
+            h('div', { style: { fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px' } }, rec.timestamp ? new Date(rec.timestamp).toLocaleString() : ''),
           ])
         })
         sections.push(sectionBlock('⚙️ 执行记录', h('div', null, execCards)))
@@ -1709,11 +1709,11 @@ createApp({
       const rowStyle = {
         borderBottom: '1px solid var(--border-color)',
         cursor: 'pointer',
-        background: isSelected ? '#e6f7ff' : 'transparent',
+        background: isSelected ? 'var(--surface-selected)' : 'transparent',
         transition: 'background 0.2s',
       }
       const hoverIn = (e) => {
-        if (!isSelected) e.currentTarget.style.background = '#fafafa'
+        if (!isSelected) e.currentTarget.style.background = 'var(--surface-hover)'
       }
       const hoverOut = (e) => {
         if (!isSelected) e.currentTarget.style.background = 'transparent'
@@ -1736,7 +1736,7 @@ createApp({
             [
               h(
                 'td',
-                { style: { padding: '10px 12px', fontSize: '12px', color: '#999', whiteSpace: 'nowrap' } },
+                { style: { padding: '10px 12px', fontSize: '12px', color: 'var(--text-muted)', whiteSpace: 'nowrap' } },
                 String(rowNo),
               ),
               h(
@@ -1782,7 +1782,7 @@ createApp({
                 'tr',
                 {
                   key: c.fingerprint ?? idx,
-                  style: { borderBottom: '1px solid var(--border-color)', background: '#fafbfc' },
+                  style: { borderBottom: '1px solid var(--border-color)', background: 'var(--surface-inset)' },
                 },
                 [
                   h('td', { style: { padding: '8px 12px' } }, ''),
@@ -1860,7 +1860,7 @@ createApp({
             [
               h(
                 'td',
-                { style: { padding: '10px 8px 10px 12px', fontSize: '12px', color: '#999', whiteSpace: 'nowrap' } },
+                { style: { padding: '10px 8px 10px 12px', fontSize: '12px', color: 'var(--text-muted)', whiteSpace: 'nowrap' } },
                 String(rowNo),
               ),
               h(
@@ -1875,9 +1875,9 @@ createApp({
                       fontWeight: 600,
                       padding: '1px 8px',
                       borderRadius: '8px',
-                      background: a.status === 'resolved' ? '#f6ffed' : '#fff1f0',
-                      color: a.status === 'resolved' ? '#52c41a' : '#ff4d4f',
-                      border: `1px solid ${a.status === 'resolved' ? '#b7eb8f' : '#ffa39e'}`,
+                      background: a.status === 'resolved' ? 'var(--st-success-bg)' : 'var(--st-danger-bg)',
+                      color: a.status === 'resolved' ? 'var(--st-success-fg)' : 'var(--st-danger-fg)',
+                      border: `1px solid ${a.status === 'resolved' ? 'var(--st-success-bd)' : 'var(--st-danger-bd)'}`,
                     },
                   }, a.status === 'resolved' ? '已恢复' : '触发中'),
                 ],
@@ -1902,7 +1902,7 @@ createApp({
                 [
                   formatTime(a.startsAt),
                   a.status === 'resolved' && a.endsAt
-                    ? h('div', { style: { fontSize: '12px', color: '#52c41a' } }, '恢复: ' + formatTime(a.endsAt))
+                    ? h('div', { style: { fontSize: '12px', color: 'var(--st-success-fg)' } }, '恢复: ' + formatTime(a.endsAt))
                     : null,
                 ],
               ),
@@ -1957,7 +1957,7 @@ createApp({
       background: 'none',
       border: 'none',
       cursor: 'pointer',
-      color: '#999',
+      color: 'var(--text-muted)',
       width: '28px',
       height: '28px',
       display: 'flex',
@@ -1967,7 +1967,7 @@ createApp({
       transition: 'background 0.2s',
     }
 
-    return h('div', { class: 'alerts-page' }, [
+    return h('div', { class: 'alerts-page m-page-root' }, [
       h(NavBar),
       h('div', { class: 'container' }, [
         h('div', { class: 'dashboard-header' }, '告警管理'),
@@ -2164,7 +2164,7 @@ createApp({
               left: 0,
               right: 0,
               bottom: 0,
-              background: 'rgba(0,0,0,0.35)',
+              background: 'var(--surface-overlay)',
               zIndex: 999,
               transition: 'opacity 0.3s',
             },
@@ -2180,10 +2180,9 @@ createApp({
                 top: 0,
                 right: 0,
                 bottom: 0,
-                width: '520px',
-                maxWidth: 'min(520px, 50vw)',
-                background: '#fff',
-                boxShadow: '-10px 0 30px rgba(0,0,0,0.18)',
+                width: 'min(520px, 94vw)',
+                background: 'var(--surface-card)',
+                boxShadow: 'var(--elev-3)',
                 zIndex: 1000,
                 display: 'flex',
                 flexDirection: 'column',
@@ -2199,7 +2198,7 @@ createApp({
                     borderBottom: '2px solid var(--border-color)',
                     position: 'relative',
                     flexShrink: 0,
-                    background: 'linear-gradient(180deg, #ffffff 0%, #f7fbff 100%)',
+                    background: 'var(--panel-head-bg)',
                   },
                 },
                 [
@@ -2243,7 +2242,7 @@ createApp({
                       onClick: this.closeDrawer,
                       style: closeBtnStyle,
                       onMouseenter: (e) => {
-                        e.currentTarget.style.background = '#f0f0f0'
+                        e.currentTarget.style.background = 'var(--surface-hover)'
                       },
                       onMouseleave: (e) => {
                         e.currentTarget.style.background = 'none'
@@ -2260,7 +2259,7 @@ createApp({
                     display: 'flex',
                     borderBottom: '1px solid var(--border-color)',
                     flexShrink: 0,
-                    background: '#fff',
+                    background: 'var(--surface-card)',
                   },
                 },
                 [
@@ -2323,7 +2322,7 @@ createApp({
                     flex: 1,
                     overflowY: 'auto',
                     padding: '16px 20px',
-                    background: '#fafafa',
+                    background: 'var(--surface-inset)',
                   },
                 },
                 drawerContent,

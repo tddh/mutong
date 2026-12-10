@@ -1,63 +1,74 @@
+import '../utils/vue-compiler.js'
 import { createApp, ref, shallowRef, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import ForceGraph from 'force-graph'
 import { forceManyBody, forceLink, forceCenter, forceCollide } from 'd3-force'
 import { NavBar } from '../components/SharedComponents.js'
 import { API } from '../utils/api.js'
-import { readTheme, onThemeChange } from '../styles/theme.js'
+import { readTheme, tok, onThemeChange } from '../styles/theme.js'
 import '../styles/common.css'
 import './topology.css'
 
-const COLORS = {
-  Pod: '#1890ff',
-  Node: '#52c41a',
-  Service: '#fa8c16',
-  Deployment: '#722ed1',
-  StatefulSet: '#8e44ad',
-  Result: '#eb2f96',
-  ReplicaSet: '#9254de',
-  ConfigMap: '#52c41a',
-  Secret: '#eb2f96',
-  PersistentVolumeClaim: '#13c2c2',
-  PersistentVolume: '#08979c',
-  Ingress: '#fa541c',
-  Endpoints: '#faad14',
-  EndpointSlice: '#ffc53d',
-  Namespace: '#f5222d',
-  StorageClass: '#2f54eb',
-  ServiceAccount: '#a0d911',
-  Job: '#fadb14',
-  CronJob: '#d3f261',
-  DaemonSet: '#6c5ce7',
-  ClusterRole: '#30336b',
-  ClusterRoleBinding: '#5352ed',
-  Role: '#2e86de',
-  RoleBinding: '#1dd1a1',
-  Lease: '#c44569',
-  Event: '#f39c12',
-  ControllerRevision: '#576574',
-  CSINode: '#3742fa',
-  CSIDriver: '#487eb0',
-  Certificate: '#ff6348',
-  CertificateRequest: '#ff7979',
-  ClusterIssuer: '#8c7ae6',
-  Issuer: '#a29bfe',
-  Order: '#dfe6e9',
-  BusinessApp: '#e74c3c',
+/* 类型 → 语义 token 名（模式 C）：DOM 侧用 var()，canvas 侧经 kindPalette 缓存解析。
+   12 支图表色按色系归类复用；默认/灰系走 --text-muted。 */
+const KIND_TOKENS = {
+  Pod: '--chart-6',
+  Node: '--chart-2',
+  Service: '--chart-12',
+  Deployment: '--chart-5',
+  StatefulSet: '--chart-5',
+  Result: '--chart-9',
+  ReplicaSet: '--chart-5',
+  ConfigMap: '--chart-2',
+  Secret: '--chart-9',
+  PersistentVolumeClaim: '--chart-11',
+  PersistentVolume: '--chart-11',
+  Ingress: '--chart-7',
+  Endpoints: '--chart-3',
+  EndpointSlice: '--chart-3',
+  Namespace: '--chart-4',
+  StorageClass: '--chart-1',
+  ServiceAccount: '--chart-10',
+  Job: '--chart-3',
+  CronJob: '--chart-10',
+  DaemonSet: '--chart-1',
+  ClusterRole: '--chart-1',
+  ClusterRoleBinding: '--chart-1',
+  Role: '--chart-6',
+  RoleBinding: '--chart-2',
+  Lease: '--chart-9',
+  Event: '--chart-3',
+  ControllerRevision: '--chart-8',
+  CSINode: '--chart-6',
+  CSIDriver: '--chart-8',
+  Certificate: '--chart-7',
+  CertificateRequest: '--chart-9',
+  ClusterIssuer: '--chart-5',
+  Issuer: '--chart-5',
+  Order: '--chart-8',
+  BusinessApp: '--chart-4',
 }
 
-const BUSINESS_COLORS = {
-  BusinessApp: '#e74c3c',
-  critical: '#c0392b',
-  high: '#e74c3c',
-  medium: '#f39c12',
-  low: '#27ae60',
+const BUSINESS_TOKENS = {
+  BusinessApp: '--chart-4',
+  critical: '--sev-critical-fg',
+  high: '--sev-error-fg',
+  medium: '--sev-warning-fg',
+  low: '--sev-pass-fg',
 }
 
-function getKindColor(kind, mode) {
+function kindToken(kind, mode) {
   if (mode === 'business') {
-    return BUSINESS_COLORS[kind] || BUSINESS_COLORS.BusinessApp
+    return BUSINESS_TOKENS[kind] || BUSINESS_TOKENS.BusinessApp
   }
-  return COLORS[kind] || '#666'
+  return KIND_TOKENS[kind] || '--text-muted'
+}
+
+/* token 名 → 色值，一次性读出供 canvas 每帧使用；主题切换时整体重建 */
+function buildKindPalette() {
+  const palette = {}
+  const names = new Set([...Object.values(KIND_TOKENS), ...Object.values(BUSINESS_TOKENS)])
+  for (const name of names) palette[name] = tok(name)
+  return palette
 }
 
 let particlePhase = 0
@@ -121,6 +132,10 @@ createApp({
     // canvas 取色缓存：draw 函数每帧读它，主题切换时整体刷新，避免逐节点 getComputedStyle
     let canvasTheme = readTheme()
     let offTheme = null
+    let kindPalette = buildKindPalette()
+    const getKindColor = (kind, mode) => kindPalette[kindToken(kind, mode)]
+    // DOM 内联 style 用：var() 随主题自动跟随，无需重渲染
+    const getKindColorVar = (kind, mode = viewMode.value) => `var(${kindToken(kind, mode)})`
     let hoveredLink = null
     let hoveredNode = null
     let driftMode = 'float'
@@ -455,12 +470,12 @@ createApp({
       }
       if (result.status) {
         const s = result.status.toLowerCase()
-        if (['running', 'ready', 'bound', 'available'].includes(s)) result.statusColor = '#52c41a'
-        else if (s === 'pending') result.statusColor = '#faad14'
+        if (['running', 'ready', 'bound', 'available'].includes(s)) result.statusColor = 'var(--st-success-fg)'
+        else if (s === 'pending') result.statusColor = 'var(--st-warning-fg)'
         else if (s.includes('notready') || ['failed', 'error', 'lost'].includes(s))
-          result.statusColor = '#ff4d4f'
-        else if (s.includes('就绪')) result.statusColor = '#52c41a'
-        else result.statusColor = '#8c8c8c'
+          result.statusColor = 'var(--st-danger-fg)'
+        else if (s.includes('就绪')) result.statusColor = 'var(--st-success-fg)'
+        else result.statusColor = 'var(--st-neutral-fg)'
       }
       return result
     }
@@ -570,7 +585,7 @@ createApp({
             const py = (1 - t) * (1 - t) * src.y + 2 * (1 - t) * t * cy + t * t * tgt.y
             ctx.beginPath()
             ctx.arc(px, py, 1.5, 0, Math.PI * 2)
-            ctx.fillStyle = getKindColor(src.kind, viewMode.value) || '#1890ff'
+            ctx.fillStyle = getKindColor(src.kind, viewMode.value)
             ctx.globalAlpha = 0.5 * (1 - Math.abs(t - 0.5) * 2)
             ctx.fill()
             ctx.globalAlpha = 1
@@ -587,7 +602,7 @@ createApp({
             const t = (particlePhase + i / 2) % 1
             ctx.beginPath()
             ctx.arc(src.x + (tgt.x - src.x) * t, src.y + (tgt.y - src.y) * t, 1.5, 0, Math.PI * 2)
-            ctx.fillStyle = getKindColor(src.kind, viewMode.value) || '#1890ff'
+            ctx.fillStyle = getKindColor(src.kind, viewMode.value)
             ctx.globalAlpha = 0.5
             ctx.fill()
             ctx.globalAlpha = 1
@@ -1513,6 +1528,7 @@ createApp({
       // 主题切换：刷新取色缓存并重设画布底；节点/连线每帧读缓存，自动跟随
       offTheme = onThemeChange((t) => {
         canvasTheme = t
+        kindPalette = buildKindPalette()
         if (fgInstance) fgInstance.backgroundColor(t.canvasBg)
       })
     })
@@ -1570,7 +1586,7 @@ createApp({
       relatedResources,
       metrics,
       metricsLoading,
-      getKindColor,
+      getKindColorVar,
       getMetricStatusColor,
       getMetricDisplayValue,
       getMetricLabel,

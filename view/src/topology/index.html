@@ -44,7 +44,7 @@
                                      class="suggestion-item"
                                      :class="{ active: idx === suggestActiveIdx }"
                                      @mousedown.prevent="handleSuggestionSelect(node)">
-                                    <span class="color-dot" :style="{ background: getKindColor(node.kind) }"></span>
+                                    <span class="color-dot" :style="{ background: getKindColorVar(node.kind) }"></span>
                                     <span class="kind-label">{{ node.kind }}</span>
                                     <span class="name">{{ node.label }}</span>
                                 </div>
@@ -54,7 +54,7 @@
                     <div class="control-group">
                         <h3>📋 资源列表</h3>
                         <div class="resource-list">
-                            <div v-if="nodesInNs.length === 0" style="padding:20px; text-align:center; color:#999; font-size:13px;">暂无资源</div>
+                            <div v-if="nodesInNs.length === 0" style="padding:20px; text-align:center; color: var(--text-muted); font-size:13px;">暂无资源</div>
                             <div 
                                 v-for="node in nodesInNs" 
                                 :key="node.id" 
@@ -62,7 +62,7 @@
                                 :class="{ active: selectedResourceUid === node.id }"
                                 @click="handleResourceSelect(node)"
                             >
-                                <span class="color-dot" :style="{ background: getKindColor(node.kind) }"></span>
+                                <span class="color-dot" :style="{ background: getKindColorVar(node.kind) }"></span>
                                 <span class="kind-label" :title="node.apiVersion || node.kind">{{ node.kind }}</span>
                                 <span class="name" :title="node.label">{{ node.label }}</span>
                                 <span v-if="node.apiVersion" class="kind-meta" :title="node.apiVersion">{{ node.apiVersion }}</span>
@@ -79,7 +79,7 @@
                                 :class="{ active: depth === d }"
                                 @click="handleDepthChange(d)"
                             >{{ d }}</button>
-                            <span style="font-size: 12px; color: #999;">层</span>
+                            <span style="font-size: 12px; color: var(--text-muted);">层</span>
                         </div>
                     </div>
                     <div class="control-group">
@@ -93,14 +93,14 @@
                                 @click="handleAnimModeChange(mode.key)"
                                 :title="mode.label"
                             >{{ mode.icon }}</button>
-                            <span style="font-size: 11px; color: #999; margin-left: 4px;">{{ animMode === 'float' ? '漂动' : animMode === 'wave' ? '波纹' : '静止' }}</span>
+                            <span style="font-size: 11px; color: var(--text-muted); margin-left: 4px;">{{ animMode === 'float' ? '漂动' : animMode === 'wave' ? '波纹' : '静止' }}</span>
                         </div>
                     </div>
                     <div class="control-group" v-if="kinds.length > 1">
                         <h3>🏷️ 资源类型</h3>
                         <div class="kind-tags">
                             <div v-for="k in visibleKinds" :key="k" class="kind-tag" :class="{ active: selectedKinds.length === 0 || selectedKinds.includes(k) }" @click="toggleKind(k)">
-                                <span class="dot" :style="{ background: getKindColor(k) }"></span>
+                                <span class="dot" :style="{ background: getKindColorVar(k) }"></span>
                                 <span class="name">{{ k }}</span>
                             </div>
                         </div>
@@ -120,15 +120,15 @@
             <div class="graph-area">
                 <div id="graph-container"></div>
                 <div class="toolbar">
-                    <select v-model="viewMode" @change="handleViewModeChange(viewMode)" style="width: auto; padding: 4px 8px; border: none; background: transparent; font-size: 13px; cursor: pointer; color: #555;" title="视图模式">
+                    <select v-model="viewMode" @change="handleViewModeChange(viewMode)" style="width: auto; padding: 4px 8px; border: none; background: transparent; font-size: 13px; cursor: pointer; color: var(--text-secondary);" title="视图模式">
                         <option value="physical">物理拓扑</option>
                         <option value="business">业务拓扑</option>
                     </select>
-                    <select v-if="viewMode === 'physical' && businessUnits.length > 0" v-model="businessUnitFilter" style="width: auto; padding: 4px 8px; border: none; background: transparent; font-size: 13px; cursor: pointer; color: #555; margin-left: 4px;" title="按业务单元筛选">
+                    <select v-if="viewMode === 'physical' && businessUnits.length > 0" v-model="businessUnitFilter" style="width: auto; padding: 4px 8px; border: none; background: transparent; font-size: 13px; cursor: pointer; color: var(--text-secondary); margin-left: 4px;" title="按业务单元筛选">
                         <option value="">全部业务</option>
                         <option v-for="unit in businessUnits" :key="unit" :value="unit">{{ unit }}</option>
                     </select>
-                    <select v-if="viewMode === 'business'" v-model="businessUnitFilter" @change="handleBusinessUnitChange(businessUnitFilter)" style="width: auto; padding: 4px 8px; border: none; background: transparent; font-size: 13px; cursor: pointer; color: #555; margin-left: 4px;" title="业务单元筛选">
+                    <select v-if="viewMode === 'business'" v-model="businessUnitFilter" @change="handleBusinessUnitChange(businessUnitFilter)" style="width: auto; padding: 4px 8px; border: none; background: transparent; font-size: 13px; cursor: pointer; color: var(--text-secondary); margin-left: 4px;" title="业务单元筛选">
                         <option value="all">所有业务单元</option>
                         <option v-for="unit in businessUnits" :key="unit" :value="unit">{{ unit }}</option>
                     </select>
@@ -139,7 +139,7 @@
                 <div class="status-bar" v-if="graph">
                     <div class="status-item">节点: <span>{{ graphDataCount }}</span></div>
                     <div class="status-item">关联: <span>{{ graphEdgeCount }}</span></div>
-                    <div v-if="selectedNode" class="status-item" style="color: #1890ff;">
+                    <div v-if="selectedNode" class="status-item" style="color: var(--accent);">
                         🔗 <span>{{ depth }}层</span>
                         <span style="cursor: pointer; margin-left: 4px;" title="返回全图" @click="selectedNode = null; handleReset();">×</span>
                     </div>
@@ -151,12 +151,12 @@
                 <div v-if="error" class="no-data" style="color: var(--error-color);z-index:5;">
                     <div class="no-data-icon">⚠️</div>
                     <div style="font-weight: 500;">{{ error }}</div>
-                    <div style="font-size: 12px; margin-top: 8px; color: #aaa;">请刷新重试；若持续失败请确认图数据库服务正常</div>
+                    <div style="font-size: 12px; margin-top: 8px; color: var(--text-muted);">请刷新重试；若持续失败请确认图数据库服务正常</div>
                 </div>
                 <div v-if="!loading && !error && !selectedResourceUid && graphDataCount === 0" class="no-data">
                     <div class="no-data-icon">👆</div>
                     <div style="font-weight: 500; font-size: 16px;">请在左侧选择资源</div>
-                    <div style="font-size: 12px; margin-top: 8px; color: #aaa;">选择命名空间后，点击资源列表中的项展开拓扑</div>
+                    <div style="font-size: 12px; margin-top: 8px; color: var(--text-muted);">选择命名空间后，点击资源列表中的项展开拓扑</div>
                 </div>
                 <div v-if="!loading && !error && selectedResourceUid && graphDataCount === 0" class="no-data">
                     <div class="no-data-icon">📭</div>
@@ -167,11 +167,11 @@
             <div v-if="selectedNode" class="detail-panel">
                 <div class="detail-header">
                     <h2 style="margin:0 0 4px 0; font-size: 16px;">{{ selectedNode.kind }}</h2>
-                    <h3 style="margin:0 0 0 0; color: #666; font-weight: normal; font-size: 13px;">{{ selectedNode.label }}</h3>
-                    <button @click="selectedNode = null" style="position:absolute;top:12px;right:12px;font-size:18px;background:none;border:none;cursor:pointer;color:#999;">×</button>
+                    <h3 style="margin:0 0 0 0; color: var(--text-muted); font-weight: normal; font-size: 13px;">{{ selectedNode.label }}</h3>
+                    <button @click="selectedNode = null" style="position:absolute;top:12px;right:12px;font-size:18px;background:none;border:none;cursor:pointer;color: var(--text-muted);">×</button>
                 </div>
                 <div class="detail-body">
-                    <div v-if="detailLoading" style="text-align:center;padding:40px 0;color:#999;">
+                    <div v-if="detailLoading" style="text-align:center;padding:40px 0;color: var(--text-muted);">
                         <div style="font-size:24px;margin-bottom:8px;">⏳</div>
                         <div>加载详情...</div>
                     </div>
@@ -179,26 +179,26 @@
                     <div class="detail-section">
                         <h4 class="section-title">📋 基本信息</h4>
                         <table style="width:100%; text-align:left; border-collapse: collapse; font-size: 12px;">
-                            <tr><td style="padding: 5px 0; color: #888; width: 65px;">UID</td><td style="padding: 5px 0; word-break: break-all; font-size: 10px;">{{ selectedNode.id || '未知' }}</td></tr>
-                            <tr><td style="padding: 5px 0; color: #888;">命名空间</td><td style="padding: 5px 0;">{{ selectedNode.namespace || '未知' }}</td></tr>
-                            <tr><td style="padding: 5px 0; color: #888;">类型</td><td style="padding: 5px 0;">{{ selectedNode.kind || '未知' }}</td></tr>
-                            <tr v-if="selectedNode.apiVersion"><td style="padding: 5px 0; color: #888;">API版本</td><td style="padding: 5px 0; word-break: break-word;">{{ selectedNode.apiVersion }}</td></tr>
-                            <tr v-if="selectedNode.group"><td style="padding: 5px 0; color: #888;">API组</td><td style="padding: 5px 0; word-break: break-word;">{{ selectedNode.group }}</td></tr>
-                            <tr v-if="selectedNode.status"><td style="padding: 5px 0; color: #888;">状态</td><td style="padding: 5px 0;"><span :class="['status-badge', 'status-' + selectedNode.status.toLowerCase()]">{{ selectedNode.status }}</span></td></tr>
-                            <tr v-if="selectedNode.created"><td style="padding: 5px 0; color: #888;">创建时间</td><td style="padding: 5px 0;">{{ selectedNode.created }}</td></tr>
-                            <tr v-if="selectedNode.labels && selectedNode.labels.length"><td style="padding: 5px 0; color: #888; vertical-align: top;">标签</td><td style="padding: 5px 0;"><div class="detail-list"><div v-for="(item, i) in selectedNode.labels" :key="i" class="detail-list-item">{{ item }}</div></div></td></tr>
+                            <tr><td style="padding: 5px 0; color: var(--text-muted); width: 65px;">UID</td><td style="padding: 5px 0; word-break: break-all; font-size: 10px;">{{ selectedNode.id || '未知' }}</td></tr>
+                            <tr><td style="padding: 5px 0; color: var(--text-muted);">命名空间</td><td style="padding: 5px 0;">{{ selectedNode.namespace || '未知' }}</td></tr>
+                            <tr><td style="padding: 5px 0; color: var(--text-muted);">类型</td><td style="padding: 5px 0;">{{ selectedNode.kind || '未知' }}</td></tr>
+                            <tr v-if="selectedNode.apiVersion"><td style="padding: 5px 0; color: var(--text-muted);">API版本</td><td style="padding: 5px 0; word-break: break-word;">{{ selectedNode.apiVersion }}</td></tr>
+                            <tr v-if="selectedNode.group"><td style="padding: 5px 0; color: var(--text-muted);">API组</td><td style="padding: 5px 0; word-break: break-word;">{{ selectedNode.group }}</td></tr>
+                            <tr v-if="selectedNode.status"><td style="padding: 5px 0; color: var(--text-muted);">状态</td><td style="padding: 5px 0;"><span :class="['status-badge', 'status-' + selectedNode.status.toLowerCase()]">{{ selectedNode.status }}</span></td></tr>
+                            <tr v-if="selectedNode.created"><td style="padding: 5px 0; color: var(--text-muted);">创建时间</td><td style="padding: 5px 0;">{{ selectedNode.created }}</td></tr>
+                            <tr v-if="selectedNode.labels && selectedNode.labels.length"><td style="padding: 5px 0; color: var(--text-muted); vertical-align: top;">标签</td><td style="padding: 5px 0;"><div class="detail-list"><div v-for="(item, i) in selectedNode.labels" :key="i" class="detail-list-item">{{ item }}</div></div></td></tr>
                         </table>
                     </div>
 
                     <div class="detail-section" v-if="selectedNode.appName || selectedNode.team || selectedNode.businessUnit || selectedNode.criticality || selectedNode.environment || selectedNode.source">
                         <h4 class="section-title">💼 业务上下文</h4>
                         <table style="width:100%; text-align:left; border-collapse: collapse; font-size: 12px;">
-                            <tr v-if="selectedNode.appName"><td style="padding: 5px 0; color: #888; width: 65px;">应用</td><td style="padding: 5px 0;">{{ selectedNode.appName }}</td></tr>
-                            <tr v-if="selectedNode.businessUnit"><td style="padding: 5px 0; color: #888;">业务单元</td><td style="padding: 5px 0;">{{ selectedNode.businessUnit }}</td></tr>
-                            <tr v-if="selectedNode.team"><td style="padding: 5px 0; color: #888;">团队</td><td style="padding: 5px 0;">{{ selectedNode.team }}</td></tr>
-                            <tr v-if="selectedNode.criticality"><td style="padding: 5px 0; color: #888;">关键等级</td><td style="padding: 5px 0;"><span :class="['status-badge', 'status-' + (selectedNode.criticality === 'critical' ? 'failed' : selectedNode.criticality === 'high' ? 'pending' : 'running')]">{{ selectedNode.criticality }}</span></td></tr>
-                            <tr v-if="selectedNode.environment"><td style="padding: 5px 0; color: #888;">环境</td><td style="padding: 5px 0;">{{ selectedNode.environment }}</td></tr>
-                            <tr v-if="selectedNode.source"><td style="padding: 5px 0; color: #888;">来源</td><td style="padding: 5px 0; word-break: break-word;">{{ selectedNode.source }}</td></tr>
+                            <tr v-if="selectedNode.appName"><td style="padding: 5px 0; color: var(--text-muted); width: 65px;">应用</td><td style="padding: 5px 0;">{{ selectedNode.appName }}</td></tr>
+                            <tr v-if="selectedNode.businessUnit"><td style="padding: 5px 0; color: var(--text-muted);">业务单元</td><td style="padding: 5px 0;">{{ selectedNode.businessUnit }}</td></tr>
+                            <tr v-if="selectedNode.team"><td style="padding: 5px 0; color: var(--text-muted);">团队</td><td style="padding: 5px 0;">{{ selectedNode.team }}</td></tr>
+                            <tr v-if="selectedNode.criticality"><td style="padding: 5px 0; color: var(--text-muted);">关键等级</td><td style="padding: 5px 0;"><span :class="['status-badge', 'status-' + (selectedNode.criticality === 'critical' ? 'failed' : selectedNode.criticality === 'high' ? 'pending' : 'running')]">{{ selectedNode.criticality }}</span></td></tr>
+                            <tr v-if="selectedNode.environment"><td style="padding: 5px 0; color: var(--text-muted);">环境</td><td style="padding: 5px 0;">{{ selectedNode.environment }}</td></tr>
+                            <tr v-if="selectedNode.source"><td style="padding: 5px 0; color: var(--text-muted);">来源</td><td style="padding: 5px 0; word-break: break-word;">{{ selectedNode.source }}</td></tr>
                         </table>
                     </div>
 
@@ -206,29 +206,29 @@
                         <h4 class="section-title">🏢 业务应用</h4>
                         <table style="width:100%; text-align:left; border-collapse: collapse; font-size: 12px;">
                             <tr>
-                                <td style="padding: 5px 0; color: #888; width: 65px;">来源</td>
+                                <td style="padding: 5px 0; color: var(--text-muted); width: 65px;">来源</td>
                                 <td style="padding: 5px 0;">
                                     <span v-if="selectedNode.provenance === 'label'" class="status-badge status-running">资源建模</span>
                                     <span v-else-if="selectedNode.provenance === 'trace'" class="status-badge status-pending">链路推断</span>
-                                    <span v-else style="color:#aaa;">未知</span>
+                                    <span v-else style="color: var(--text-muted);">未知</span>
                                 </td>
                             </tr>
                             <tr v-if="selectedNode.primaryName || selectedNode.ownerName">
-                                <td style="padding: 5px 0; color: #888;">归属负载</td>
+                                <td style="padding: 5px 0; color: var(--text-muted);">归属负载</td>
                                 <td style="padding: 5px 0; word-break: break-word;">
                                     <span v-if="selectedNode.primaryName">{{ selectedNode.primaryKind }}/{{ selectedNode.primaryName }}</span>
                                     <span v-else>{{ selectedNode.ownerKind }}/{{ selectedNode.ownerName }}</span>
                                 </td>
                             </tr>
                             <tr>
-                                <td style="padding: 5px 0; color: #888; vertical-align: top;">成员资源</td>
+                                <td style="padding: 5px 0; color: var(--text-muted); vertical-align: top;">成员资源</td>
                                 <td style="padding: 5px 0;">
                                     <div v-if="selectedNode.members && selectedNode.members.length" class="detail-list">
                                         <div v-for="(m, i) in selectedNode.members" :key="i" class="detail-list-item" style="cursor:pointer;" @click="openMemberResource(m)" :title="'点击在物理拓扑中查看 ' + m.kind + '/' + m.name">
-                                            {{ m.kind }}/{{ m.name }}<span v-if="m.isDeleted" style="color:#c0392b; margin-left:4px;">(已删除)</span>
+                                            {{ m.kind }}/{{ m.name }}<span v-if="m.isDeleted" style="color: var(--st-danger-fg); margin-left:4px;">(已删除)</span>
                                         </div>
                                     </div>
-                                    <span v-else style="color:#aaa;">无（由链路流量推断，无 K8s 资源直接建模）</span>
+                                    <span v-else style="color: var(--text-muted);">无（由链路流量推断，无 K8s 资源直接建模）</span>
                                 </td>
                             </tr>
                         </table>
@@ -237,74 +237,74 @@
                     <div class="detail-section" v-if="selectedNode.annotationsCount !== undefined || selectedNode.owners || selectedNode.conditionsSummary">
                         <h4 class="section-title">🧾 通用元数据</h4>
                         <table style="width:100%; text-align:left; border-collapse: collapse; font-size: 12px;">
-                            <tr v-if="selectedNode.annotationsCount !== undefined"><td style="padding: 5px 0; color: #888; width: 65px;">注解数</td><td style="padding: 5px 0;">{{ selectedNode.annotationsCount }}</td></tr>
-                            <tr v-if="selectedNode.owners && selectedNode.owners.length"><td style="padding: 5px 0; color: #888; vertical-align: top;">归属</td><td style="padding: 5px 0;"><div class="detail-list"><div v-for="(item, i) in selectedNode.owners" :key="i" class="detail-list-item">{{ item }}</div></div></td></tr>
-                            <tr v-if="selectedNode.conditionsSummary && selectedNode.conditionsSummary.length"><td style="padding: 5px 0; color: #888; vertical-align: top;">条件</td><td style="padding: 5px 0;"><div class="detail-list"><div v-for="(item, i) in selectedNode.conditionsSummary" :key="i" class="detail-list-item">{{ item }}</div></div></td></tr>
+                            <tr v-if="selectedNode.annotationsCount !== undefined"><td style="padding: 5px 0; color: var(--text-muted); width: 65px;">注解数</td><td style="padding: 5px 0;">{{ selectedNode.annotationsCount }}</td></tr>
+                            <tr v-if="selectedNode.owners && selectedNode.owners.length"><td style="padding: 5px 0; color: var(--text-muted); vertical-align: top;">归属</td><td style="padding: 5px 0;"><div class="detail-list"><div v-for="(item, i) in selectedNode.owners" :key="i" class="detail-list-item">{{ item }}</div></div></td></tr>
+                            <tr v-if="selectedNode.conditionsSummary && selectedNode.conditionsSummary.length"><td style="padding: 5px 0; color: var(--text-muted); vertical-align: top;">条件</td><td style="padding: 5px 0;"><div class="detail-list"><div v-for="(item, i) in selectedNode.conditionsSummary" :key="i" class="detail-list-item">{{ item }}</div></div></td></tr>
                         </table>
                     </div>
 
                     <div class="detail-section" v-if="selectedNode.kind === 'Pod'">
                         <h4 class="section-title">📦 Pod 详情</h4>
                         <table style="width:100%; text-align:left; border-collapse: collapse; font-size: 12px;">
-                            <tr v-if="selectedNode.podIP"><td style="padding: 5px 0; color: #888; width: 65px;">Pod IP</td><td style="padding: 5px 0;">{{ selectedNode.podIP }}</td></tr>
-                            <tr v-if="selectedNode.nodeName"><td style="padding: 5px 0; color: #888;">所在节点</td><td style="padding: 5px 0;">{{ selectedNode.nodeName }}</td></tr>
-                            <tr v-if="selectedNode.restartCount !== undefined"><td style="padding: 5px 0; color: #888;">重启次数</td><td style="padding: 5px 0;">{{ selectedNode.restartCount }}</td></tr>
-                            <tr v-if="selectedNode.containers && selectedNode.containers.length"><td style="padding: 5px 0; color: #888; vertical-align: top;">容器</td><td style="padding: 5px 0;"><div class="detail-list"><div v-for="(item, i) in selectedNode.containers" :key="i" class="detail-list-item">{{ item }}</div></div></td></tr>
-                            <tr v-if="selectedNode.images && selectedNode.images.length"><td style="padding: 5px 0; color: #888; vertical-align: top;">镜像</td><td style="padding: 5px 0;"><div class="detail-list"><div v-for="(item, i) in selectedNode.images" :key="i" class="detail-list-item" style="font-size:10px;">{{ item }}</div></div></td></tr>
+                            <tr v-if="selectedNode.podIP"><td style="padding: 5px 0; color: var(--text-muted); width: 65px;">Pod IP</td><td style="padding: 5px 0;">{{ selectedNode.podIP }}</td></tr>
+                            <tr v-if="selectedNode.nodeName"><td style="padding: 5px 0; color: var(--text-muted);">所在节点</td><td style="padding: 5px 0;">{{ selectedNode.nodeName }}</td></tr>
+                            <tr v-if="selectedNode.restartCount !== undefined"><td style="padding: 5px 0; color: var(--text-muted);">重启次数</td><td style="padding: 5px 0;">{{ selectedNode.restartCount }}</td></tr>
+                            <tr v-if="selectedNode.containers && selectedNode.containers.length"><td style="padding: 5px 0; color: var(--text-muted); vertical-align: top;">容器</td><td style="padding: 5px 0;"><div class="detail-list"><div v-for="(item, i) in selectedNode.containers" :key="i" class="detail-list-item">{{ item }}</div></div></td></tr>
+                            <tr v-if="selectedNode.images && selectedNode.images.length"><td style="padding: 5px 0; color: var(--text-muted); vertical-align: top;">镜像</td><td style="padding: 5px 0;"><div class="detail-list"><div v-for="(item, i) in selectedNode.images" :key="i" class="detail-list-item" style="font-size:10px;">{{ item }}</div></div></td></tr>
                         </table>
                     </div>
 
                     <div class="detail-section" v-if="['Deployment', 'StatefulSet', 'DaemonSet', 'ReplicaSet'].includes(selectedNode.kind)">
                         <h4 class="section-title">🔁 副本状态</h4>
                         <table style="width:100%; text-align:left; border-collapse: collapse; font-size: 12px;">
-                            <tr v-if="selectedNode.replicas !== undefined"><td style="padding: 5px 0; color: #888; width: 65px;">期望副本</td><td style="padding: 5px 0;">{{ selectedNode.replicas }}</td></tr>
-                            <tr v-if="selectedNode.readyReplicas !== undefined"><td style="padding: 5px 0; color: #888;">就绪副本</td><td style="padding: 5px 0;">{{ selectedNode.readyReplicas }}</td></tr>
-                            <tr v-if="selectedNode.availableReplicas !== undefined"><td style="padding: 5px 0; color: #888;">可用副本</td><td style="padding: 5px 0;">{{ selectedNode.availableReplicas }}</td></tr>
+                            <tr v-if="selectedNode.replicas !== undefined"><td style="padding: 5px 0; color: var(--text-muted); width: 65px;">期望副本</td><td style="padding: 5px 0;">{{ selectedNode.replicas }}</td></tr>
+                            <tr v-if="selectedNode.readyReplicas !== undefined"><td style="padding: 5px 0; color: var(--text-muted);">就绪副本</td><td style="padding: 5px 0;">{{ selectedNode.readyReplicas }}</td></tr>
+                            <tr v-if="selectedNode.availableReplicas !== undefined"><td style="padding: 5px 0; color: var(--text-muted);">可用副本</td><td style="padding: 5px 0;">{{ selectedNode.availableReplicas }}</td></tr>
                         </table>
                     </div>
 
                     <div class="detail-section" v-if="selectedNode.kind === 'Node'">
                         <h4 class="section-title">🖥️ 节点详情</h4>
                         <table style="width:100%; text-align:left; border-collapse: collapse; font-size: 12px;">
-                            <tr v-if="selectedNode.nodeIP"><td style="padding: 5px 0; color: #888; width: 65px;">内部 IP</td><td style="padding: 5px 0;">{{ selectedNode.nodeIP }}</td></tr>
-                            <tr v-if="selectedNode.cpuCapacity"><td style="padding: 5px 0; color: #888;">CPU</td><td style="padding: 5px 0;">{{ selectedNode.cpuCapacity }}</td></tr>
-                            <tr v-if="selectedNode.memoryCapacity"><td style="padding: 5px 0; color: #888;">内存</td><td style="padding: 5px 0;">{{ selectedNode.memoryCapacity }}</td></tr>
+                            <tr v-if="selectedNode.nodeIP"><td style="padding: 5px 0; color: var(--text-muted); width: 65px;">内部 IP</td><td style="padding: 5px 0;">{{ selectedNode.nodeIP }}</td></tr>
+                            <tr v-if="selectedNode.cpuCapacity"><td style="padding: 5px 0; color: var(--text-muted);">CPU</td><td style="padding: 5px 0;">{{ selectedNode.cpuCapacity }}</td></tr>
+                            <tr v-if="selectedNode.memoryCapacity"><td style="padding: 5px 0; color: var(--text-muted);">内存</td><td style="padding: 5px 0;">{{ selectedNode.memoryCapacity }}</td></tr>
                         </table>
                     </div>
 
                     <div class="detail-section" v-if="selectedNode.kind === 'Service'">
                         <h4 class="section-title">🔌 Service 详情</h4>
                         <table style="width:100%; text-align:left; border-collapse: collapse; font-size: 12px;">
-                            <tr v-if="selectedNode.serviceType"><td style="padding: 5px 0; color: #888; width: 65px;">类型</td><td style="padding: 5px 0;">{{ selectedNode.serviceType }}</td></tr>
-                            <tr v-if="selectedNode.clusterIP"><td style="padding: 5px 0; color: #888;">ClusterIP</td><td style="padding: 5px 0;">{{ selectedNode.clusterIP }}</td></tr>
-                            <tr v-if="selectedNode.ports && selectedNode.ports.length"><td style="padding: 5px 0; color: #888; vertical-align: top;">端口</td><td style="padding: 5px 0;"><div class="detail-list"><div v-for="(item, i) in selectedNode.ports" :key="i" class="detail-list-item">{{ item }}</div></div></td></tr>
-                            <tr v-if="selectedNode.selector && selectedNode.selector.length"><td style="padding: 5px 0; color: #888; vertical-align: top;">选择器</td><td style="padding: 5px 0;"><div class="detail-list"><div v-for="(item, i) in selectedNode.selector" :key="i" class="detail-list-item">{{ item }}</div></div></td></tr>
+                            <tr v-if="selectedNode.serviceType"><td style="padding: 5px 0; color: var(--text-muted); width: 65px;">类型</td><td style="padding: 5px 0;">{{ selectedNode.serviceType }}</td></tr>
+                            <tr v-if="selectedNode.clusterIP"><td style="padding: 5px 0; color: var(--text-muted);">ClusterIP</td><td style="padding: 5px 0;">{{ selectedNode.clusterIP }}</td></tr>
+                            <tr v-if="selectedNode.ports && selectedNode.ports.length"><td style="padding: 5px 0; color: var(--text-muted); vertical-align: top;">端口</td><td style="padding: 5px 0;"><div class="detail-list"><div v-for="(item, i) in selectedNode.ports" :key="i" class="detail-list-item">{{ item }}</div></div></td></tr>
+                            <tr v-if="selectedNode.selector && selectedNode.selector.length"><td style="padding: 5px 0; color: var(--text-muted); vertical-align: top;">选择器</td><td style="padding: 5px 0;"><div class="detail-list"><div v-for="(item, i) in selectedNode.selector" :key="i" class="detail-list-item">{{ item }}</div></div></td></tr>
                         </table>
                     </div>
 
                     <div class="detail-section" v-if="['ConfigMap', 'Secret'].includes(selectedNode.kind)">
                         <h4 class="section-title">📄 数据</h4>
                         <table style="width:100%; text-align:left; border-collapse: collapse; font-size: 12px;">
-                            <tr v-if="selectedNode.dataKeys !== undefined"><td style="padding: 5px 0; color: #888; width: 65px;">数据项</td><td style="padding: 5px 0;">{{ selectedNode.dataKeys }} 个</td></tr>
+                            <tr v-if="selectedNode.dataKeys !== undefined"><td style="padding: 5px 0; color: var(--text-muted); width: 65px;">数据项</td><td style="padding: 5px 0;">{{ selectedNode.dataKeys }} 个</td></tr>
                         </table>
                     </div>
 
                     <div class="detail-section" v-if="selectedNode.kind === 'PersistentVolumeClaim'">
                         <h4 class="section-title">💾 存储详情</h4>
                         <table style="width:100%; text-align:left; border-collapse: collapse; font-size: 12px;">
-                            <tr v-if="selectedNode.storageRequest"><td style="padding: 5px 0; color: #888; width: 65px;">存储请求</td><td style="padding: 5px 0;">{{ selectedNode.storageRequest }}</td></tr>
+                            <tr v-if="selectedNode.storageRequest"><td style="padding: 5px 0; color: var(--text-muted); width: 65px;">存储请求</td><td style="padding: 5px 0;">{{ selectedNode.storageRequest }}</td></tr>
                         </table>
                     </div>
 
                     <div class="detail-section" v-if="selectedNode.kind === 'CiliumEndpoint'">
                         <h4 class="section-title">🕸️ Cilium Endpoint 详情</h4>
                         <table style="width:100%; text-align:left; border-collapse: collapse; font-size: 12px;">
-                            <tr v-if="selectedNode.endpointIPv4"><td style="padding: 5px 0; color: #888; width: 65px;">IPv4</td><td style="padding: 5px 0;">{{ selectedNode.endpointIPv4 }}</td></tr>
-                            <tr v-if="selectedNode.endpointIPv6"><td style="padding: 5px 0; color: #888;">IPv6</td><td style="padding: 5px 0;">{{ selectedNode.endpointIPv6 }}</td></tr>
-                            <tr v-if="selectedNode.endpointNode"><td style="padding: 5px 0; color: #888;">所在节点</td><td style="padding: 5px 0;">{{ selectedNode.endpointNode }}</td></tr>
-                            <tr v-if="selectedNode.identityId !== undefined"><td style="padding: 5px 0; color: #888;">Identity</td><td style="padding: 5px 0;">{{ selectedNode.identityId }}</td></tr>
-                            <tr v-if="selectedNode.externalPodName"><td style="padding: 5px 0; color: #888;">关联Pod</td><td style="padding: 5px 0; word-break: break-word;">{{ selectedNode.externalPodName }}</td></tr>
-                            <tr v-if="selectedNode.namedPorts && selectedNode.namedPorts.length"><td style="padding: 5px 0; color: #888; vertical-align: top;">命名端口</td><td style="padding: 5px 0;"><div class="detail-list"><div v-for="(item, i) in selectedNode.namedPorts" :key="i" class="detail-list-item">{{ item }}</div></div></td></tr>
+                            <tr v-if="selectedNode.endpointIPv4"><td style="padding: 5px 0; color: var(--text-muted); width: 65px;">IPv4</td><td style="padding: 5px 0;">{{ selectedNode.endpointIPv4 }}</td></tr>
+                            <tr v-if="selectedNode.endpointIPv6"><td style="padding: 5px 0; color: var(--text-muted);">IPv6</td><td style="padding: 5px 0;">{{ selectedNode.endpointIPv6 }}</td></tr>
+                            <tr v-if="selectedNode.endpointNode"><td style="padding: 5px 0; color: var(--text-muted);">所在节点</td><td style="padding: 5px 0;">{{ selectedNode.endpointNode }}</td></tr>
+                            <tr v-if="selectedNode.identityId !== undefined"><td style="padding: 5px 0; color: var(--text-muted);">Identity</td><td style="padding: 5px 0;">{{ selectedNode.identityId }}</td></tr>
+                            <tr v-if="selectedNode.externalPodName"><td style="padding: 5px 0; color: var(--text-muted);">关联Pod</td><td style="padding: 5px 0; word-break: break-word;">{{ selectedNode.externalPodName }}</td></tr>
+                            <tr v-if="selectedNode.namedPorts && selectedNode.namedPorts.length"><td style="padding: 5px 0; color: var(--text-muted); vertical-align: top;">命名端口</td><td style="padding: 5px 0;"><div class="detail-list"><div v-for="(item, i) in selectedNode.namedPorts" :key="i" class="detail-list-item">{{ item }}</div></div></td></tr>
                         </table>
                     </div>
                     <div class="detail-section" v-if="relatedResources.upstream.length || relatedResources.downstream.length">
@@ -337,7 +337,7 @@
                         <div class="pagination" v-if="totalPages > 1" style="display:flex;justify-content:center;align-items:center;gap:4px;padding:8px 0;">
                             <button @click="handlePageChange(1)" :disabled="currentPage <= 1" style="padding:2px 6px;font-size:11px;">«</button>
                             <button @click="handlePageChange(currentPage - 1)" :disabled="currentPage <= 1" style="padding:2px 6px;font-size:11px;">‹</button>
-                            <span style="font-size:11px;color:#666;">{{ currentPage }} / {{ totalPages }}</span>
+                            <span style="font-size:11px;color: var(--text-muted);">{{ currentPage }} / {{ totalPages }}</span>
                             <button @click="handlePageChange(currentPage + 1)" :disabled="currentPage >= totalPages" style="padding:2px 6px;font-size:11px;">›</button>
                             <button @click="handlePageChange(totalPages)" :disabled="currentPage >= totalPages" style="padding:2px 6px;font-size:11px;">»</button>
                         </div>

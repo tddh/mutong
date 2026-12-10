@@ -10,9 +10,9 @@ const el = () => document.documentElement
 
 function readAttr() {
   try {
-    return el().getAttribute('data-theme') === 'dark' ? 'dark' : 'light'
+    return el().getAttribute('data-theme') === 'light' ? 'light' : 'dark'
   } catch {
-    return 'light'
+    return 'dark'
   }
 }
 
@@ -30,8 +30,7 @@ try {
 function apply(next) {
   try {
     el().classList.add('theming')
-    if (next === 'dark') el().setAttribute('data-theme', 'dark')
-    else el().removeAttribute('data-theme')
+    el().setAttribute('data-theme', next)
     localStorage.setItem(KEY, next)
   } catch {
     /* 隐私模式下 localStorage 会抛，主题仍应可切换，只是不持久 */

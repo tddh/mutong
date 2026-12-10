@@ -298,7 +298,7 @@ createApp({
       ])
     }
 
-    return h('div', [
+    return h('div', { class: 'm-page-root' }, [
       h(NavBar),
       h('div', { class: 'container' }, [
         h('div', { class: 'dashboard-header' }, '🔗 链路追踪'),

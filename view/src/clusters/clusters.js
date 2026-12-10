@@ -136,7 +136,7 @@ createApp({
     const enabled = all.filter((c) => c.enable).length
     const sm = this.statsModal
 
-    return h('div', [
+    return h('div', { class: 'm-page-root' }, [
       h(NavBar),
       h('div', { class: 'container' }, [
         h(PageHeader, {

@@ -99,7 +99,7 @@
   gap: var(--sp-5);
   align-items: start;
 }
-@media (min-width: 880px) {
+@media (min-width: 1100px) {
   :where(.m-grid-2) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -588,148 +588,156 @@
   cursor: not-allowed;
 }
 
-/* ---------- 导航栏（自 common.css 迁入，按带图标的 pill 形态重写） ---------- */
-/* 外层只负责通铺底色与 sticky；内缩交给 .nav-inner，与页面 shell 共用
-   --shell-max / --shell-pad，brand 才能与内容左边缘对齐。
-   原先的 margin-bottom 已删除：它挂在 sticky 元素上，滚动后间隙被内容穿过，
-   第一行会贴住甚至藏进导航下沿。场距改由 shell 的 padding-block 提供。 */
+/* ---------- 导航（B 风格左侧边栏） ---------- */
+/* 侧栏占 --nav-w，全高 sticky 独立滚动；内容区宽度由 common.css 的 shell 收口。
+   12 个入口分两组直显（主入口 + 次级），不再有「更多」下拉：纵向空间足够，
+   下拉那套 hover 桥接/翻转测量随之删除。窄屏 ≤900px 退回顶部横栏（见文件末尾媒体查询）。 */
 :where(.navbar) {
+  width: var(--nav-w);
+  flex: none;
   background: var(--surface-card);
-  border-bottom: 1px solid var(--border-default);
+  border-right: 1px solid var(--border-default);
   position: sticky;
   top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-4) var(--sp-2);
   z-index: var(--z-sticky);
 }
-:where(.nav-inner) {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-4);
-  height: var(--nav-height);
-  width: 100%;
-  max-width: var(--shell-max);
-  margin-inline: auto;
-  padding-inline: var(--shell-pad);
+/* 收起态：仅图标轨。宽度走 --nav-w-rail 单源；文字由组件 v-show 摘除，
+   这里只收几何。入口/开关居中，品牌与分组标题由组件隐藏。 */
+:where(.navbar.collapsed) {
+  width: var(--nav-w-rail);
+  padding-inline: var(--sp-1);
+}
+:where(.navbar.collapsed .nav-head) {
+  justify-content: center;
+  padding-bottom: var(--sp-2);
+}
+:where(.navbar.collapsed .nav-links a) {
+  justify-content: center;
+  padding-inline: 0;
+}
+:where(.navbar.collapsed .nav-group-title) {
+  display: none;
+}
+:where(.navbar.collapsed .nav-actions) {
+  flex-direction: column;
+}
+:where(.navbar.collapsed .nav-actions > a) {
+  padding: var(--sp-1);
+  justify-content: center;
 }
 :where(.nav-brand) {
-  font-size: var(--fs-600);
+  font-size: var(--fs-500);
   font-weight: 700;
   letter-spacing: 0.02em;
   color: var(--text-primary);
   cursor: pointer;
   white-space: nowrap;
-  flex-shrink: 0;
+  padding: 0 var(--sp-3) var(--sp-3);
+}
+:where(.nav-head) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1);
+}
+/* 收起/展开开关复用主题按钮的几何与交互态 */
+:where(.nav-collapse) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+:where(.nav-collapse:hover) {
+  color: var(--accent);
+  background: var(--accent-subtle-bg);
+  border-color: var(--accent-subtle-bd);
+}
+:where(.nav-collapse:focus-visible) {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+:where(.navbar.collapsed .nav-collapse .icon) {
+  transform: rotate(180deg);
 }
 :where(.nav-links) {
   display: flex;
-  align-items: center;
-  gap: var(--sp-1);
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
-  overflow: visible;
 }
-:where(.nav-links a),
-:where(.nav-more-btn) {
-  display: inline-flex;
+:where(.nav-group-title) {
+  font-size: var(--fs-100);
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: var(--sp-3) var(--sp-3) var(--sp-1);
+}
+:where(.nav-links a) {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 7px var(--sp-4);
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
   border-radius: var(--r-2);
-  border: none;
-  background: transparent;
   color: var(--text-secondary);
-  font-family: inherit;
-  font-size: var(--fs-450);
+  font-size: var(--fs-300);
   line-height: 1.4;
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
   transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
 }
-:where(.nav-links a .icon),
-:where(.nav-more-btn .icon) {
+:where(.nav-links a .icon) {
   opacity: 0.75;
+  flex: none;
 }
-:where(.nav-links a:hover),
-:where(.nav-more-btn:hover) {
+:where(.nav-links a:hover) {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
-:where(.nav-links a.active),
-:where(.nav-more.has-active .nav-more-btn) {
+:where(.nav-links a.active) {
   background: var(--accent-subtle-bg);
   color: var(--accent);
   font-weight: 500;
 }
-:where(.nav-links a.active .icon),
-:where(.nav-more.has-active .nav-more-btn .icon) {
+:where(.nav-links a.active .icon) {
   opacity: 1;
-}
-:where(.nav-more) {
-  position: relative;
-  display: inline-flex;
-}
-/* 面板常驻 DOM，开合交给 .is-open：原先 display:none + :hover 的组合里，
-   top: calc(100% + 6px) 留出的缝隙会让鼠标下移时 :hover 当场断裂，菜单还没
-   碰到就消失；且 display 无法过渡，也就做不了延迟关闭。 */
-:where(.nav-pop) {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  margin-top: 6px;
-  min-width: 168px;
-  padding: var(--sp-1);
-  display: flex;
-  flex-direction: column;
-  background: var(--surface-card);
-  border: 1px solid var(--border-default);
-  border-radius: var(--r-3);
-  box-shadow: var(--elev-3);
-  z-index: var(--z-float);
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(-4px);
-  transition: opacity var(--dur-1) var(--ease), transform var(--dur-1) var(--ease),
-    visibility 0s linear var(--dur-1);
-}
-/* 窄视口翻转：由 NavBar 测量后挂 pop-right，面板右缘对齐按钮，不再伸出屏幕 */
-:where(.nav-pop.pop-right) {
-  left: auto;
-  right: 0;
-}
-/* 透明桥接条盖住 margin-top 那段间距，鼠标从按钮移向面板时 hover 不会断 */
-:where(.nav-pop)::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 100%;
-  height: 8px;
-}
-:where(.nav-more.is-open .nav-pop),
-:where(.nav-more:focus-within .nav-pop) {
-  opacity: 1;
-  visibility: visible;
-  transform: none;
-  transition-delay: 0s;
-}
-:where(.nav-pop a) {
-  margin-left: 0;
-  border-radius: var(--r-2);
-  padding: var(--sp-2) var(--sp-3);
-  font-size: var(--fs-400);
 }
 :where(.nav-actions) {
+  margin-top: auto;
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  flex-shrink: 0;
 }
 :where(.nav-actions > a) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
   color: var(--text-secondary);
-  font-size: var(--fs-450);
+  font-size: var(--fs-300);
   text-decoration: none;
-  padding: 7px var(--sp-3);
+  padding: var(--sp-1) var(--sp-2);
   border-radius: var(--r-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 :where(.nav-actions > a:hover) {
   color: var(--accent);
@@ -739,8 +747,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
+  flex: none;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--r-2);
@@ -758,6 +767,48 @@
 :where(.theme-toggle:focus-visible) {
   outline: 2px solid var(--border-focus);
   outline-offset: 1px;
+}
+/* 窄屏退回顶部横栏：侧栏纵向排布改横向滚动，场距由 --nav-height 恢复给页面 */
+@media (max-width: 900px) {
+  :where(.navbar) {
+    width: 100%;
+    height: var(--nav-height);
+    flex-direction: row;
+    align-items: center;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: none;
+    border-bottom: 1px solid var(--border-default);
+    padding: var(--sp-2) var(--sp-3);
+  }
+  :where(.nav-brand) {
+    padding: 0 var(--sp-3) 0 0;
+  }
+  :where(.nav-links) {
+    flex-direction: row;
+    align-items: center;
+  }
+  :where(.nav-group-title) {
+    display: none;
+  }
+  :where(.nav-actions) {
+    margin-top: 0;
+    margin-left: auto;
+    padding-top: 0;
+    border-top: none;
+  }
+  /* 顶栏形态无收起语义：开关隐藏，几何恢复展开态 */
+  :where(.nav-collapse) {
+    display: none;
+  }
+  :where(.navbar.collapsed) {
+    width: 100%;
+    padding-inline: var(--sp-3);
+  }
+  :where(.navbar.collapsed .nav-links a) {
+    justify-content: flex-start;
+    padding-inline: var(--sp-3);
+  }
 }
 
 /* ---------- 轻提示 ---------- */
@@ -1016,7 +1067,7 @@
 :where(.m-drawer) {
   display: flex;
   flex-direction: column;
-  width: 520px;
+  width: min(520px, 94vw);
   max-width: 100%;
   height: 100%;
   margin-left: auto;
@@ -1099,32 +1150,27 @@
 
 /* ---------- 统计卡 ---------- */
 /* 列数只在能整除项数的档位间跳（6 项 → 1/2/3/6，4 项 → 1/2/4）。
-   auto-fit 会把 6 项塞进 5 列形成 5+1 落单行，且与下方 .m-quick-grid
-   的列数不一致导致两块网格竖线互相错开，故改为显式分档。
-   快捷入口同为 6 项、共用同一档表，因此两列网格永远对齐。 */
-:where(.m-stat-grid),
-:where(.m-quick-grid) {
+   auto-fit 会把 6 项塞进 5 列形成 5+1 落单行，故改为显式分档。 */
+:where(.m-stat-grid) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-4);
 }
-@media (min-width: 720px) {
-  :where(.m-stat-grid),
-  :where(.m-quick-grid) {
+@media (min-width: 940px) {
+  :where(.m-stat-grid) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
-@media (min-width: 1280px) {
-  :where(.m-stat-grid),
-  :where(.m-quick-grid) {
+@media (min-width: 1500px) {
+  :where(.m-stat-grid) {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 }
 :where(.m-stat-grid[data-n='4']) {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-@media (min-width: 1280px) {
-  /* 与 6 项网格同点升档：720px 就切 4 列的话单列仅 170px，数字与图标会挤作一团 */
+@media (min-width: 1500px) {
+  /* 与 6 项网格同点升档：断点已含侧栏 220px，单列宽度与旧顶栏形态持平 */
   :where(.m-stat-grid[data-n='4']) {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
@@ -1228,38 +1274,6 @@
   background: var(--surface-inset);
 }
 
-/* ---------- 快捷入口 ---------- */
-/* 快捷入口列数见上方与 .m-stat-grid 共用的档表 */
-:where(.m-quick) {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4);
-  background: var(--surface-card);
-  border: 1px solid var(--border-default);
-  border-radius: var(--r-2);
-  color: var(--text-primary);
-  font-size: var(--fs-400);
-  text-decoration: none;
-  transition: border-color var(--dur-1) var(--ease), background var(--dur-1) var(--ease),
-    color var(--dur-1) var(--ease);
-}
-:where(.m-quick .icon) {
-  color: var(--text-muted);
-}
-:where(.m-quick-arrow) {
-  margin-left: auto;
-  color: var(--text-disabled);
-}
-:where(.m-quick:hover) {
-  border-color: var(--accent-subtle-bd);
-  background: var(--accent-subtle-bg);
-  color: var(--accent-strong-fg);
-}
-:where(.m-quick:hover .icon),
-:where(.m-quick:hover .m-quick-arrow) {
-  color: var(--accent);
-}
 /* ---------- 统计行（抑制率 / 通知率这类并排大字） ---------- */
 :where(.m-stat-row) {
   display: flex;

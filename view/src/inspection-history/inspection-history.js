@@ -5,18 +5,18 @@ import { toDatetimeLocal, localInputToRFC3339 } from '../utils/datetime.js'
 import '../styles/common.css'
 
 const SEVERITY_COLORS = {
-  critical: '#cf1322',
-  error: '#cf1322',
-  warning: '#faad14',
-  info: '#1890ff',
-  pass: '#52c41a',
+  critical: 'var(--sev-critical-fg)',
+  error: 'var(--sev-error-fg)',
+  warning: 'var(--sev-warning-fg)',
+  info: 'var(--sev-info-fg)',
+  pass: 'var(--sev-pass-fg)',
 }
 const SEVERITY_BG = {
-  critical: '#fff1f0',
-  error: '#fff1f0',
-  warning: '#fff7e6',
-  info: '#e6f7ff',
-  pass: '#f6ffed',
+  critical: 'var(--sev-critical-bg)',
+  error: 'var(--sev-error-bg)',
+  warning: 'var(--sev-warning-bg)',
+  info: 'var(--sev-info-bg)',
+  pass: 'var(--sev-pass-bg)',
 }
 
 function formatTime(ts) {
@@ -32,7 +32,7 @@ function severityBadge(severity, text) {
     'span',
     {
       class: 'severity-badge',
-      style: { color: SEVERITY_COLORS[s] || '#666', background: SEVERITY_BG[s] || '#f5f5f5' },
+      style: { color: SEVERITY_COLORS[s] || 'var(--st-neutral-fg)', background: SEVERITY_BG[s] || 'var(--st-neutral-bg)' },
     },
     text || severity,
   )
@@ -436,7 +436,7 @@ createApp({
         )
       statItems.push(
         h('span', { class: 'summary-stat' }, [
-          h('span', { class: 'ss-dot', style: { background: '#d9d9d9' } }),
+          h('span', { class: 'ss-dot', style: { background: 'var(--st-neutral-fg)' } }),
           'Total ' + total,
         ]),
       )
@@ -587,7 +587,7 @@ createApp({
                   issue.suggestion
                     ? h('div', { class: 'issue-body-row' }, [
                         h('div', { class: 'issue-body-label' }, '建议'),
-                        h('div', { style: { color: '#389e0d' } }, issue.suggestion),
+                        h('div', { style: { color: 'var(--st-success-fg)' } }, issue.suggestion),
                       ])
                     : null,
                   issue.resources?.length
@@ -728,7 +728,7 @@ createApp({
         if (issue.message) bodyItems.push(h('div', { class: 'issue-body-row' }, issue.message))
         if (issue.suggestion)
           bodyItems.push(
-            h('div', { class: 'issue-body-row', style: { color: '#389e0d' } }, issue.suggestion),
+            h('div', { class: 'issue-body-row', style: { color: 'var(--st-success-fg)' } }, issue.suggestion),
           )
         return h('div', { class: 'issue-card ' + diffClass, key: idx }, [
           h('div', { class: 'issue-header' }, [
@@ -877,7 +877,7 @@ createApp({
     },
   },
   render() {
-    return h('div', { class: 'inspection-history-page' }, [
+    return h('div', { class: 'inspection-history-page m-page-root' }, [
       h(NavBar),
       h('div', { class: 'container' }, [
         this.renderHeader(),

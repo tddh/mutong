@@ -41,18 +41,18 @@
 }
 .btn-primary {
   background: var(--accent);
-  color: #fff;
+  color: var(--text-on-accent);
 }
 .btn-primary:hover:not(:disabled) {
-  background: #40a9ff;
+  background: var(--accent-hover);
 }
 .btn-secondary {
-  background: #f0f0f0;
+  background: var(--surface-raised);
   color: var(--text-primary);
   border: 1px solid var(--border-default);
 }
 .btn-secondary:hover:not(:disabled) {
-  background: #e8e8e8;
+  background: var(--surface-hover);
 }
 .btn:disabled {
   opacity: 0.5;
@@ -68,7 +68,7 @@
 }
 .report-card {
   padding: 16px 20px;
-  border-bottom: 1px solid #f0f0f0;
+  border-bottom: 1px solid var(--border-subtle);
   cursor: pointer;
   transition: background 0.15s;
   display: flex;
@@ -275,11 +275,11 @@
 }
 .passed-rule-tag {
   padding: 3px 10px;
-  background: #f6ffed;
-  border: 1px solid #b7eb8f;
+  background: var(--sev-pass-bg);
+  border: 1px solid var(--sev-pass-bd);
   border-radius: 12px;
   font-size: 12px;
-  color: #389e0d;
+  color: var(--sev-pass-fg);
 }
 .empty-state {
   text-align: center;
@@ -306,8 +306,8 @@
 .error-msg {
   padding: 16px 20px;
   margin-bottom: 16px;
-  background: #fff2f0;
-  border: 1px solid #ffccc7;
+  background: var(--st-danger-bg);
+  border: 1px solid var(--st-danger-bd);
   border-radius: var(--card-radius);
   color: var(--st-danger-fg);
   font-size: 14px;
@@ -336,20 +336,20 @@
   margin-bottom: 12px;
 }
 .compare-diff-added {
-  background: #f6ffed;
-  border-left: 3px solid #52c41a;
+  background: var(--sev-pass-bg);
+  border-left: 3px solid var(--sev-pass-fg);
 }
 .compare-diff-removed {
-  background: #fff1f0;
-  border-left: 3px solid #ff4d4f;
+  background: var(--st-danger-bg);
+  border-left: 3px solid var(--st-danger-fg);
 }
 .compare-diff-worsened {
-  background: #fff7e6;
-  border-left: 3px solid #faad14;
+  background: var(--st-warning-bg);
+  border-left: 3px solid var(--st-warning-fg);
 }
 .compare-diff-improved {
-  background: #e6f7ff;
-  border-left: 3px solid #1890ff;
+  background: var(--st-info-bg);
+  border-left: 3px solid var(--st-info-fg);
 }
 .trend-section {
   margin-top: 20px;
@@ -432,7 +432,7 @@
 .view-mode-btn.active {
   border-color: var(--accent);
   color: var(--accent);
-  background: #e6f7ff;
+  background: var(--accent-subtle-bg);
 }
 .view-mode-btn:hover:not(.active) {
   border-color: var(--accent);

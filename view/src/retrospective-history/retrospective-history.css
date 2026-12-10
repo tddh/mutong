@@ -41,22 +41,22 @@
 }
 .btn-primary {
   background: var(--accent);
-  color: #fff;
+  color: var(--text-on-accent);
 }
 .btn-primary:hover:not(:disabled) {
-  background: #40a9ff;
+  background: var(--accent-hover);
 }
 .btn-secondary {
-  background: #f0f0f0;
+  background: var(--surface-raised);
   color: var(--text-primary);
   border: 1px solid var(--border-default);
 }
 .btn-secondary:hover:not(:disabled) {
-  background: #e8e8e8;
+  background: var(--surface-hover);
 }
 .btn-danger {
   background: var(--st-danger-fg);
-  color: #fff;
+  color: var(--text-on-accent);
 }
 .btn:disabled {
   opacity: 0.5;
@@ -72,7 +72,7 @@
 }
 .report-card {
   padding: 16px 20px;
-  border-bottom: 1px solid #f0f0f0;
+  border-bottom: 1px solid var(--border-subtle);
   cursor: pointer;
   transition: background 0.15s;
   display: flex;
@@ -228,7 +228,7 @@
   border-radius: 50%;
   flex-shrink: 0;
   margin-top: 4px;
-  border: 2px solid #fff;
+  border: 2px solid var(--surface-page);
   box-shadow: 0 0 0 2px currentColor;
 }
 .tl-line {
@@ -237,7 +237,7 @@
   top: 20px;
   bottom: 0;
   width: 2px;
-  background: #e8e8e8;
+  background: var(--border-default);
 }
 .tl-content {
   flex: 1;
@@ -318,7 +318,7 @@
 }
 .rh-table td {
   padding: 10px 12px;
-  border-bottom: 1px solid #f0f0f0;
+  border-bottom: 1px solid var(--border-subtle);
   color: var(--text-primary);
 }
 .rh-table td input,
@@ -356,8 +356,8 @@
 .error-msg {
   padding: 16px 20px;
   margin-bottom: 16px;
-  background: #fff2f0;
-  border: 1px solid #ffccc7;
+  background: var(--st-danger-bg);
+  border: 1px solid var(--st-danger-bd);
   border-radius: var(--card-radius);
   color: var(--st-danger-fg);
   font-size: 14px;

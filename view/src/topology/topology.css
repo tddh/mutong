@@ -3,13 +3,13 @@ body {
   background: var(--surface-page);
   margin: 0;
 }
-body {
-  display: flex;
-  flex-direction: column;
-}
+/* body 的 flex 形态由 common.css 收口，此处不再复述 column */
+/* body 已由 common.css 改为横向 flex（侧栏 + 内容），#app 是内容侧：
+   原先 height:0 依赖 body 纵向 flex 撑开，横向形态下会把高度压成 0，改用视口高。 */
 #app {
   flex: 1;
-  height: 0;
+  min-width: 0;
+  height: 100vh;
   display: flex;
   flex-direction: column;
 }

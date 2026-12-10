@@ -1908,7 +1908,7 @@ createApp({
     },
   },
   render() {
-    return h('div', { class: 'retrospective-history-page' }, [
+    return h('div', { class: 'retrospective-history-page m-page-root' }, [
       h(NavBar),
       h('div', { class: 'container' }, [
         h('div', { class: 'dashboard-header' }, this.selectedFp ? '复盘报告详情' : '历史复盘报告'),

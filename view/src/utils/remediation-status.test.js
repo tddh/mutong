@@ -19,33 +19,39 @@ describe('deriveRemediationStatus', () => {
     const r = deriveRemediationStatus([rec(false, 'pending approval (not auto-executed)')])
     expect(r.badge).toBe('🟡')
     expect(r.text).toBe('修复待审批')
+    expect(r.color).toBe('var(--st-warning-fg)')
   })
 
   it('执行验证通过 → 🟢', () => {
     const r = deriveRemediationStatus([rec(true, 'updated image | 执行验证通过: rollout 完成', 'admin')])
     expect(r.badge).toBe('🟢')
+    expect(r.color).toBe('var(--st-success-fg)')
   })
 
   it('就绪·待告警恢复确认（1e 新语义）→ ⏳', () => {
     const r = deriveRemediationStatus([rec(true, 'updated image | 就绪·待告警恢复确认（resolved 链路延迟内属正常）: rollout 完成', 'admin')])
     expect(r.badge).toBe('⏳')
     expect(r.text).toBe('就绪·待告警恢复确认')
+    expect(r.color).toBe('var(--accent)')
   })
 
   it('success 无验证串 → ⏳ 执行中·验证中', () => {
     const r = deriveRemediationStatus([rec(true, 'updated image for Deployment', 'admin')])
     expect(r.badge).toBe('⏳')
     expect(r.text).toBe('执行中·验证中')
+    expect(r.color).toBe('var(--accent)')
   })
 
   it('历史旧串「就绪但告警未恢复」→ 🟠', () => {
     const r = deriveRemediationStatus([rec(false, 'updated image | 就绪但告警未恢复（根因未消除）', 'admin')])
     expect(r.badge).toBe('🟠')
+    expect(r.color).toBe('var(--sev-error-fg)')
   })
 
   it('其余失败 → 🔴', () => {
     const r = deriveRemediationStatus([rec(false, 'pod 状态为 Pending，拒绝重启', 'admin')])
     expect(r.badge).toBe('🔴')
+    expect(r.color).toBe('var(--st-danger-fg)')
   })
 
   it('多条取最新（按 timestamp）', () => {

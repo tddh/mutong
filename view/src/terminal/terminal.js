@@ -3,7 +3,7 @@ import '@xterm/xterm/css/xterm.css'
 import { createApp } from 'vue'
 import { NavBar } from '../components/SharedComponents.js'
 import { toast } from '../components/toast.js'
-import { tok } from '../styles/theme.js'
+import { tok, onThemeChange } from '../styles/theme.js'
 import '../styles/common.css'
 
 // 独立挂载 NavBar 到 #vue-nav
@@ -13,6 +13,7 @@ navApp.mount('#vue-nav')
 let term = null
 let ws = null
 let removeResizeListener = null
+let removeThemeListener = null
 
 /* 页面卸载路径：xterm 实例、WebSocket、window 监听都必须显式释放，
    否则 bfcache 往返或单页跳转后 resize 回调与 socket 继续存活。 */
@@ -20,6 +21,10 @@ function teardown() {
   if (removeResizeListener) {
     removeResizeListener()
     removeResizeListener = null
+  }
+  if (removeThemeListener) {
+    removeThemeListener()
+    removeThemeListener = null
   }
   if (ws) {
     ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
@@ -33,6 +38,19 @@ function teardown() {
   navApp.unmount()
 }
 window.addEventListener('pagehide', teardown)
+
+/* xterm 拿不到 CSS 变量，配色一律经 theme.js 读 token。
+   ANSI 16 色不做配置：--terminal-bg 在两套主题下都保持深色底，
+   xterm 内置的亮色 ANSI 板在两种主题下对比度均足够；若映射 --st-*-fg，
+   浅色主题会把 ANSI 压暗反而不可读。 */
+function terminalTheme() {
+  return {
+    background: tok('--terminal-bg'),
+    foreground: tok('--terminal-fg'),
+    cursor: tok('--terminal-fg'),
+    cursorAccent: tok('--terminal-bg'),
+  }
+}
 
 async function init() {
   const namespaceSel = document.getElementById('namespaceSelect')
@@ -98,10 +116,14 @@ async function init() {
     cols: 80,
     rows: 24,
     cursorBlink: true,
-    theme: { background: tok('--terminal-bg', '#1e1e1e') },
+    theme: terminalTheme(),
   })
   const host = document.getElementById('terminal')
   term.open(host)
+  // 主题切换时终端配色跟随（teardown 里退订）
+  removeThemeListener = onThemeChange(() => {
+    if (term) term.options.theme = terminalTheme()
+  })
   /* 以容器自身尺寸算行列：window.innerHeight 含导航与工具条，
      按它算出的行数会把终端撑出容器；且首屏必须算一次，
      原先只挂在 resize 事件上，首屏永远是写死的 24 行、页底空掉三分之二 */

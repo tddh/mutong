@@ -82,26 +82,26 @@ describe('useTheme', () => {
     window.addEventListener('mutong:theme', (e) => (seen = e.detail.theme), { once: true })
 
     const { toggleTheme, theme, isDark } = useTheme()
+    expect(theme.value).toBe('dark')
+
+    toggleTheme()
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+    expect(localStorage.getItem('mutong.theme')).toBe('light')
     expect(theme.value).toBe('light')
+    expect(isDark.value).toBe(false)
+    expect(seen).toBe('light')
 
     toggleTheme()
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
     expect(localStorage.getItem('mutong.theme')).toBe('dark')
     expect(theme.value).toBe('dark')
-    expect(isDark.value).toBe(true)
-    expect(seen).toBe('dark')
-
-    toggleTheme()
-    expect(document.documentElement.hasAttribute('data-theme')).toBe(false)
-    expect(localStorage.getItem('mutong.theme')).toBe('light')
-    expect(theme.value).toBe('light')
   })
 
   it('多处调用返回同一份状态（全站 19 个独立挂载点必须共享）', () => {
     const a = useTheme()
     const b = useTheme()
     a.toggleTheme()
-    expect(b.theme.value).toBe('dark')
+    expect(b.theme.value).toBe('light')
     expect(a.theme).toBe(b.theme)
   })
 })
@@ -112,15 +112,15 @@ describe('NavBar 主题按钮', () => {
     localStorage.clear()
   })
 
-  it('渲染出切换按钮，点击后翻到暗色', async () => {
+  it('渲染出切换按钮，点击后翻到浅色再翻回暗色', async () => {
     const wrapper = mount(NavBar)
     const btn = wrapper.find('.theme-toggle')
     expect(btn.exists()).toBe(true)
 
     await btn.trigger('click')
-    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
     await btn.trigger('click')
-    expect(document.documentElement.hasAttribute('data-theme')).toBe(false)
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
     wrapper.unmount()
   })
 

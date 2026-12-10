@@ -5,6 +5,7 @@
 /**
  * @param {Array} auditLogs 审计记录数组（{plan, result, approvedBy, timestamp}）
  * @returns {{badge: string, text: string, color: string, latest: object|null}|null}
+ *   color 为语义 token 字符串（如 'var(--st-warning-fg)'），供内联 style 使用，随主题切换
  */
 export function deriveRemediationStatus(auditLogs) {
   if (!Array.isArray(auditLogs) || auditLogs.length === 0) return null
@@ -18,20 +19,20 @@ export function deriveRemediationStatus(auditLogs) {
 
   // 按序匹配：消息串规则先于通用 success/失败行
   if (!success && msg.includes('pending approval') && !approved) {
-    return { badge: '🟡', text: '修复待审批', color: '#faad14', latest }
+    return { badge: '🟡', text: '修复待审批', color: 'var(--st-warning-fg)', latest }
   }
   if (success && msg.includes('执行验证通过')) {
-    return { badge: '🟢', text: '修复已验证', color: '#52c41a', latest }
+    return { badge: '🟢', text: '修复已验证', color: 'var(--st-success-fg)', latest }
   }
   if (success && msg.includes('就绪·待告警恢复确认')) {
-    return { badge: '⏳', text: '就绪·待告警恢复确认', color: '#1677ff', latest }
+    return { badge: '⏳', text: '就绪·待告警恢复确认', color: 'var(--accent)', latest }
   }
   if (success) {
-    return { badge: '⏳', text: '执行中·验证中', color: '#1677ff', latest }
+    return { badge: '⏳', text: '执行中·验证中', color: 'var(--accent)', latest }
   }
   if (!success && msg.includes('就绪但告警未恢复')) {
     // 仅历史审计（1e 后不再产生此串）
-    return { badge: '🟠', text: '已执行·根因未消除', color: '#fa8c16', latest }
+    return { badge: '🟠', text: '已执行·根因未消除', color: 'var(--sev-error-fg)', latest }
   }
-  return { badge: '🔴', text: '修复失败·需人工', color: '#ff4d4f', latest }
+  return { badge: '🔴', text: '修复失败·需人工', color: 'var(--st-danger-fg)', latest }
 }

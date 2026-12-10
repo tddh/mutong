@@ -42,8 +42,51 @@ body {
 html.theming * {
   transition: none !important;
 }
-/* 页面外壳：全站唯一的水平对齐来源。导航内层（.nav-inner）用同一组
-   --shell-max / --shell-pad，因此 shell 宽度变化时导航自动跟随，两侧永远对齐。 */
+/* 页面外壳（B 风格侧栏形态）：body 横向 flex，导航占 --nav-w，内容区流式铺满。
+   三种挂载形态统一在此收口：
+   1) 标准页 #app 内含 nav-bar + .container/.m-shell；
+   2) topology/terminal 用独立 #vue-nav 挂导航，内容是其兄弟节点；
+   3) login/consent 无导航，#app 内只有 wrapper。
+   --nav-height 语义改为「导航占用的垂直空间」：侧栏形态为 0，窄屏退回顶栏时恢复 64px。
+   diagnosis/terminal 等页既有的 calc(100vh - var(--nav-height)) 因此两种形态都成立，无需逐页改写。 */
+:root {
+  --nav-height: 0px;
+}
+body {
+  display: flex;
+  align-items: stretch;
+  min-height: 100vh;
+}
+#vue-nav {
+  flex: none;
+  width: var(--nav-w);
+}
+/* 收起态外壳跟随图标轨宽度，否则内容区仍被 220px 外壳占位 */
+#vue-nav:has(.navbar.collapsed) {
+  width: var(--nav-w-rail);
+}
+#app {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+}
+/* 内容根节点类名各页不同（.container/.alerts-page/.diagnosis-page/.main-container…），
+   统一按「#app 内除导航外的直接子节点」取流式宽度，避免逐页枚举 */
+#app > *:not(.navbar) {
+  flex: 1;
+  min-width: 0;
+}
+/* 页面根（NavBar + 内容的包裹层）统一挂 .m-page-root：横向 flex 让侧栏与内容并排。
+   漏挂时根是 block，导航独占首行、内容被推到下一屏（巡检历史/复盘等页曾因此整页靠下）。 */
+.m-page-root {
+  display: flex;
+  align-items: stretch;
+}
+body > .terminal-container {
+  flex: 1;
+  min-width: 0;
+}
 .container,
 .m-shell {
   width: 100%;
@@ -51,6 +94,19 @@ html.theming * {
   margin-inline: auto;
   padding-inline: var(--shell-pad);
   padding-block: var(--sp-5);
+}
+@media (max-width: 900px) {
+  :root {
+    --nav-height: 64px;
+  }
+  body,
+  #app,
+  .m-page-root {
+    flex-direction: column;
+  }
+  #vue-nav {
+    width: 100%;
+  }
 }
 .card {
   background: var(--card-bg);
@@ -120,7 +176,7 @@ html.theming * {
 .log-filter-btn {
   padding: 6px 16px;
   background: var(--primary-color);
-  color: #fff;
+  color: var(--accent-on);
   border: none;
   border-radius: 4px;
   font-size: 13px;
@@ -130,7 +186,7 @@ html.theming * {
   align-self: flex-end;
 }
 .log-filter-btn:hover {
-  background: #40a9ff;
+  background: var(--accent-hover);
 }
 .log-table {
   width: 100%;

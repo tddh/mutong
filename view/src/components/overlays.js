@@ -100,7 +100,7 @@ export const MDrawer = {
               role: 'dialog',
               'aria-modal': 'true',
               'aria-label': props.title,
-              style: `width:${props.width}px`,
+              style: `width:min(${props.width}px, 94vw)`,
               onClick: (e) => e.stopPropagation(),
             },
             [

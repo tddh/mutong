@@ -1,3 +1,4 @@
+import './utils/vue-compiler.js'
 import { createApp, ref, onMounted } from 'vue'
 
 createApp({

@@ -7,9 +7,8 @@
   }
 }
 .resource-table-container {
-  /* 与导航、其余页面共用同一 shell 口径。1200px 死上限使本页左边缘
-     与相邻页面错开（1920 视口下 360px vs 280px）。
-     原 background:#fff 在暗色下是一块白底，改走语义 token。 */
+  /* 与导航、其余页面共用同一 shell 口径（原死上限使本页左边缘与相邻页面错开）；
+     原白色卡片底在暗色下刺眼，改走语义 token。 */
   width: min(100% - 2 * var(--shell-pad), var(--shell-max));
   margin-inline: auto;
   margin-block: var(--sp-5);
@@ -21,12 +20,12 @@
 }
 .resource-table-header {
   padding: 20px;
-  border-bottom: 1px solid #e8e8e8;
-  background-color: #fafafa;
+  border-bottom: 1px solid var(--border-default);
+  background-color: var(--surface-sunken);
 }
 .resource-table-header h1 {
   font-size: 24px;
-  color: #333;
+  color: var(--text-primary);
   margin-bottom: 16px;
 }
 .filter-section {
@@ -43,16 +42,18 @@
 }
 .filter-item label {
   font-size: 14px;
-  color: #666;
+  color: var(--text-secondary);
   font-weight: 500;
 }
 .filter-item select,
 .filter-item input {
   padding: 8px 12px;
-  border: 1px solid #d9d9d9;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   font-size: 14px;
   min-width: 150px;
+  background-color: var(--surface-card);
+  color: var(--text-primary);
 }
 .btn {
   padding: 8px 16px;
@@ -63,18 +64,18 @@
   transition: all 0.3s;
 }
 .btn-primary {
-  background-color: #1890ff;
-  color: white;
+  background-color: var(--accent);
+  color: var(--accent-on);
 }
 .btn-primary:hover {
-  background-color: #40a9ff;
+  background-color: var(--accent-hover);
 }
 .btn-secondary {
-  background-color: #52c41a;
-  color: white;
+  background-color: var(--st-success-fg);
+  color: var(--text-inverse);
 }
 .btn-secondary:hover {
-  background-color: #73d13d;
+  background-color: color-mix(in srgb, var(--st-success-fg), white 15%);
 }
 .btn-group {
   display: flex;
@@ -89,31 +90,31 @@ table {
   font-size: 14px;
 }
 th {
-  background-color: #fafafa;
+  background-color: var(--surface-sunken);
   padding: 12px;
   text-align: left;
-  border-bottom: 2px solid #e8e8e8;
+  border-bottom: 2px solid var(--border-default);
   font-weight: 600;
-  color: #333;
+  color: var(--text-primary);
   position: relative;
   cursor: pointer;
   user-select: none;
 }
 th:hover {
-  background-color: #f0f0f0;
+  background-color: var(--surface-hover);
 }
 th .sort-icon {
   margin-left: 4px;
-  color: #999;
+  color: var(--text-muted);
 }
 td {
   padding: 12px;
-  border-bottom: 1px solid #e8e8e8;
-  color: #666;
+  border-bottom: 1px solid var(--border-split);
+  color: var(--text-secondary);
   word-break: break-all;
 }
 tr:hover {
-  background-color: #fafafa;
+  background-color: var(--surface-hover);
 }
 .pagination {
   display: flex;
@@ -123,13 +124,14 @@ tr:hover {
   gap: 8px;
 }
 .pagination-info {
-  color: #666;
+  color: var(--text-secondary);
   font-size: 14px;
 }
 .pagination-btn {
   padding: 6px 12px;
-  border: 1px solid #d9d9d9;
-  background-color: white;
+  border: 1px solid var(--border-default);
+  background-color: var(--surface-card);
+  color: var(--text-secondary);
   border-radius: 4px;
   cursor: pointer;
   font-size: 14px;
@@ -139,16 +141,16 @@ tr:hover {
   opacity: 0.5;
 }
 .pagination-btn.active {
-  background-color: #1890ff;
-  color: white;
-  border-color: #1890ff;
+  background-color: var(--accent);
+  color: var(--accent-on);
+  border-color: var(--accent);
 }
 .status-bar {
   padding: 12px 20px;
-  background-color: #fafafa;
-  border-top: 1px solid #e8e8e8;
+  background-color: var(--surface-sunken);
+  border-top: 1px solid var(--border-default);
   font-size: 14px;
-  color: #666;
+  color: var(--text-secondary);
 }
 .resource-kind-badge {
   display: inline-block;
@@ -156,12 +158,12 @@ tr:hover {
   border-radius: 4px;
   font-size: 12px;
   font-weight: 500;
-  color: white;
+  color: var(--text-inverse);
 }
 .loading {
   text-align: center;
   padding: 40px;
-  color: #666;
+  color: var(--text-secondary);
 }
 .expandable {
   max-width: 200px;
@@ -174,13 +176,13 @@ tr:hover {
 }
 .expandable:hover .expandable-content {
   position: absolute;
-  background-color: #fff;
-  border: 1px solid #d9d9d9;
+  background-color: var(--surface-raised);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   padding: 8px;
   z-index: 10;
   max-width: 400px;
   white-space: normal;
   word-break: break-word;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  box-shadow: var(--elev-2);
 }

@@ -1,13 +1,21 @@
 html,
 body,
 #terminal {
-  height: 100%;
-  width: 100%;
+  /* body 是 common.css 的横向 flex 容器（侧栏 + 终端），不能锁 height:100%：
+     那会把导航与终端挤进同一屏高。终端自身仍要撑满，故只给 #terminal。 */
   margin: 0;
   padding: 0;
   /* 终端两主题同为深色（运维惯例），取语义 token 而非写死色号 */
   background: var(--terminal-bg);
   color: var(--terminal-fg);
+}
+html,
+body {
+  min-height: 100vh;
+}
+#terminal {
+  height: 100%;
+  width: 100%;
 }
 /* 导航通铺占掉 --nav-height，容器必须扣除——原先 100vh 使页底 60px 被截掉
    并多出等量滚动条（工具条那段已由下方 #terminal 的 flex:1 处理） */

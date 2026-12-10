@@ -32,16 +32,16 @@ describe('流式 shell 与对齐契约', () => {
     expect(tokens).toMatch(/--shell-max:\s*\d+px/)
   })
 
-  it('页面容器与导航内层引用同一组 shell 变量——两侧对齐全靠这个', () => {
+  it('侧栏宽度走 --nav-w 单源，内容容器仍引用 shell 变量', () => {
+    expect(tokens, '缺少侧栏宽度单源').toMatch(/--nav-w:\s*\d+px/)
     const shell = firstRule(common, '.container')
-    const nav = firstRule(comp, ':where(.nav-inner)')
-    for (const [name, body] of [
-      ['shell', shell],
-      ['nav-inner', nav],
-    ]) {
-      expect(body, `${name} 缺少 --shell-max`).toContain('--shell-max')
-      expect(body, `${name} 缺少 --shell-pad`).toContain('--shell-pad')
-    }
+    expect(shell).toContain('--shell-max')
+    expect(shell).toContain('--shell-pad')
+    const nav = firstRule(comp, ':where(.navbar)')
+    expect(nav, '侧栏宽度不得另写死值').toContain('width: var(--nav-w)')
+    // 内容区在 body 横向 flex 里必须可收缩，否则宽表格会把侧栏挤出去
+    const app = firstRule(common, '#app')
+    expect(app).toContain('min-width: 0')
   })
 
   it('全站不得再出现页面级死宽度上限（1200/1400 那一类）', () => {
@@ -68,6 +68,24 @@ describe('流式 shell 与对齐契约', () => {
     expect(nav).toMatch(/position:\s*sticky/)
     expect(nav).not.toMatch(/margin/)
   })
+
+  it('含 NavBar 的页面根必须挂 m-page-root（横向 flex），漏挂内容会被推到下一屏', () => {
+    const files = readdirSync(root, { recursive: true })
+      .filter((f) => String(f).endsWith('.js') && !String(f).includes('__tests__'))
+      .map(String)
+    const bad = []
+    for (const f of files) {
+      const src = readSrc(f)
+      if (!/h\(NavBar\)/.test(src)) continue
+      // render 根 = 最后一个 return h('div' 行（其下一行即 h(NavBar)）
+      const lines = src.split('\n')
+      const i = lines.findIndex((l, n) => /return h\('div'/.test(l) && /h\(NavBar\)/.test(lines[n + 1] || ''))
+      if (i < 0) continue
+      if (!/m-page-root/.test(lines[i])) bad.push(`${f}:${i + 1} ${lines[i].trim()}`)
+    }
+    expect(bad).toEqual([])
+    expect(firstRule(common, '.m-page-root')).toMatch(/display:\s*flex/)
+  })
 })
 
 describe('网格整除分档', () => {
@@ -76,13 +94,8 @@ describe('网格整除分档', () => {
   const colsAfter = (sel) =>
     [...all.matchAll(new RegExp(`${sel.replace(/[[\]\\().]/g, '\\$&')}[^{]*\\{[^}]*?repeat\\((\\d+|[a-z-]+)`, 'g'))].map((m) => m[1])
 
-  it('统计卡与快捷入口必须成对写在同一选择器列表——拆开即各自漂移', () => {
-    const pairs = (all.match(/:where\(\.m-stat-grid\), :where\(\.m-quick-grid\) \{/g) || []).length
-    expect(pairs, '两网格未共用档表').toBeGreaterThanOrEqual(3)
-  })
-
   it('共用档只走能整除 6 的列数，不得残留 auto-fit', () => {
-    const cols = colsAfter(':where(.m-stat-grid),')
+    const cols = colsAfter(':where(.m-stat-grid)')
     expect(cols.length).toBeGreaterThanOrEqual(3)
     expect(new Set(cols)).toEqual(new Set(['2', '3', '6']))
   })

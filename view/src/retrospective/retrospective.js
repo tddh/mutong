@@ -2374,7 +2374,7 @@ createApp({
     },
   },
   render() {
-    return h('div', { class: 'retrospective-page' }, [
+    return h('div', { class: 'retrospective-page m-page-root' }, [
       h(NavBar),
       h('div', { class: 'container' }, [
         h('div', { class: 'dashboard-header' }, '复盘分析'),

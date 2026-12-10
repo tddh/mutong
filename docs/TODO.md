@@ -144,7 +144,7 @@
 
 **当前实现**：导航单一真源是 `view/src/components/nav.config.js`，导出 `NAV_ITEMS`（12 个可见入口：8 个 `group: 'primary'` + 4 个 `group: 'more'`）与 `NAV_HIDDEN`（日志 / 监控 / 追踪 3 项，每项带 `href`/`label`/`source`/`reason`）。**页面代码全部保留**（`src/monitoring/`、`src/logs/`、`src/trace/`），只收菜单入口。恢复方式：把该项移回 `NAV_ITEMS` 并指定 `group`，无需改任何模板。
 
-**导航形态（2026-12-09 B 风格迁移后）**：左侧边栏，12 个入口按 `group` 分两组直显（主入口 + 「更多」次级组），原顶部横栏的「更多」下拉已删除。窄屏 ≤900px 由 CSS 退回顶部横栏。隐藏项机制与数据驱动方式不变。
+**导航形态（2026-12-09 B 风格迁移后）**：左侧边栏，12 个入口按 `group` 分两组直显（主入口 + 「更多」次级组），原顶部横栏的「更多」下拉已删除。窄屏 ≤900px 由 CSS 退回顶部横栏。侧栏可整体收起为 56px 图标轨（`--nav-w-rail`，顶部开关切换，状态存 `localStorage: mutong.nav.collapsed` 跨页保持；窄屏顶栏形态不启用）。隐藏项机制与数据驱动方式不变。
 
 > **历史实现已废弃**：早期靠在 `SharedComponents.js` 的 NavBar 模板里把三个 `<a>` 包进跨三行注释块、标记 `[暂时隐藏-勿删]` 来隐藏。该标记现已不存在（`grep -rn "\[暂时隐藏-勿删\]" view/` 无结果）。废弃原因：注释在开发模式保留、生产构建 `comments:false` 丢弃，隐藏行为在两种模式下不一致。
 

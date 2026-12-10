@@ -117,7 +117,7 @@
 
 | token | 位置 | 变更 |
 |---|---|---|
-| --nav-w: 220px | tokens.css（主题无关尺寸） | 新增，侧栏宽度单源 |
+| --nav-w: 220px / --nav-w-rail: 56px | tokens.css（主题无关尺寸） | 侧栏展开/收起宽度单源；收起态仅图标轨，开关在侧栏顶部，状态持久化 `mutong.nav.collapsed` |
 | --tbl-cell-pad | 两层均保持 `var(--sp-2) var(--sp-3)` | **实施修正**：实测现有表格行高已约 36px（13px 字 + 8px 上下内边距），与 B 目标一致，故不新增 --tbl-row-h、不改浅色密度（D1 浅色保留原样） |
 | --card-radius | 两层同为 `var(--r-3)` = 8px | **实施修正**：现值已是 8px，与 B 目标一致，无需覆盖 |
 | --badge-pad | dark 层覆盖 → `1px var(--sp-2)` | 高密度徽标（浅色保持 4px 8px） |

@@ -139,8 +139,10 @@ func (d *K8sResoureService) GetAllResources(reqCtx interfaces.RequestContext) (i
 
 	namespace := reqCtx.Query("namespace")
 	kind := reqCtx.Query("kind")
+	// search 必须在分页前过滤：否则目标不在第一页时前端永远搜不到（不选 kind 时第一页被其它类型占满）
+	search := strings.ToLower(strings.TrimSpace(reqCtx.Query("search")))
 
-	cacheKeyPlain := fmt.Sprintf("nodes:%s:%s:%d:%d", namespace, kind, page, pageSize)
+	cacheKeyPlain := fmt.Sprintf("nodes:%s:%s:%s:%d:%d", namespace, kind, search, page, pageSize)
 	cacheKey := fmt.Sprintf("nodes:%x", sha256.Sum256([]byte(cacheKeyPlain)))
 	if d.resourceCache != nil {
 		if cached, ok := d.resourceCache.Get(cacheKey); ok {
@@ -226,10 +228,8 @@ func (d *K8sResoureService) GetAllResources(reqCtx interfaces.RequestContext) (i
 
 	var matchedRows []*nebula.Row
 	for _, row := range allRows {
-		if kind != "" && kind != "all" {
-			if string(row.Values[1].GetSVal()) != kind {
-				continue
-			}
+		if !resourceRowMatches(row, kind, search) {
+			continue
 		}
 		matchedRows = append(matchedRows, row)
 	}
@@ -306,6 +306,27 @@ func (d *K8sResoureService) GetAllResources(reqCtx interfaces.RequestContext) (i
 	}
 
 	return result, nil
+}
+
+// resourceRowMatches 行级过滤：kind 精确匹配 + search 对 name/kind/namespace 模糊匹配。
+// 必须在分页前调用（见 GetAllResources），否则搜索目标不在当前页时永远搜不到。
+func resourceRowMatches(row *nebula.Row, kind, search string) bool {
+	search = strings.ToLower(strings.TrimSpace(search))
+	if len(row.Values) < 6 {
+		return false
+	}
+	if kind != "" && kind != "all" && string(row.Values[1].GetSVal()) != kind {
+		return false
+	}
+	if search != "" {
+		name := strings.ToLower(string(row.Values[0].GetSVal()))
+		kindName := strings.ToLower(string(row.Values[1].GetSVal()))
+		nsName := strings.ToLower(string(row.Values[5].GetSVal()))
+		if !strings.Contains(name, search) && !strings.Contains(kindName, search) && !strings.Contains(nsName, search) {
+			return false
+		}
+	}
+	return true
 }
 
 // SuggestResources 搜索建议：按名称/UID模糊匹配，返回匹配的前10条

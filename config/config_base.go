@@ -16,6 +16,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd/api"
 
 	alert_model "gitee.com/tddh/mutong/models/alert"
+	alert_service "gitee.com/tddh/mutong/services/alert"
 )
 
 type Config struct {
@@ -178,12 +179,13 @@ type Log struct {
 
 // Alert 告警配置
 type Alert struct {
-	Routing           AlertRouting    `yaml:"routing" json:"routing"`
-	Notifier          AlertNotifier   `yaml:"notifier" json:"notifier"`
-	Suppressor        AlertSuppressor `yaml:"suppressor" json:"suppressor"`
-	Cleanup           AlertCleanup    `yaml:"cleanup" json:"cleanup"`
-	Storage           AlertStorage    `yaml:"storage" json:"storage"`
-	StatsSyncInterval int             `yaml:"statsSyncInterval" json:"statsSyncInterval"`
+	Routing           AlertRouting                  `yaml:"routing" json:"routing"`
+	Notifier          AlertNotifier                 `yaml:"notifier" json:"notifier"`
+	Suppressor        AlertSuppressor               `yaml:"suppressor" json:"suppressor"`
+	Cleanup           AlertCleanup                  `yaml:"cleanup" json:"cleanup"`
+	Storage           AlertStorage                  `yaml:"storage" json:"storage"`
+	StatsSyncInterval int                           `yaml:"statsSyncInterval" json:"statsSyncInterval"`
+	Reconcile         alert_service.ReconcileConfig `yaml:"reconcile" json:"reconcile"`
 }
 
 // AlertStorage 告警存储配置

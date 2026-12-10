@@ -1294,6 +1294,17 @@ func (c *Config) InitAlertService(bizCtxProvider interfaces.BusinessContextProvi
 	alertService.StartCleanupScheduler()
 	alertService.StartAggregator()
 
+	// 状态对账兜底：发送端漏发/丢弃 resolved 时按 VM ALERTS 活跃集清理孤儿 firing
+	reconcileCfg := c.Alert.Reconcile
+	if reconcileCfg.PrometheusURL == "" {
+		reconcileCfg.PrometheusURL = c.Prometheus.URL
+	}
+	if reconciler := alert_service.NewAlertReconciler(c.GetLogger(), storage, reconcileCfg); reconciler != nil {
+		reconciler.Start()
+		c.Logger.Info("alert reconciler started",
+			zap.Int("intervalSec", reconcileCfg.IntervalSec), zap.Int("graceMin", reconcileCfg.GraceMin))
+	}
+
 	// 注入外部告警源配置
 	alertSources := make(map[string]*alert_model.AlertSource)
 	for i := range c.AlertSources.Sources {

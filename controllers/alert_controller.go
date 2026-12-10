@@ -49,7 +49,7 @@ func (c *AlertController) HandleWebhook(ctx *gin.Context) {
 		return
 	}
 
-	c.logger.Debug("Received alert webhook",
+	c.logger.Info("Received alert webhook",
 		zap.String("groupKey", payload.GroupKey),
 		zap.String("status", payload.Status),
 		zap.Int("alertCount", len(payload.Alerts)))

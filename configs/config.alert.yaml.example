@@ -105,6 +105,14 @@ alert:
   # 统计持久化间隔（秒）
   statsSyncInterval: 10
 
+  # 状态对账：以 VM ALERTS 活跃集为权威，兜底发送端漏发/丢弃 resolved 的孤儿 firing
+  # （2026-12-09 事故）。prometheusUrl 空则回退 prometheus.url；enabled=false 关闭。
+  reconcile:
+    enabled: true
+    prometheusUrl: ""
+    intervalSec: 60
+    graceMin: 10
+
 # ============================================================
 # 外部告警源配置（alertSources）
 # ============================================================

@@ -369,6 +369,11 @@ type singleAlertResult struct {
 
 const alertWorkerCount = 20
 
+// webhookProcessDeadline 单批 webhook 处理的整体上限：必须小于 Alertmanager
+// 通知超时，否则 AM 重试耗尽后丢弃 resolved（2026-12-09 事故）。到点返回已
+// 完成部分，未完成 worker 后台继续落库，不阻塞 HTTP 回复。
+const webhookProcessDeadline = 8 * time.Second
+
 func (s *AlertService) Process(ctx context.Context, payload *alert_models.WebhookPayload) ([]*alert_models.ProcessedAlert, error) {
 	s.logger.Info("Processing alert webhook",
 		zap.String("groupKey", payload.GroupKey),
@@ -377,6 +382,8 @@ func (s *AlertService) Process(ctx context.Context, payload *alert_models.Webhoo
 
 	s.metrics.RecordReceived(payload.Status, int64(len(payload.Alerts)))
 	batchStart := time.Now()
+	webhookInFlight.Inc()
+	defer webhookInFlight.Dec()
 
 	n := len(payload.Alerts)
 	if n == 0 {
@@ -416,10 +423,22 @@ func (s *AlertService) Process(ctx context.Context, payload *alert_models.Webhoo
 	}
 
 	processed := make([]*alert_models.ProcessedAlert, n)
-	for range payload.Alerts {
-		r := <-results
-		if r.alert != nil {
-			processed[r.index] = r.alert
+	deadline := time.NewTimer(webhookProcessDeadline)
+	defer deadline.Stop()
+collect:
+	for received := 0; received < n; {
+		select {
+		case r := <-results:
+			received++
+			if r.alert != nil {
+				processed[r.index] = r.alert
+			}
+		case <-deadline.C:
+			s.logger.Warn("webhook process deadline exceeded, returning partial results",
+				zap.Int("received", received), zap.Int("total", n))
+			s.metrics.RecordProcessError("deadline")
+			webhookDeadlineTotal.Inc()
+			break collect
 		}
 	}
 

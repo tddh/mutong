@@ -84,6 +84,16 @@ var (
 		},
 		[]string{"reason"},
 	)
+
+	webhookInFlight = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "alert_webhook_in_flight",
+		Help: "Alert webhook batches currently being processed; sustained >0 means handlers stuck",
+	})
+
+	webhookDeadlineTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "alert_webhook_deadline_exceeded_total",
+		Help: "Webhook batches that hit the process deadline and returned partial results",
+	})
 )
 
 func init() {
@@ -99,6 +109,8 @@ func init() {
 	prometheus.MustRegister(alertsProcessedTotal)
 	prometheus.MustRegister(alertsProcessErrorsTotal)
 	prometheus.MustRegister(webhookInvalidTotal)
+	prometheus.MustRegister(webhookInFlight)
+	prometheus.MustRegister(webhookDeadlineTotal)
 	// CounterVec 惰性创建 series：启动即预创建全部封闭枚举的零值序列，
 	// 重启后无事件期间 /metrics 显示 0 而非缺 series（面板 No data）。
 	for _, stage := range processErrorStages {

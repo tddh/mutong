@@ -313,8 +313,18 @@ func (s *AlertSuppressor) checkCausalSuppression(a *alert_models.EnrichedAlert) 
 	if a.BusinessContext.AppName == "" || a.BusinessCalls == nil || len(a.BusinessCalls.Downstreams) == 0 {
 		return false, ""
 	}
+	// 锁序统一为 activeMu → indexMu（与 updateActiveAlerts/evictStaleAlerts 一致）。
+	// 旧实现持 indexMu.RLock 期间再取 activeMu.RLock，与写路径交叉等锁死锁，
+	// worker 永久挂起导致 webhook 不回复、AM 丢弃 resolved（2026-12-09 事故）。
+	// 现改为 activeMu 读锁内快照下游指纹并读活跃表，全程不嵌套反向锁。
+	s.activeMu.RLock()
+	defer s.activeMu.RUnlock()
 	s.indexMu.RLock()
-	defer s.indexMu.RUnlock()
+	type candidate struct {
+		fp  string
+		app string
+	}
+	var candidates []candidate
 	for _, ds := range a.BusinessCalls.Downstreams {
 		// 下游索引按下游应用自己的 ns 建立，key 须用下游 ns 才能匹配跨 ns 调用；
 		// ds.Namespace 缺失时回退调用方 ns（兼容未填充 ns 的历史数据）。
@@ -323,23 +333,23 @@ func (s *AlertSuppressor) checkCausalSuppression(a *alert_models.EnrichedAlert) 
 			dsNS = a.BusinessContext.Namespace
 		}
 		key := ds.AppName + "|" + dsNS
-		if fps, ok := s.bizAppAlertIndex[key]; ok {
-			for fp := range fps {
-				// 跳过自身：自身告警已先登记进索引，下游包含自身应用时不应自我抑制
-				if fp == a.Fingerprint {
-					continue
-				}
-				// 严重度守卫：下游低级别告警（warning/info）不压上游 error 及以上——
-				// 下游磁盘 warning 不该藏掉上游服务 error（S3）。
-				s.activeMu.RLock()
-				src := s.activeAlerts[fp]
-				s.activeMu.RUnlock()
-				if src != nil && !causalSeverityAllows(src, a) {
-					continue
-				}
-				return true, fmt.Sprintf("causal: downstream %s is firing", ds.AppName)
+		for fp := range s.bizAppAlertIndex[key] {
+			// 跳过自身：自身告警已先登记进索引，下游包含自身应用时不应自我抑制
+			if fp == a.Fingerprint {
+				continue
 			}
+			candidates = append(candidates, candidate{fp: fp, app: ds.AppName})
 		}
+	}
+	s.indexMu.RUnlock()
+	for _, c := range candidates {
+		// 严重度守卫：下游低级别告警（warning/info）不压上游 error 及以上——
+		// 下游磁盘 warning 不该藏掉上游服务 error（S3）。
+		src := s.activeAlerts[c.fp]
+		if src != nil && !causalSeverityAllows(src, a) {
+			continue
+		}
+		return true, fmt.Sprintf("causal: downstream %s is firing", c.app)
 	}
 	return false, ""
 }

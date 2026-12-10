@@ -69,6 +69,19 @@ func (a *NebulaGraphAdapter) ExecuteAndCheck(query string) (*nebula.ResultSet, e
 	return a.pool.ExecuteAndCheck(query)
 }
 
+// ExecuteAndCheckTimeout 带服务端执行超时的查询：图库病态时保证调用有界返回，
+// 避免告警富化路径被无超时的 Execute 永久挂起（2026-12-09 webhook 挂死事故防线）。
+func (a *NebulaGraphAdapter) ExecuteAndCheckTimeout(query string, timeoutMs int64) (*nebula.ResultSet, error) {
+	rs, err := a.pool.ExecuteWithTimeout(query, timeoutMs)
+	if err != nil {
+		return nil, err
+	}
+	if !rs.IsSucceed() {
+		return nil, fmt.Errorf("fail to execute query. %s", rs.GetErrorMsg())
+	}
+	return rs, nil
+}
+
 func (a *NebulaGraphAdapter) Close() error {
 	if a.pool != nil {
 		a.pool.Close()

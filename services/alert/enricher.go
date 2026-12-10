@@ -76,6 +76,20 @@ func NewAlertEnricher(logger interfaces.Logger, graphDB interfaces.GraphDB) aler
 	}
 }
 
+// graphQueryTimeoutMs 富化路径图库查询的服务端执行上限：图库病态时富化降级
+// 而非挂起（2026-12-09 webhook 挂死事故防线）。
+const graphQueryTimeoutMs = 1500
+
+// executeBounded 优先走带超时的图库执行；实现不支持时回退无超时执行。
+func (e *AlertEnricher) executeBounded(query string) (*nebula.ResultSet, error) {
+	if t, ok := e.graphDB.(interface {
+		ExecuteAndCheckTimeout(string, int64) (*nebula.ResultSet, error)
+	}); ok {
+		return t.ExecuteAndCheckTimeout(query, graphQueryTimeoutMs)
+	}
+	return e.graphDB.ExecuteAndCheck(query)
+}
+
 func (e *AlertEnricher) WithBusinessContextProvider(p interfaces.BusinessContextProvider) {
 	e.bizCtxProvider = p
 }
@@ -143,7 +157,7 @@ func (e *AlertEnricher) enrichByUID(ctx context.Context, enriched *alert_models.
 			owner.K8sResource.name as owner_name
 	`, sanitizer.QuoteString(k8sLabels.ResourceUID))
 
-	resultSet, err := e.graphDB.ExecuteAndCheck(query)
+	resultSet, err := e.executeBounded(query)
 	if err != nil {
 		return fmt.Errorf("UID query failed: %w", err)
 	}
@@ -230,7 +244,7 @@ func (e *AlertEnricher) enrichFromPod(ctx context.Context, enriched *alert_model
 			LIMIT 1
 		`, sanitizer.QuoteString(k8sLabels.Pod), sanitizer.QuoteString(k8sLabels.Namespace))
 
-		resultSet, err := e.graphDB.ExecuteAndCheck(query)
+		resultSet, err := e.executeBounded(query)
 		if err != nil {
 			return fmt.Errorf("failed to query pod topology: %w", err)
 		}
@@ -307,7 +321,7 @@ func (e *AlertEnricher) enrichFromNode(ctx context.Context, enriched *alert_mode
 		LIMIT 1
 	`, sanitizer.QuoteString(k8sLabels.Node))
 
-	resultSet, err := e.graphDB.ExecuteAndCheck(query)
+	resultSet, err := e.executeBounded(query)
 	if err != nil {
 		return fmt.Errorf("failed to query node topology: %w", err)
 	}
@@ -360,7 +374,7 @@ func (e *AlertEnricher) buildBusinessImpactFromNode(ctx context.Context, nodeNam
 		RETURN distinct b.app_name as appName, b.criticality as criticality, b.team as team
 	`, sanitizer.QuoteString(nodeName))
 
-	resultSet, err := e.graphDB.ExecuteAndCheck(query)
+	resultSet, err := e.executeBounded(query)
 	if err != nil {
 		e.logger.Warn("Failed to query node business impact", zap.Error(err))
 		return impact

@@ -1,6 +1,7 @@
 import { ref, onMounted, onUnmounted, computed, h, createApp } from 'vue'
 import { NavBar } from './components/SharedComponents.js'
 import { Skeleton, EmptyState, MBtn } from './components/primitives.js'
+import { Pager } from './components/DataTable.js'
 import './styles/common.css'
 import './resource-table.css'
 
@@ -210,8 +211,23 @@ createApp({
       fetchResources()
     })
 
+    // 快捷键最小集：/ 聚焦搜索（输入态不劫持）；本页无抽屉，Esc 不处理
+    const onKeydown = (e) => {
+      const t = e.target
+      const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+      if (e.key === '/' && !typing) {
+        const box = document.querySelector('.m-filters input[type="search"]')
+        if (box) {
+          e.preventDefault()
+          box.focus()
+        }
+      }
+    }
+    onMounted(() => document.addEventListener('keydown', onKeydown))
+
     onUnmounted(() => {
       if (filterDebounceTimer) clearTimeout(filterDebounceTimer)
+      document.removeEventListener('keydown', onKeydown)
     })
 
     return {
@@ -243,58 +259,6 @@ createApp({
   },
   render() {
     const s = this
-    const pageBtns = []
-    const maxV = 5
-    let sp = Math.max(1, s.currentPage - Math.floor(maxV / 2))
-    const ep = Math.min(s.totalPages, sp + maxV - 1)
-    if (ep - sp + 1 < maxV) sp = Math.max(1, ep - maxV + 1)
-    if (sp > 1) {
-      pageBtns.push(
-        h(
-          'button',
-          {
-            class: 'pagination-btn',
-            onClick: () => {
-              s.currentPage = 1
-              s.fetchResources()
-            },
-          },
-          '1',
-        ),
-      )
-      if (sp > 2) pageBtns.push(h('span', null, '...'))
-    }
-    for (let i = sp; i <= ep; i++) {
-      pageBtns.push(
-        h(
-          'button',
-          {
-            class: 'pagination-btn' + (i === s.currentPage ? ' active' : ''),
-            onClick: () => {
-              s.currentPage = i
-              s.fetchResources()
-            },
-          },
-          i,
-        ),
-      )
-    }
-    if (ep < s.totalPages) {
-      if (ep < s.totalPages - 1) pageBtns.push(h('span', null, '...'))
-      pageBtns.push(
-        h(
-          'button',
-          {
-            class: 'pagination-btn',
-            onClick: () => {
-              s.currentPage = s.totalPages
-              s.fetchResources()
-            },
-          },
-          s.totalPages,
-        ),
-      )
-    }
 
     const headerCells = [
       ['name', '资源名称'],
@@ -308,6 +272,7 @@ createApp({
         {
           style:
             'background:var(--surface-sunken);padding:12px;text-align:left;font-weight:600;color:var(--text-primary);cursor:pointer;user-select:none;',
+          'aria-sort': s.sortField === f ? (s.sortOrder === 'asc' ? 'ascending' : 'descending') : undefined,
           onClick: () => s.sortBy(f),
         },
         [l, h('span', { style: 'margin-left:4px;color:var(--text-muted);' }, s.sortIcon(f))],
@@ -405,53 +370,17 @@ createApp({
                 ],
               ),
             ]),
-            h(
-              'div',
-              {
-                style:
-                  'display:flex;justify-content:flex-end;align-items:center;margin-top:20px;gap:8px;',
-              },
-              [
-                h(
-                  'span',
-                  { style: 'color:var(--text-secondary);font-size:14px;' },
-                  '共 ' + s.totalCount + ' 条记录',
-                ),
-                h(
-                  'button',
-                  {
-                    style:
-                      'padding:6px 12px;border:1px solid var(--border-default);background:var(--surface-card);color:var(--text-secondary);border-radius:4px;cursor:pointer;font-size:14px;',
-                    disabled: s.currentPage === 1,
-                    onClick: () => {
-                      if (s.currentPage > 1) {
-                        s.currentPage--
-                        s.fetchResources()
-                      }
-                    },
+            s.totalCount > 0
+              ? h(Pager, {
+                  page: s.currentPage,
+                  pageCount: s.totalPages,
+                  total: s.totalCount,
+                  'onUpdate:page': (p) => {
+                    s.currentPage = p
+                    s.fetchResources()
                   },
-                  '上一页',
-                ),
-              ]
-                .concat(pageBtns)
-                .concat([
-                  h(
-                    'button',
-                    {
-                      style:
-                        'padding:6px 12px;border:1px solid var(--border-default);background:var(--surface-card);color:var(--text-secondary);border-radius:4px;cursor:pointer;font-size:14px;',
-                      disabled: s.currentPage >= s.totalPages,
-                      onClick: () => {
-                        if (s.currentPage < s.totalPages) {
-                          s.currentPage++
-                          s.fetchResources()
-                        }
-                      },
-                    },
-                    '下一页',
-                  ),
-                ]),
-            ),
+                })
+              : null,
           ])
 
     return h('div', { class: 'm-page-root' }, [

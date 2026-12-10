@@ -81,6 +81,30 @@ createApp({
       action_items: [],
     })
 
+    // 编辑表单即时校验：key 形如 action_items.0.description；输入即重算，保存前拦截
+    const formErrors = ref({})
+    const validateForm = () => {
+      const errs = {}
+      const f = editForm.value
+      if (!f.root_cause || !f.root_cause.trim()) errs.root_cause = '诊断结论不能为空'
+      if (!f.resolution || !f.resolution.trim()) errs.resolution = '解决措施不能为空'
+      f.lessons_learned.forEach((l, i) => {
+        if (!l || !l.trim()) errs[`lessons_learned.${i}`] = '经验教训不能为空，可删除该行'
+      })
+      f.action_items.forEach((a, i) => {
+        if (!a.description || !a.description.trim()) {
+          errs[`action_items.${i}.description`] = '描述不能为空'
+        }
+        if (a.due_date && !/^\d{4}-\d{2}-\d{2}$/.test(a.due_date)) {
+          errs[`action_items.${i}.due_date`] = '日期格式应为 YYYY-MM-DD，如 2026-12-10'
+        } else if (a.due_date && isNaN(new Date(a.due_date + 'T00:00:00').getTime())) {
+          errs[`action_items.${i}.due_date`] = '日期不存在，请检查月份/日'
+        }
+      })
+      formErrors.value = errs
+      return Object.keys(errs).length === 0
+    }
+
     const fetchList = async (p) => {
       const pg = p || 1
       loading.value = true
@@ -160,15 +184,18 @@ createApp({
         lessons_learned: [...(r.lessons_learned || [])],
         action_items: (r.action_items || []).map((a) => ({ ...a })),
       }
+      formErrors.value = {}
       editing.value = true
     }
 
     const cancelEdit = () => {
       editing.value = false
+      formErrors.value = {}
     }
 
     const saveEdit = async () => {
       if (!selectedFp.value || saving.value) return
+      if (!validateForm()) return
       saving.value = true
       try {
         const payload = {
@@ -275,6 +302,8 @@ createApp({
       editing,
       saving,
       editForm,
+      formErrors,
+      validateForm,
       fullscreenGraph,
       toggleFullscreen,
       totalPages,
@@ -1618,10 +1647,16 @@ createApp({
           : null,
         h('textarea', {
           value: value,
+          class: this.formErrors[key] ? 'is-invalid' : undefined,
+          'aria-invalid': this.formErrors[key] ? 'true' : undefined,
           onInput: (e) => {
             this.editForm[key] = e.target.value
+            this.validateForm()
           },
         }),
+        this.formErrors[key]
+          ? h('div', { class: 'field-error' }, this.formErrors[key])
+          : null,
       ])
     },
 
@@ -1662,19 +1697,27 @@ createApp({
                   idx + 1 + '.',
                 ),
                 this.editing
-                  ? h('input', {
-                      value: item,
-                      onInput: (e) => {
-                        this.editForm.lessons_learned[idx] = e.target.value
-                      },
-                      style: {
-                        flex: 1,
-                        padding: '6px 10px',
-                        border: '1px solid var(--border-default)',
-                        borderRadius: '4px',
-                        fontSize: '13px',
-                      },
-                    })
+                  ? h('div', { style: { flex: 1 } }, [
+                      h('input', {
+                        value: item,
+                        class: this.formErrors[`lessons_learned.${idx}`] ? 'is-invalid' : undefined,
+                        'aria-invalid': this.formErrors[`lessons_learned.${idx}`] ? 'true' : undefined,
+                        onInput: (e) => {
+                          this.editForm.lessons_learned[idx] = e.target.value
+                          this.validateForm()
+                        },
+                        style: {
+                          width: '100%',
+                          padding: '6px 10px',
+                          border: '1px solid var(--border-default)',
+                          borderRadius: '4px',
+                          fontSize: '13px',
+                        },
+                      }),
+                      this.formErrors[`lessons_learned.${idx}`]
+                        ? h('div', { class: 'field-error' }, this.formErrors[`lessons_learned.${idx}`])
+                        : null,
+                    ])
                   : h(
                       'span',
                       {
@@ -1742,13 +1785,21 @@ createApp({
                   'td',
                   null,
                   this.editing
-                    ? h('input', {
-                        value: item.description || '',
-                        onInput: (e) => {
-                          this.editForm.action_items[idx].description = e.target.value
-                        },
-                        placeholder: '描述',
-                      })
+                    ? h('div', null, [
+                        h('input', {
+                          value: item.description || '',
+                          class: this.formErrors[`action_items.${idx}.description`] ? 'is-invalid' : undefined,
+                          'aria-invalid': this.formErrors[`action_items.${idx}.description`] ? 'true' : undefined,
+                          onInput: (e) => {
+                            this.editForm.action_items[idx].description = e.target.value
+                            this.validateForm()
+                          },
+                          placeholder: '描述',
+                        }),
+                        this.formErrors[`action_items.${idx}.description`]
+                          ? h('div', { class: 'field-error' }, this.formErrors[`action_items.${idx}.description`])
+                          : null,
+                      ])
                     : item.description || '-',
                 ),
                 h(
@@ -1788,13 +1839,21 @@ createApp({
                   'td',
                   null,
                   this.editing
-                    ? h('input', {
-                        value: item.due_date || '',
-                        onInput: (e) => {
-                          this.editForm.action_items[idx].due_date = e.target.value
-                        },
-                        placeholder: 'YYYY-MM-DD',
-                      })
+                    ? h('div', null, [
+                        h('input', {
+                          value: item.due_date || '',
+                          class: this.formErrors[`action_items.${idx}.due_date`] ? 'is-invalid' : undefined,
+                          'aria-invalid': this.formErrors[`action_items.${idx}.due_date`] ? 'true' : undefined,
+                          onInput: (e) => {
+                            this.editForm.action_items[idx].due_date = e.target.value
+                            this.validateForm()
+                          },
+                          placeholder: 'YYYY-MM-DD',
+                        }),
+                        this.formErrors[`action_items.${idx}.due_date`]
+                          ? h('div', { class: 'field-error' }, this.formErrors[`action_items.${idx}.due_date`])
+                          : null,
+                      ])
                     : item.due_date || '-',
                 ),
                 this.editing

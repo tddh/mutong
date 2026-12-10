@@ -1,6 +1,8 @@
-import { createApp, ref, onMounted, h } from 'vue'
+import { createApp, ref, onMounted, onUnmounted, h } from 'vue'
 import { NavBar } from '../components/SharedComponents.js'
 import { StatusBadge, Skeleton, EmptyState, MBtn } from '../components/primitives.js'
+import { Pager } from '../components/DataTable.js'
+import { Icon } from '../components/icons.js'
 import { API } from '../utils/api.js'
 import { deriveRemediationStatus } from '../utils/remediation-status.js'
 import { alertCountLabel } from '../utils/alert-count.js'
@@ -349,6 +351,23 @@ createApp({
 
     onMounted(loadAlerts)
 
+    // 快捷键最小集（P2 2026-12-10）：/ 聚焦搜索（输入态不劫持）、Esc 关详情抽屉
+    const onKeydown = (e) => {
+      const t = e.target
+      const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+      if (e.key === '/' && !typing) {
+        const box = document.querySelector('.alerts-page input[type="search"]')
+        if (box) {
+          e.preventDefault()
+          box.focus()
+        }
+      } else if (e.key === 'Escape' && selectedAlert.value) {
+        closeDrawer()
+      }
+    }
+    onMounted(() => document.addEventListener('keydown', onKeydown))
+    onUnmounted(() => document.removeEventListener('keydown', onKeydown))
+
     const filteredAlerts = ref([])
     // 统一筛选：业务三键 + 搜索(名称/摘要/指纹) + 严重级别 + 近24h，全部前端过滤
     const applyFilters = () => {
@@ -389,6 +408,7 @@ createApp({
         }
         return true
       })
+      page.value = 1
       saveFilters()
     }
 
@@ -405,6 +425,46 @@ createApp({
       severityFilter.value = ''
       last24h.value = false
       applyFilters()
+    }
+
+    // 排序/分页受控状态：筛选变化回第一页；排序默认开始时间倒序
+    const sortKey = ref('startsAt')
+    const sortOrder = ref('desc')
+    const page = ref(1)
+    const pageSize = 50
+    const onSort = ({ key, order }) => {
+      sortKey.value = key
+      sortOrder.value = order
+      page.value = 1
+    }
+    const setPage = (p) => {
+      page.value = p
+    }
+    const sortAlerts = (list) => {
+      const sevRank = { critical: 4, error: 3, warning: 2, info: 1 }
+      const sevOf = (a) => {
+        const sevs = a.type === 'aggregated_alert' && Array.isArray(a.alerts)
+          ? a.alerts.map((c) => c.labels?.severity)
+          : [a.labels?.severity]
+        return Math.max(0, ...sevs.map((s) => sevRank[(s || '').toLowerCase()] || 0))
+      }
+      const val = (a) => {
+        switch (sortKey.value) {
+          case 'name': return getAlertSummary(a).toLowerCase()
+          case 'severity': return sevOf(a)
+          case 'count': return a.type === 'aggregated_alert' ? (a.alerts || []).length : 1
+          case 'app': return (a.businessContext?.appName || '').toLowerCase()
+          default: return new Date(getAlertStartsAt(a) || 0).getTime()
+        }
+      }
+      const dir = sortOrder.value === 'asc' ? 1 : -1
+      return [...list].sort((x, y) => {
+        const vx = val(x)
+        const vy = val(y)
+        if (vx < vy) return -dir
+        if (vx > vy) return dir
+        return new Date(getAlertStartsAt(y) || 0).getTime() - new Date(getAlertStartsAt(x) || 0).getTime()
+      })
     }
 
     return {
@@ -441,9 +501,56 @@ createApp({
       hasAnyFilter,
       clearFilters,
       saveFilters,
+      sortKey,
+      sortOrder,
+      page,
+      pageSize,
+      onSort,
+      setPage,
+      sortAlerts,
     }
   },
   methods: {
+    /* 表头单元：sortKey 非空时可点击排序，aria-sort 与 DataTable 同口径 */
+    th(title, sortKey, extraStyle) {
+      const active = !!sortKey && this.sortKey === sortKey
+      const style = {
+        textAlign: 'left',
+        padding: '10px 12px',
+        fontWeight: 600,
+        fontSize: '12px',
+        color: 'var(--text-secondary)',
+        textTransform: 'uppercase',
+        letterSpacing: '0.5px',
+        whiteSpace: 'nowrap',
+        ...(extraStyle || {}),
+      }
+      if (sortKey) style.cursor = 'pointer'
+      return h(
+        'th',
+        {
+          style,
+          'aria-sort': active ? (this.sortOrder === 'asc' ? 'ascending' : 'descending') : undefined,
+          onClick: sortKey
+            ? () => this.onSort({ key: sortKey, order: active && this.sortOrder === 'asc' ? 'desc' : 'asc' })
+            : undefined,
+        },
+        [
+          title,
+          sortKey
+            ? h('span', { class: 'm-tbl-sort' }, [
+                active
+                  ? h(Icon, {
+                      name: 'chevron',
+                      size: 12,
+                      style: this.sortOrder === 'asc' ? { transform: 'rotate(180deg)' } : undefined,
+                    })
+                  : null,
+              ])
+            : null,
+        ],
+      )
+    },
     buildFilterBar() {
       const chip = (label, on, onClick) =>
         h('button', { type: 'button', class: ['m-chip', on && 'is-on'], onClick }, label)
@@ -451,7 +558,8 @@ createApp({
         h('input', {
           class: 'm-input',
           type: 'search',
-          placeholder: '搜索告警名称 / 摘要 / 指纹',
+          placeholder: '搜索告警名称 / 摘要 / 指纹（按 / 聚焦）',
+          'aria-keyshortcuts': '/',
           value: this.searchTerm,
           onInput: (e) => {
             this.searchTerm = e.target.value
@@ -1723,13 +1831,14 @@ createApp({
   render() {
     const hasFilters = this.hasAnyFilter()
     const rawAlerts = hasFilters ? this.filteredAlerts : this.alerts
-    // 按开始时间倒序（最新告警在最前）
-    const sourceAlerts = [...rawAlerts].sort(
-      (x, y) => new Date(getAlertStartsAt(y) || 0).getTime() - new Date(getAlertStartsAt(x) || 0).getTime(),
-    )
+    // 排序受控（默认开始时间倒序），分页在排序后切片；行号跨页连续
+    const total = rawAlerts.length
+    const pageCount = Math.max(1, Math.ceil(total / this.pageSize))
+    const cur = Math.min(Math.max(1, this.page), pageCount)
+    const pageSlice = this.sortAlerts(rawAlerts).slice((cur - 1) * this.pageSize, cur * this.pageSize)
     const rows = []
-    let rowNo = 0
-    for (const a of sourceAlerts) {
+    let rowNo = (cur - 1) * this.pageSize
+    for (const a of pageSlice) {
       rowNo++
       const fp = getAlertFingerprint(a)
       const isSelected = this.selectedAlert && getAlertFingerprint(this.selectedAlert) === fp
@@ -2036,139 +2145,28 @@ createApp({
                           },
                         },
                         [
-                          h(
-                            'th',
-                            {
-                              style: {
-                                textAlign: 'left',
-                                padding: '10px 8px 10px 12px',
-                                fontWeight: 600,
-                                fontSize: '12px',
-                                color: 'var(--text-secondary)',
-                                textTransform: 'uppercase',
-                                letterSpacing: '0.5px',
-                                whiteSpace: 'nowrap',
-                              },
-                            },
-                            '#',
-                          ),
-                          h(
-                            'th',
-                            {
-                              style: {
-                                textAlign: 'left',
-                                padding: '10px 12px',
-                                fontWeight: 600,
-                                fontSize: '12px',
-                                color: 'var(--text-secondary)',
-                                textTransform: 'uppercase',
-                                letterSpacing: '0.5px',
-                              },
-                            },
-                            '告警名称',
-                          ),
-                          h(
-                            'th',
-                            {
-                              style: {
-                                textAlign: 'left',
-                                padding: '10px 12px',
-                                fontWeight: 600,
-                                fontSize: '12px',
-                                color: 'var(--text-secondary)',
-                                textTransform: 'uppercase',
-                                letterSpacing: '0.5px',
-                                whiteSpace: 'nowrap',
-                              },
-                            },
-                            '严重级别',
-                          ),
-                          h(
-                            'th',
-                            {
-                              style: {
-                                textAlign: 'left',
-                                padding: '10px 12px',
-                                fontWeight: 600,
-                                fontSize: '12px',
-                                color: 'var(--text-secondary)',
-                                textTransform: 'uppercase',
-                                letterSpacing: '0.5px',
-                                whiteSpace: 'nowrap',
-                              },
-                            },
-                            '数量',
-                          ),
-                          h(
-                            'th',
-                            {
-                              style: {
-                                textAlign: 'left',
-                                padding: '10px 12px',
-                                fontWeight: 600,
-                                fontSize: '12px',
-                                color: 'var(--text-secondary)',
-                                textTransform: 'uppercase',
-                                letterSpacing: '0.5px',
-                                whiteSpace: 'nowrap',
-                              },
-                            },
-                            '开始时间',
-                          ),
-                          h(
-                            'th',
-                            {
-                              style: {
-                                textAlign: 'left',
-                                padding: '10px 12px',
-                                fontWeight: 600,
-                                fontSize: '12px',
-                                color: 'var(--text-secondary)',
-                                textTransform: 'uppercase',
-                                letterSpacing: '0.5px',
-                                whiteSpace: 'nowrap',
-                              },
-                            },
-                            '业务应用',
-                          ),
-                          h(
-                            'th',
-                            {
-                              style: {
-                                textAlign: 'left',
-                                padding: '10px 12px',
-                                fontWeight: 600,
-                                fontSize: '12px',
-                                color: 'var(--text-secondary)',
-                                textTransform: 'uppercase',
-                                letterSpacing: '0.5px',
-                                whiteSpace: 'nowrap',
-                              },
-                            },
-                            '团队',
-                          ),
-                          h(
-                            'th',
-                            {
-                              style: {
-                                textAlign: 'left',
-                                padding: '10px 12px',
-                                fontWeight: 600,
-                                fontSize: '12px',
-                                color: 'var(--text-secondary)',
-                                textTransform: 'uppercase',
-                                letterSpacing: '0.5px',
-                                whiteSpace: 'nowrap',
-                              },
-                            },
-                            '重要等级',
-                          ),
+                          this.th('#', null, { padding: '10px 8px 10px 12px' }),
+                          this.th('告警名称', 'name'),
+                          this.th('严重级别', 'severity'),
+                          this.th('数量', 'count'),
+                          this.th('开始时间', 'startsAt'),
+                          this.th('业务应用', 'app'),
+                          this.th('团队', null),
+                          this.th('重要等级', null),
                         ],
                       ),
                     ]),
                     h('tbody', null, rows),
                   ],
                 ),
+                total > 0
+                  ? h(Pager, {
+                      page: cur,
+                      pageCount,
+                      total,
+                      'onUpdate:page': this.setPage,
+                    })
+                  : null,
               ]),
       ]),
       this.selectedAlert

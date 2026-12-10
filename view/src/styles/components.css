@@ -1373,3 +1373,14 @@
 :where(.m-stat-v[data-tone='danger']) {
   color: var(--st-danger-fg);
 }
+
+/* 表单即时校验错误态（P2 2026-12-10）：红框 + 行内小字，色系走 danger 语义档 */
+:where(input, textarea, select).is-invalid {
+  border-color: var(--st-danger-fg) !important;
+  outline-color: var(--st-danger-fg);
+}
+:where(.field-error) {
+  margin-top: 4px;
+  font-size: var(--fs-200, 12px);
+  color: var(--st-danger-fg);
+}

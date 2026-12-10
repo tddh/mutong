@@ -1,6 +1,7 @@
 import { createApp, ref, h, onMounted, computed } from 'vue'
 import { NavBar } from '../components/SharedComponents.js'
 import { API } from '../utils/api.js'
+import { Pager } from '../components/DataTable.js'
 import { toDatetimeLocal, localInputToRFC3339 } from '../utils/datetime.js'
 import '../styles/common.css'
 
@@ -342,22 +343,12 @@ createApp({
                 [
                   ...this.items.map((item) => this.renderCard(item)),
                   this.totalPages() > 1
-                    ? h('div', { class: 'pagination' }, [
-                        h(
-                          'button',
-                          { disabled: this.page <= 1, onClick: () => this.goPage(this.page - 1) },
-                          '[<] 上一页',
-                        ),
-                        h('span', null, '第 ' + this.page + '/' + this.totalPages() + ' 页'),
-                        h(
-                          'button',
-                          {
-                            disabled: this.page >= this.totalPages(),
-                            onClick: () => this.goPage(this.page + 1),
-                          },
-                          '下一页 [>]',
-                        ),
-                      ])
+                    ? h(Pager, {
+                        page: this.page,
+                        pageCount: this.totalPages(),
+                        total: this.total,
+                        'onUpdate:page': this.goPage,
+                      })
                     : null,
                 ],
               ),

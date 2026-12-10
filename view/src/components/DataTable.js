@@ -5,6 +5,65 @@ import { EmptyState, Skeleton } from './primitives.js'
 /* 覆盖此前 5 个页面各写一遍的表格：告警、资源表格、巡检历史、集群、状态。
    分页与排序都是受控的——服务端分页是常态，组件不自己切数据，只上报意图。
    单元格优先级：col.render(row) > 具名插槽 col.slot > row[col.key] 文本。 */
+/* 受控分页条：DataTable 与自绘表格（告警页等含展开子行的表）共用。
+   total 为服务端总数或前端过滤后总数；组件不切数据，只上报页码意图。 */
+export const Pager = {
+  name: 'Pager',
+  props: {
+    page: { type: Number, default: 1 },
+    pageCount: { type: Number, required: true },
+    total: { type: Number, default: null },
+  },
+  emits: ['update:page'],
+  setup(props, { emit }) {
+    /* 页码条：始终显示当前页邻域，首尾页直连，避免出现 1 … 23 45 67 */
+    const pageList = computed(() => {
+      const n = props.pageCount
+      const cur = props.page
+      if (n <= 7) return Array.from({ length: n }, (_, i) => i + 1)
+      const set = new Set([1, n, cur, cur - 1, cur + 1])
+      return [...set].filter((p) => p >= 1 && p <= n).sort((a, b) => a - b)
+    })
+    return () =>
+      h('div', { class: 'm-pager' }, [
+        h('span', null, `共 ${props.total ?? 0} 条`),
+        h('div', { class: 'm-pager-pages' }, [
+          h(
+            'button',
+            {
+              class: 'm-pager-btn',
+              type: 'button',
+              disabled: props.page <= 1,
+              onClick: () => emit('update:page', props.page - 1),
+            },
+            '‹',
+          ),
+          ...pageList.value.map((p) =>
+            h(
+              'button',
+              {
+                class: ['m-pager-btn', p === props.page && 'is-active'],
+                type: 'button',
+                onClick: () => emit('update:page', p),
+              },
+              String(p),
+            ),
+          ),
+          h(
+            'button',
+            {
+              class: 'm-pager-btn',
+              type: 'button',
+              disabled: props.page >= props.pageCount,
+              onClick: () => emit('update:page', props.page + 1),
+            },
+            '›',
+          ),
+        ]),
+      ])
+  },
+}
+
 export const DataTable = {
   name: 'DataTable',
   props: {
@@ -67,15 +126,6 @@ export const DataTable = {
       const order = props.sortKey === col.key && props.sortOrder === 'asc' ? 'desc' : 'asc'
       emit('sort', { key: col.key, order })
     }
-
-    /* 页码条：始终显示当前页邻域，首尾页直连，避免出现 1 … 23 45 67 */
-    const pageList = computed(() => {
-      const n = pageCount.value
-      const cur = props.page
-      if (n <= 7) return Array.from({ length: n }, (_, i) => i + 1)
-      const set = new Set([1, n, cur, cur - 1, cur + 1])
-      return [...set].filter((p) => p >= 1 && p <= n).sort((a, b) => a - b)
-    })
 
     return () => {
       const head = []
@@ -170,42 +220,12 @@ export const DataTable = {
       const showPager = props.pageSize > 0 || props.page > 1
       if (showPager && !props.loading && props.rows.length > 0) {
         children.push(
-          h('div', { class: 'm-pager' }, [
-            h('span', null, `共 ${props.total ?? props.rows.length} 条`),
-            h('div', { class: 'm-pager-pages' }, [
-              h(
-                'button',
-                {
-                  class: 'm-pager-btn',
-                  type: 'button',
-                  disabled: props.page <= 1,
-                  onClick: () => emit('update:page', props.page - 1),
-                },
-                '‹',
-              ),
-              ...pageList.value.map((p) =>
-                h(
-                  'button',
-                  {
-                    class: ['m-pager-btn', p === props.page && 'is-active'],
-                    type: 'button',
-                    onClick: () => emit('update:page', p),
-                  },
-                  String(p),
-                ),
-              ),
-              h(
-                'button',
-                {
-                  class: 'm-pager-btn',
-                  type: 'button',
-                  disabled: props.page >= pageCount.value,
-                  onClick: () => emit('update:page', props.page + 1),
-                },
-                '›',
-              ),
-            ]),
-          ]),
+          h(Pager, {
+            page: props.page,
+            pageCount: pageCount.value,
+            total: props.total ?? props.rows.length,
+            'onUpdate:page': (p) => emit('update:page', p),
+          }),
         )
       }
 

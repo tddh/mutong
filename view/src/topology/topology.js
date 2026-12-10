@@ -106,6 +106,11 @@ createApp({
     let suggestTimer = null
     const graphDataCount = ref(0)
     const graphEdgeCount = ref(0)
+    // 图例：当前画布实际渲染的 kind 及数量（buildForceGraph 时同步）；
+    // themeTick 在主题切换重建 kindPalette 后自增，驱动图例重新同源取色
+    const graphKinds = ref([])
+    const legendCollapsed = ref(window.innerWidth < 768)
+    const themeTick = ref(0)
     const currentPage = ref(1)
     const totalPages = ref(1)
     // 资源列表每页条数：取足够大以"一次加载选中命名空间的全部资源"，
@@ -193,6 +198,16 @@ createApp({
 
     const visibleKinds = computed(() => kinds.value)
     const hasHiddenKinds = computed(() => false)
+
+    // 图例条目：色值与 canvas 同源（getKindColor），viewMode/主题变化时自动重算
+    const legendItems = computed(() => {
+      void themeTick.value // 主题切换后 kindPalette 已重建，依赖 tick 触发重新取色
+      return graphKinds.value.map((k) => ({
+        kind: k.kind,
+        count: k.count,
+        color: getKindColor(k.kind, viewMode.value),
+      }))
+    })
 
     const nodesInNs = computed(() => {
       const ns = selectedNs.value
@@ -964,6 +979,21 @@ createApp({
         isPointerOverGraph = false
       })
 
+      // 图例与画布同源：统计实际渲染节点的 kind，按 kindPriority 排序
+      const kindCounts = new Map()
+      for (const n of fgNodes) {
+        const k = n.kind || 'Unknown'
+        kindCounts.set(k, (kindCounts.get(k) || 0) + 1)
+      }
+      graphKinds.value = [...kindCounts.entries()]
+        .map(([kind, count]) => ({ kind, count }))
+        .sort((a, b) => {
+          const pa = kindPriority[a.kind] || 100
+          const pb = kindPriority[b.kind] || 100
+          if (pa !== pb) return pa - pb
+          return a.kind.localeCompare(b.kind)
+        })
+
       graphDataCount.value = fgNodes.length
       graphEdgeCount.value = fgLinks.length
       graphRef.value = fgInstance
@@ -1474,6 +1504,7 @@ createApp({
       detailLoading.value = false
       graphDataCount.value = 0
       graphEdgeCount.value = 0
+      graphKinds.value = []
       currentPage.value = 1
       driftMode = 'float'
       driftTick = 0
@@ -1529,6 +1560,7 @@ createApp({
       offTheme = onThemeChange((t) => {
         canvasTheme = t
         kindPalette = buildKindPalette()
+        themeTick.value++ // 图例色块经 getKindColor 取解析色值，需随主题重算
         if (fgInstance) fgInstance.backgroundColor(t.canvasBg)
       })
     })
@@ -1587,6 +1619,8 @@ createApp({
       metrics,
       metricsLoading,
       getKindColorVar,
+      legendItems,
+      legendCollapsed,
       getMetricStatusColor,
       getMetricDisplayValue,
       getMetricLabel,

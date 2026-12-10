@@ -1,6 +1,6 @@
 import { createApp, ref, onMounted, h } from 'vue'
 import { NavBar } from '../components/SharedComponents.js'
-import { StatusBadge } from '../components/primitives.js'
+import { StatusBadge, Skeleton, EmptyState, MBtn } from '../components/primitives.js'
 import { API } from '../utils/api.js'
 import { deriveRemediationStatus } from '../utils/remediation-status.js'
 import { alertCountLabel } from '../utils/alert-count.js'
@@ -160,6 +160,38 @@ createApp({
     const showResolved = ref(false)
     const businessFilterTeam = ref('')
     const businessFilterCriticality = ref('')
+    // 筛选条新增状态：搜索/严重级别/近24h（集群下拉不做——labels 无 cluster 键，已核实）
+    const searchTerm = ref('')
+    const severityFilter = ref('')
+    const last24h = ref(false)
+
+    // 筛选组合持久化：刷新/跨页回来恢复。showResolved 变更会重新取数，单独处理。
+    const FILTER_KEY = 'mutong.alerts.filters'
+    const saveFilters = () => {
+      try {
+        localStorage.setItem(FILTER_KEY, JSON.stringify({
+          app: businessFilterApp.value,
+          team: businessFilterTeam.value,
+          crit: businessFilterCriticality.value,
+          q: searchTerm.value,
+          sev: severityFilter.value,
+          h24: last24h.value,
+          resolved: showResolved.value,
+        }))
+      } catch { /* 隐私模式不持久但本页可用 */ }
+    }
+    try {
+      const saved = JSON.parse(localStorage.getItem(FILTER_KEY) || 'null')
+      if (saved) {
+        businessFilterApp.value = saved.app || ''
+        businessFilterTeam.value = saved.team || ''
+        businessFilterCriticality.value = saved.crit || ''
+        searchTerm.value = saved.q || ''
+        severityFilter.value = saved.sev || ''
+        last24h.value = !!saved.h24
+        showResolved.value = !!saved.resolved
+      }
+    } catch { /* 损坏的存档忽略 */ }
 
     const toggleAgg = (id) => {
       expanded.value[id] = !expanded.value[id]
@@ -297,12 +329,19 @@ createApp({
 
     const loadAlerts = async () => {
       loading.value = true
+      error.value = null
       try {
         const r = await API.alerts.list({ status: showResolved.value ? 'all' : 'firing' })
-        alerts.value = Array.isArray(r) ? r : r.alerts || []
-        filteredAlerts.value = alerts.value
+        const arr = Array.isArray(r) ? r : (r?.alerts ?? r?.data ?? [])
+        alerts.value = arr.map((x) => {
+          if (x?.type === 'aggregated_alert' && Array.isArray(x.alerts)) {
+            return { ...x, alerts: x.alerts.map((c) => ({ ...c, status: c.status || 'firing' })) }
+          }
+          return { ...x, status: x.status || 'firing' }
+        })
+        applyFilters()
       } catch (e) {
-        error.value = e.message
+        error.value = e?.message || String(e)
       } finally {
         loading.value = false
       }
@@ -311,34 +350,61 @@ createApp({
     onMounted(loadAlerts)
 
     const filteredAlerts = ref([])
-    const applyBusinessFilters = () => {
+    // 统一筛选：业务三键 + 搜索(名称/摘要/指纹) + 严重级别 + 近24h，全部前端过滤
+    const applyFilters = () => {
       const appFilter = businessFilterApp.value.toLowerCase().trim()
       const teamFilter = businessFilterTeam.value.toLowerCase().trim()
       const critFilter = businessFilterCriticality.value.toLowerCase().trim()
-
-      if (!appFilter && !teamFilter && !critFilter) {
-        filteredAlerts.value = alerts.value
-        return
-      }
+      const q = searchTerm.value.toLowerCase().trim()
+      const sev = severityFilter.value
+      const cutoff = last24h.value ? Date.now() - 24 * 3600 * 1000 : 0
 
       filteredAlerts.value = alerts.value.filter((a) => {
         const bc = a.businessContext || {}
         const bi = a.businessImpact || {}
-        const app = (
-          bc.appName ||
-          bi.primaryBusinessApp ||
-          bi.affectedBusinessApps?.[0]?.appName ||
-          ''
-        ).toLowerCase()
+        const app = (bc.appName || bi.primaryBusinessApp || bi.affectedBusinessApps?.[0]?.appName || '').toLowerCase()
         const team = (bc.team || '').toLowerCase()
         const crit = (bc.criticality || '').toLowerCase()
-
-        const matchApp = !appFilter || app.includes(appFilter)
-        const matchTeam = !teamFilter || team.includes(teamFilter)
-        const matchCrit = !critFilter || crit.includes(critFilter)
-
-        return matchApp && matchTeam && matchCrit
+        if (appFilter && !app.includes(appFilter)) return false
+        if (teamFilter && !team.includes(teamFilter)) return false
+        if (critFilter && !crit.includes(critFilter)) return false
+        if (sev) {
+          const sevs = a.type === 'aggregated_alert' && Array.isArray(a.alerts)
+            ? a.alerts.map((c) => c.labels?.severity)
+            : [a.labels?.severity]
+          if (!sevs.some((s) => (s || '').toLowerCase() === sev)) return false
+        }
+        if (q) {
+          const hay = [
+            a.labels?.alertname, a.annotations?.summary, a.fingerprint,
+            ...(a.type === 'aggregated_alert' && Array.isArray(a.alerts)
+              ? a.alerts.flatMap((c) => [c.labels?.alertname, c.annotations?.summary, c.fingerprint])
+              : []),
+          ].filter(Boolean).join(' ').toLowerCase()
+          if (!hay.includes(q)) return false
+        }
+        if (cutoff) {
+          const t = new Date(getAlertStartsAt(a) || 0).getTime()
+          if (!t || t < cutoff) return false
+        }
+        return true
       })
+      saveFilters()
+    }
+
+    const hasAnyFilter = () => !!(
+      businessFilterApp.value || businessFilterTeam.value || businessFilterCriticality.value ||
+      searchTerm.value || severityFilter.value || last24h.value
+    )
+
+    const clearFilters = () => {
+      businessFilterApp.value = ''
+      businessFilterTeam.value = ''
+      businessFilterCriticality.value = ''
+      searchTerm.value = ''
+      severityFilter.value = ''
+      last24h.value = false
+      applyFilters()
     }
 
     return {
@@ -368,125 +434,90 @@ createApp({
       businessFilterTeam,
       businessFilterCriticality,
       filteredAlerts,
-      applyBusinessFilters,
+      searchTerm,
+      severityFilter,
+      last24h,
+      applyFilters,
+      hasAnyFilter,
+      clearFilters,
+      saveFilters,
     }
   },
   methods: {
-    buildBusinessFilterBar() {
-      const filterStyle = {
-        display: 'flex',
-        gap: '12px',
-        padding: '10px 20px',
-        borderBottom: '1px solid var(--border-color)',
-        background: 'var(--surface-inset)',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-      }
-      const labelStyle = {
-        fontSize: '12px',
-        color: 'var(--text-secondary)',
-        fontWeight: 500,
-        whiteSpace: 'nowrap',
-      }
-      const inputStyle = {
-        padding: '4px 8px',
-        border: '1px solid var(--border-color)',
-        borderRadius: '4px',
-        fontSize: '13px',
-        outline: 'none',
-        background: 'var(--surface-card)',
-        minWidth: '120px',
-      }
-      const selectStyle = { ...inputStyle, cursor: 'pointer' }
-      const clearBtnStyle = {
-        padding: '4px 12px',
-        background: 'none',
-        border: '1px solid var(--border-color)',
-        borderRadius: '4px',
-        fontSize: '12px',
-        color: 'var(--text-secondary)',
-        cursor: 'pointer',
-      }
-
-      return h('div', { style: filterStyle }, [
-        h(
-          'span',
-          {
-            style: {
-              fontSize: '12px',
-              fontWeight: 600,
-              color: 'var(--text-primary)',
-              marginRight: '4px',
-            },
-          },
-          '🔍 业务筛选:',
-        ),
-        h('span', { style: labelStyle }, '应用:'),
+    buildFilterBar() {
+      const chip = (label, on, onClick) =>
+        h('button', { type: 'button', class: ['m-chip', on && 'is-on'], onClick }, label)
+      return h('div', { class: 'm-filters' }, [
         h('input', {
+          class: 'm-input',
+          type: 'search',
+          placeholder: '搜索告警名称 / 摘要 / 指纹',
+          value: this.searchTerm,
+          onInput: (e) => {
+            this.searchTerm = e.target.value
+            this.applyFilters()
+          },
+        }),
+        h('select', {
+          class: 'm-select',
+          value: this.severityFilter,
+          onChange: (e) => {
+            this.severityFilter = e.target.value
+            this.applyFilters()
+          },
+        }, [
+          h('option', { value: '' }, '严重级别：全部'),
+          h('option', { value: 'critical' }, 'critical'),
+          h('option', { value: 'warning' }, 'warning'),
+          h('option', { value: 'info' }, 'info'),
+        ]),
+        h('input', {
+          class: 'm-input',
+          style: { minWidth: '120px' },
           type: 'text',
-          placeholder: '输入业务应用名称',
+          placeholder: '业务应用',
           value: this.businessFilterApp,
           onInput: (e) => {
             this.businessFilterApp = e.target.value
-            this.applyBusinessFilters()
+            this.applyFilters()
           },
-          style: inputStyle,
         }),
-        h('span', { style: labelStyle }, '团队:'),
         h('input', {
+          class: 'm-input',
+          style: { minWidth: '100px' },
           type: 'text',
-          placeholder: '输入团队名称',
+          placeholder: '团队',
           value: this.businessFilterTeam,
           onInput: (e) => {
             this.businessFilterTeam = e.target.value
-            this.applyBusinessFilters()
+            this.applyFilters()
           },
-          style: inputStyle,
         }),
-        h('span', { style: labelStyle }, '重要等级:'),
-        h(
-          'select',
-          {
-            value: this.businessFilterCriticality,
-            onChange: (e) => {
-              this.businessFilterCriticality = e.target.value
-              this.applyBusinessFilters()
-            },
-            style: selectStyle,
+        h('select', {
+          class: 'm-select',
+          value: this.businessFilterCriticality,
+          onChange: (e) => {
+            this.businessFilterCriticality = e.target.value
+            this.applyFilters()
           },
-          [
-            h('option', { value: '' }, '全部'),
-            h('option', { value: 'critical' }, '核心'),
-            h('option', { value: 'high' }, '重要'),
-            h('option', { value: 'medium' }, '一般'),
-            h('option', { value: 'low' }, '低'),
-          ],
-        ),
-        h('label', { style: { ...labelStyle, display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: 'pointer' } }, [
-          h('input', {
-            type: 'checkbox',
-            checked: this.showResolved,
-            onChange: (e) => {
-              this.showResolved = e.target.checked
-              this.loadAlerts()
-            },
-          }),
-          '显示已恢复',
+        }, [
+          h('option', { value: '' }, '重要等级：全部'),
+          h('option', { value: 'critical' }, '核心'),
+          h('option', { value: 'high' }, '重要'),
+          h('option', { value: 'medium' }, '一般'),
+          h('option', { value: 'low' }, '低'),
         ]),
-        this.businessFilterApp || this.businessFilterTeam || this.businessFilterCriticality
-          ? h(
-              'button',
-              {
-                onClick: () => {
-                  this.businessFilterApp = ''
-                  this.businessFilterTeam = ''
-                  this.businessFilterCriticality = ''
-                  this.applyBusinessFilters()
-                },
-                style: clearBtnStyle,
-              },
-              '清除筛选',
-            )
+        chip('显示已恢复', this.showResolved, () => {
+          this.showResolved = !this.showResolved
+          this.saveFilters()
+          this.loadAlerts()
+        }),
+        chip('近 24h', this.last24h, () => {
+          this.last24h = !this.last24h
+          this.applyFilters()
+        }),
+        this.hasAnyFilter()
+          ? h(MBtn, { size: 'sm', variant: 'text', onClick: this.clearFilters }, () => '清除筛选')
           : null,
       ])
     },
@@ -1690,12 +1721,8 @@ createApp({
     },
   },
   render() {
-    const hasBusinessFilters = !!(
-      this.businessFilterApp ||
-      this.businessFilterTeam ||
-      this.businessFilterCriticality
-    )
-    const rawAlerts = hasBusinessFilters ? this.filteredAlerts : this.alerts
+    const hasFilters = this.hasAnyFilter()
+    const rawAlerts = hasFilters ? this.filteredAlerts : this.alerts
     // 按开始时间倒序（最新告警在最前）
     const sourceAlerts = [...rawAlerts].sort(
       (x, y) => new Date(getAlertStartsAt(y) || 0).getTime() - new Date(getAlertStartsAt(x) || 0).getTime(),
@@ -1926,24 +1953,19 @@ createApp({
     }
 
     if (rows.length === 0 && !this.loading) {
-      const hasFilters =
-        this.businessFilterApp || this.businessFilterTeam || this.businessFilterCriticality
-      const msg = hasFilters ? '没有匹配的告警，请调整筛选条件' : '暂无活跃告警'
       rows.push(
         h('tr', [
-          h(
-            'td',
-            {
-              colspan: 7,
-              style: {
-                padding: '32px',
-                textAlign: 'center',
-                color: 'var(--text-secondary)',
-                fontSize: '14px',
-              },
-            },
-            msg,
-          ),
+          h('td', { colspan: 7, style: { padding: 0 } }, [
+            h(EmptyState, {
+              icon: 'alert',
+              title: this.hasAnyFilter() ? '没有匹配的告警' : '暂无活跃告警',
+              desc: this.hasAnyFilter()
+                ? '试试清除筛选条件，或切换「显示已恢复」'
+                : '集群当前没有触发中的告警',
+            }, this.hasAnyFilter()
+              ? () => h(MBtn, { size: 'sm', onClick: this.clearFilters }, () => '清除筛选')
+              : null),
+          ]),
         ]),
       )
     }
@@ -1972,20 +1994,15 @@ createApp({
       h('div', { class: 'container' }, [
         h('div', { class: 'dashboard-header' }, '告警管理'),
         this.loading
-          ? h(
-              'div',
-              {
-                class: 'card',
-                style: { textAlign: 'center', padding: '32px', color: 'var(--text-secondary)' },
-              },
-              '加载中...',
-            )
+          ? h('div', { class: 'card' }, [h(Skeleton, { kind: 'table', rows: 6 })])
           : this.error
-            ? h(
-                'div',
-                { class: 'card', style: { color: 'var(--error-color)' } },
-                '获取失败: ' + this.error,
-              )
+            ? h('div', { class: 'card' }, [
+                h(EmptyState, {
+                  icon: 'error',
+                  title: '告警加载失败',
+                  desc: this.error,
+                }, () => h(MBtn, { size: 'sm', icon: 'refresh', onClick: this.loadAlerts }, () => '重试')),
+              ])
             : h('div', { class: 'card', style: { padding: 0, overflow: 'hidden' } }, [
                 h(
                   'div',
@@ -1999,12 +2016,12 @@ createApp({
                   },
                   [
                     alertCountLabel(rawAlerts, this.showResolved),
-                    hasBusinessFilters
+                    hasFilters
                       ? '（筛选自 ' + this.alerts.length + ' 条）'
                       : '',
                   ],
                 ),
-                this.buildBusinessFilterBar(),
+                this.buildFilterBar(),
                 h(
                   'table',
                   { class: 'm-info-tbl', style: { tableLayout: 'auto' } },

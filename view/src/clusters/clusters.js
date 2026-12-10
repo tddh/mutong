@@ -1,6 +1,6 @@
 import { createApp, ref, h, onMounted, onUnmounted } from 'vue'
 import { NavBar } from '../components/SharedComponents.js'
-import { PageHeader, Panel, StatCard, StatusBadge, MBtn } from '../components/primitives.js'
+import { PageHeader, Panel, StatCard, StatusBadge, MBtn, EmptyState } from '../components/primitives.js'
 import { DataTable } from '../components/DataTable.js'
 import { MModal } from '../components/overlays.js'
 import { toast } from '../components/toast.js'
@@ -176,8 +176,14 @@ createApp({
               rows: all,
               keyOf: 'name',
               loading: this.loading,
-              emptyTitle: '暂无集群数据',
-              emptyDesc: '在 config.core.yaml 的 clusters[] 中声明集群后重启服务',
+            }, {
+              // 空态给场景化图标与说明；无筛选条件，故不需要「清除筛选」
+              empty: () =>
+                h(EmptyState, {
+                  icon: 'cluster',
+                  title: '暂无集群数据',
+                  desc: '在 config.core.yaml 的 clusters[] 中声明集群后重启服务',
+                }),
             }),
         }),
         h(MModal, {
@@ -212,7 +218,14 @@ createApp({
                         )
                       : null,
                   ]
-                : h('p', { class: 'm-modal-error' }, '获取统计信息失败'),
+                : h('div', { class: 'm-modal-error' }, [
+                    h('p', null, '获取统计信息失败'),
+                    h(
+                      MBtn,
+                      { size: 'sm', style: 'margin-top:var(--sp-3);', onClick: () => this.viewStats(sm.name) },
+                      () => '重试',
+                    ),
+                  ]),
         }),
       ]),
     ])

@@ -24,7 +24,13 @@
           <option value="/bin/zsh">zsh</option>
         </select>
         <button id="connectBtn">Connect</button>
-        <span class="status" id="status">disconnected</span>
+        <!-- 一行多段状态栏：连接态 | 实时行列 | 当前 shell | 编码 -->
+        <div class="terminal-statusbar">
+          <span class="status" id="status" data-state="disconnected">disconnected</span>
+          <span id="termDims">80×24</span>
+          <span id="termShell">sh</span>
+          <span>UTF-8</span>
+        </div>
       </div>
       <div id="terminal"></div>
     </div>

@@ -144,6 +144,21 @@
                         <span style="cursor: pointer; margin-left: 4px;" title="返回全图" @click="selectedNode = null; handleReset();">×</span>
                     </div>
                 </div>
+                <!-- 图例：色块与 canvas 节点同源取色（getKindColor），随视图/主题切换刷新 -->
+                <div v-if="legendItems.length > 0" class="topo-legend" :class="{ collapsed: legendCollapsed }">
+                    <button class="topo-legend-header" @click="legendCollapsed = !legendCollapsed" :title="legendCollapsed ? '展开图例' : '收起图例'">
+                        <span class="topo-legend-title">图例</span>
+                        <span class="topo-legend-count">{{ legendItems.length }}</span>
+                        <span class="topo-legend-chevron">{{ legendCollapsed ? '▴' : '▾' }}</span>
+                    </button>
+                    <div v-show="!legendCollapsed" class="topo-legend-body">
+                        <div v-for="item in legendItems" :key="item.kind" class="topo-legend-item" :title="item.kind + ' × ' + item.count">
+                            <span class="topo-legend-dot" :style="{ background: item.color }"></span>
+                            <span class="topo-legend-name">{{ item.kind }}</span>
+                            <span class="topo-legend-num">{{ item.count }}</span>
+                        </div>
+                    </div>
+                </div>
                 <div v-if="loading" class="no-data" style="z-index:5;pointer-events:auto;">
                     <div class="no-data-icon">⏳</div>
                     <div>加载中...</div>

@@ -1,5 +1,6 @@
 import { ref, onMounted, onUnmounted, computed, h, createApp } from 'vue'
 import { NavBar } from './components/SharedComponents.js'
+import { Skeleton, EmptyState, MBtn } from './components/primitives.js'
 import './styles/common.css'
 import './resource-table.css'
 
@@ -197,6 +198,13 @@ createApp({
       return sortOrder.value === 'asc' ? '↑' : '↓'
     }
 
+    const clearFilters = () => {
+      namespaceFilter.value = 'all'
+      kindFilter.value = 'all'
+      searchTerm.value = ''
+      applyFilter()
+    }
+
     onMounted(() => {
       fetchMetadata()
       fetchResources()
@@ -230,6 +238,7 @@ createApp({
       fetchResources,
       renderLabels,
       totalCount,
+      clearFilters,
     }
   },
   render() {
@@ -353,13 +362,18 @@ createApp({
       return h('tr', { key: r.uid }, cells)
     })
     if (!rows.length && !s.loading) {
+      const hasFilters = s.namespaceFilter !== 'all' || s.kindFilter !== 'all' || s.searchTerm
       rows.push(
         h('tr', [
-          h(
-            'td',
-            { colspan: 8, style: 'text-align:center;padding:60px;color:var(--text-muted);' },
-            '没有找到匹配的资源',
-          ),
+          h('td', { colspan: 8, style: 'padding:0;' }, [
+            h(EmptyState, {
+              icon: 'table',
+              title: hasFilters ? '当前筛选条件下没有资源' : '暂无资源数据',
+              desc: hasFilters ? '试试清除命名空间/类型过滤，或换个搜索词' : '集群资源列表为空',
+            }, hasFilters
+              ? () => h(MBtn, { size: 'sm', onClick: s.clearFilters }, () => '清除筛选')
+              : null),
+          ]),
         ]),
       )
     }
@@ -372,9 +386,12 @@ createApp({
     )
 
     const content = s.loading
-      ? h('div', { class: 'card' }, '加载中...')
+      ? h('div', { class: 'card' }, [h(Skeleton, { kind: 'table', rows: 8 })])
       : s.error
-        ? h('div', { class: 'card', style: 'color:var(--error-color)' }, '错误: ' + s.error)
+        ? h('div', { class: 'card' }, [
+            h(EmptyState, { icon: 'error', title: '资源加载失败', desc: s.error },
+              () => h(MBtn, { size: 'sm', icon: 'refresh', onClick: s.fetchResources }, () => '重试')),
+          ])
         : h('div', [
             h('div', { style: 'overflow-x:auto;' }, [
               h(
@@ -452,83 +469,43 @@ createApp({
               { style: 'font-size:24px;color:var(--text-primary);margin-bottom:16px;' },
               'Kubernetes资源表格',
             ),
-            h(
-              'div',
-              {
-                style:
-                  'display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px;',
-              },
-              [
-                h('div', { style: 'display:flex;flex-direction:column;gap:4px;' }, [
-                  h('label', { style: 'font-size:14px;color:var(--text-secondary);font-weight:500;' }, '命名空间'),
-                  h(
-                    'select',
-                    {
-                      value: s.namespaceFilter,
-                      onChange: (e) => {
-                        s.namespaceFilter = e.target.value
-                        s.debouncedApplyFilter()
-                      },
-                      style:
-                        'padding:8px 12px;border:1px solid var(--border-strong);border-radius:4px;font-size:14px;min-width:150px;background:var(--surface-card);color:var(--text-primary);',
-                    },
-                    nsOpts,
-                  ),
-                ]),
-                h('div', { style: 'display:flex;flex-direction:column;gap:4px;' }, [
-                  h('label', { style: 'font-size:14px;color:var(--text-secondary);font-weight:500;' }, '资源类型'),
-                  h(
-                    'select',
-                    {
-                      value: s.kindFilter,
-                      onChange: (e) => {
-                        s.kindFilter = e.target.value
-                        s.debouncedApplyFilter()
-                      },
-                      style:
-                        'padding:8px 12px;border:1px solid var(--border-strong);border-radius:4px;font-size:14px;min-width:150px;background:var(--surface-card);color:var(--text-primary);',
-                    },
-                    kindOpts,
-                  ),
-                ]),
-                h('div', { style: 'display:flex;flex-direction:column;gap:4px;' }, [
-                  h('label', { style: 'font-size:14px;color:var(--text-secondary);font-weight:500;' }, '搜索'),
-                  h('input', {
-                    type: 'text',
-                    value: s.searchTerm,
-                    onInput: (e) => {
-                      s.searchTerm = e.target.value
-                    },
-                    onKeydown: (e) => {
-                      if (e.key === 'Enter') s.applyFilter()
-                    },
-                    placeholder: '输入资源名称...',
-                    style:
-                      'padding:8px 12px;border:1px solid var(--border-strong);border-radius:4px;font-size:14px;min-width:150px;background:var(--surface-card);color:var(--text-primary);',
-                  }),
-                ]),
-                h('div', { style: 'display:flex;gap:8px;' }, [
-                  h(
-                    'button',
-                    {
-                      style:
-                        'padding:8px 16px;border:none;border-radius:4px;font-size:14px;cursor:pointer;background:var(--accent);color:var(--accent-on);',
-                      onClick: s.applyFilter,
-                    },
-                    '应用过滤',
-                  ),
-                  h(
-                    'button',
-                    {
-                      style:
-                        'padding:8px 16px;border:none;border-radius:4px;font-size:14px;cursor:pointer;background:var(--st-success-fg);color:var(--text-inverse);',
-                      onClick: s.fetchResources,
-                    },
-                    '刷新数据',
-                  ),
-                ]),
-              ],
-            ),
+            h('div', { class: 'm-filters' }, [
+              h('span', { class: 'm-filters-label' }, '命名空间'),
+              h('select', {
+                class: 'm-select',
+                value: s.namespaceFilter,
+                onChange: (e) => {
+                  s.namespaceFilter = e.target.value
+                  s.debouncedApplyFilter()
+                },
+              }, nsOpts),
+              h('span', { class: 'm-filters-label' }, '资源类型'),
+              h('select', {
+                class: 'm-select',
+                value: s.kindFilter,
+                onChange: (e) => {
+                  s.kindFilter = e.target.value
+                  s.debouncedApplyFilter()
+                },
+              }, kindOpts),
+              h('input', {
+                class: 'm-input',
+                type: 'search',
+                value: s.searchTerm,
+                onInput: (e) => {
+                  s.searchTerm = e.target.value
+                },
+                onKeydown: (e) => {
+                  if (e.key === 'Enter') s.applyFilter()
+                },
+                placeholder: '搜索资源名称...',
+              }),
+              h(MBtn, { variant: 'primary', size: 'sm', onClick: s.applyFilter }, () => '应用过滤'),
+              h(MBtn, { size: 'sm', icon: 'refresh', onClick: s.fetchResources }, () => '刷新数据'),
+              s.namespaceFilter !== 'all' || s.kindFilter !== 'all' || s.searchTerm
+                ? h(MBtn, { variant: 'text', size: 'sm', onClick: s.clearFilters }, () => '清除筛选')
+                : null,
+            ]),
           ],
         ),
         h('div', { style: 'padding:20px;' }, [content]),

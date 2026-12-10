@@ -52,11 +52,35 @@ body {
 .terminal-toolbar button:hover {
   background: var(--accent-hover);
 }
-.status {
+/* 状态栏一行多段：连接态 | cols×rows | shell | UTF-8，靠右对齐 */
+.terminal-statusbar {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   padding-right: 8px;
   font-family: monospace;
+  font-size: 12px;
   color: var(--text-muted);
+  white-space: nowrap;
+}
+/* 段间竖分隔线走边框 token */
+.terminal-statusbar > span + span {
+  border-left: 1px solid var(--border-default);
+  padding-left: 12px;
+}
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* 连接态圆点：颜色继承 .status 的 dataset.state 着色通道 */
+.status::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
 }
 .status[data-state='connected'] {
   color: var(--st-success-fg);

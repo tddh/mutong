@@ -1,6 +1,6 @@
 import { createApp, ref, h, onMounted, onUnmounted, getCurrentInstance } from 'vue'
 import { NavBar } from '../components/SharedComponents.js'
-import { StatusBadge } from '../components/primitives.js'
+import { StatusBadge, Skeleton, EmptyState, MBtn } from '../components/primitives.js'
 import { API } from '../utils/api.js'
 import { onThemeChange } from '../styles/theme.js'
 import { renderTopoGraph, renderCausalGraph, destroyGraph } from '../utils/topo-graph.js'
@@ -26,6 +26,31 @@ function formatTime(ts) {
 function severityBadge(severity, text) {
   const s = SEV_TONES[(severity || '').toLowerCase()] || 'pending'
   return h(StatusBadge, { sev: s, text: text || severity || '—' })
+}
+
+// 已指派 = owner 非空（纯空白不算），供改进项表格/看板两处标题徽标共用同一口径
+function assignedCount(items) {
+  return (items || []).filter((i) => i.owner && i.owner.trim()).length
+}
+
+// 标题右侧的「N 条已指派」计数徽标；N=0 时同样显示，两处渲染点口径一致
+function assignedBadge(items) {
+  return h(
+    'span',
+    {
+      style: {
+        fontSize: '12px',
+        fontWeight: 500,
+        color: 'var(--text-secondary)',
+        background: 'var(--surface-raised)',
+        border: '1px solid var(--border-default)',
+        borderRadius: '10px',
+        padding: '1px 8px',
+        whiteSpace: 'nowrap',
+      },
+    },
+    assignedCount(items) + ' 条已指派',
+  )
 }
 
 function sectionBlock(title, content) {
@@ -310,7 +335,7 @@ function actionItemRow(item, idx) {
     h(
       'td',
       { style: { padding: '10px 12px', fontSize: '13px', color: 'var(--text-secondary)' } },
-      item.owner || '-',
+      (item.owner && item.owner.trim()) || '-',
     ),
     h(
       'td',
@@ -1270,7 +1295,7 @@ createApp({
         const actionRows = r.action_items.map((item, idx) => actionItemRow(item, idx))
         sections.push(
           sectionBlock(
-            '🎯 改进项',
+            ['🎯 改进项', assignedBadge(r.action_items)],
             h(
               'div',
               {
@@ -2321,7 +2346,7 @@ createApp({
           })
           sections.push(
             sectionBlock(
-              '🎯 改进项看板',
+              ['🎯 改进项看板', assignedBadge(r.action_items)],
               h(
                 'div',
                 {
@@ -2339,7 +2364,7 @@ createApp({
       } else {
         sections.push(
           sectionBlock(
-            '🎯 改进项看板',
+            ['🎯 改进项看板', assignedBadge(r.action_items)],
             h(
               'div',
               {
@@ -2497,13 +2522,16 @@ createApp({
           ),
         ]),
 
-        // 错误提示
+        // 错误提示：提示文案 + 「重试」回调对应取数函数（生成失败重试生成，其余重试分析）
         this.error
           ? h(
               'div',
               {
                 class: 'card',
                 style: {
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '12px',
                   padding: '16px 20px',
                   marginBottom: '20px',
                   background: 'var(--st-danger-bg)',
@@ -2513,22 +2541,52 @@ createApp({
                   fontSize: '14px',
                 },
               },
-              [h('span', { style: { fontWeight: 600, marginRight: '8px' } }, '⚠️'), this.error],
+              [
+                h('span', { style: { fontWeight: 600 } }, '⚠️'),
+                h('span', { style: { flex: 1 } }, this.error),
+                this.fingerprint.trim()
+                  ? h(
+                      MBtn,
+                      {
+                        variant: 'danger',
+                        size: 'sm',
+                        icon: 'refresh',
+                        onClick: this.error.startsWith('生成复盘报告失败')
+                          ? this.generatePostmortem
+                          : this.loadAnalysis,
+                      },
+                      { default: () => '重试' },
+                    )
+                  : null,
+              ],
             )
           : null,
 
-        // 加载状态
+        // 加载状态：骨架屏替代原「加载中」文字卡
         this.loading
           ? h(
               'div',
-              {
-                class: 'card',
-                style: { textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' },
-              },
-              [
-                h('div', { style: { fontSize: '28px', marginBottom: '8px' } }, '⏳'),
-                h('div', { style: { fontSize: '14px' } }, '正在加载分析数据...'),
-              ],
+              { class: 'card', style: { padding: '24px', marginBottom: '20px' } },
+              h(Skeleton, { kind: 'text', rows: 4 }),
+            )
+          : null,
+
+        // 空态：查询成功但该指纹下无时间线/因果链数据（错误与加载中不叠加显示）
+        !this.loading &&
+        !this.error &&
+        !this.generating &&
+        this.fingerprint.trim() &&
+        this.timeline.length === 0 &&
+        !this.causalChain &&
+        !this.postmortem
+          ? h(
+              'div',
+              { class: 'card', style: { marginBottom: '20px' } },
+              h(EmptyState, {
+                icon: 'history',
+                title: '暂无复盘数据',
+                desc: '该告警指纹下还没有事件时间线与因果链数据。请先在告警页触发一次 AI 诊断沉淀数据，或核对指纹后重新分析；有数据后可点击「生成复盘报告」产出完整复盘。',
+              }),
             )
           : null,
 
@@ -2648,18 +2706,12 @@ createApp({
             ])
           : null,
 
-        // Postmortem 报告
+        // 报告生成中：骨架屏替代原「生成中」文字卡
         this.generating
           ? h(
               'div',
-              {
-                class: 'card',
-                style: { textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' },
-              },
-              [
-                h('div', { style: { fontSize: '28px', marginBottom: '8px' } }, '📝'),
-                h('div', { style: { fontSize: '14px' } }, '正在生成复盘报告...'),
-              ],
+              { class: 'card', style: { padding: '24px' } },
+              h(Skeleton, { kind: 'text', rows: 4 }),
             )
           : null,
 

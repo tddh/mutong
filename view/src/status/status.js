@@ -1,6 +1,6 @@
 import { createApp, ref, onMounted, onUnmounted, h } from 'vue'
 import { NavBar } from '../components/SharedComponents.js'
-import { PageHeader, Panel, StatusBadge, Skeleton } from '../components/primitives.js'
+import { PageHeader, Panel, StatusBadge, EmptyState, MBtn } from '../components/primitives.js'
 import { API } from '../utils/api.js'
 import '../styles/common.css'
 
@@ -50,7 +50,7 @@ createApp({
     })
     onUnmounted(() => clearInterval(timer))
 
-    return { diagnosis, suppression, systemStatus, executor, loading, lastUpdated, errors }
+    return { diagnosis, suppression, systemStatus, executor, loading, lastUpdated, errors, fetchData }
   },
   render() {
     const diag = this.diagnosis?.llm || {}
@@ -77,6 +77,15 @@ createApp({
     const total = stats.totalDiagnoses ?? 0
     const llmPct = total > 0 ? ((stats.llmCalls ?? 0) / total) * 100 : 0
     const rulePct = total > 0 ? ((stats.ruleOnlyCalls ?? 0) / total) * 100 : 0
+
+    // 空态：接口都成功但各子系统尚未产出任何状态数据（如刚初始化返回空对象）。
+    // 接口失败走 errors 横幅，不在此列；有任一真实数据则照常渲染面板。
+    const payloads = [this.diagnosis, this.suppression, this.systemStatus, this.executor]
+    const noData =
+      !this.loading &&
+      this.errors.length === 0 &&
+      payloads.some((p) => p != null) &&
+      payloads.every((p) => p == null || Object.keys(p).length === 0)
 
     const cards = [
       h(Panel, { title: 'LLM 诊断服务' }, {
@@ -197,11 +206,30 @@ createApp({
           desc: this.lastUpdated ? `每 30 秒自动刷新 · 更新于 ${this.lastUpdated}` : '正在加载…',
         }),
         this.errors.length > 0
-          ? h('div', { class: 'error-banner' }, `以下服务数据获取失败：${this.errors.join('、')}`)
+          ? h('div', { class: 'error-banner' }, [
+              h('span', null, `以下服务数据获取失败：${this.errors.join('、')}`),
+              h(MBtn, { size: 'sm', onClick: this.fetchData }, () => '重试'),
+            ])
           : null,
         this.loading
           ? h(Panel, { title: '系统状态', loading: true }, { default: () => null })
-          : h('div', { class: 'm-grid-2' }, cards),
+          : noData
+            ? h(Panel, null, {
+                default: () =>
+                  h(
+                    EmptyState,
+                    {
+                      icon: 'status',
+                      title: '无状态数据',
+                      desc: '服务已响应但尚未返回任何状态数据，请确认各子系统完成初始化',
+                    },
+                    {
+                      default: () =>
+                        h(MBtn, { icon: 'refresh', onClick: this.fetchData }, () => '刷新'),
+                    },
+                  ),
+              })
+            : h('div', { class: 'm-grid-2' }, cards),
       ]),
     ])
   },

@@ -133,6 +133,8 @@ async function init() {
     const rows = Math.max(10, Math.floor(host.clientHeight / 18))
     term.resize(cols, rows)
     resizeSender(cols, rows)
+    // 状态栏行列数随 fit 实时刷新（首屏与 window resize 共用此路径）
+    updateDims(cols, rows)
   }
   requestAnimationFrame(fit)
   term.writeln('\x1b[32mWeb Terminal Ready\x1b[0m')
@@ -151,6 +153,11 @@ async function init() {
 
   window.addEventListener('resize', fit)
   removeResizeListener = () => window.removeEventListener('resize', fit)
+
+  // 状态栏 shell 段跟随下拉选择（切换后重连即用该 shell）
+  const shellSel = document.getElementById('shellSelect')
+  shellSel.addEventListener('change', updateShell)
+  updateShell()
 }
 
 async function refreshPods() {
@@ -213,6 +220,17 @@ function setStatus(state, text) {
   const status = document.getElementById('status')
   status.dataset.state = state
   status.textContent = text
+}
+
+/* 状态栏辅助段：行列数与当前 shell；连接态仍走 setStatus 的 dataset.state 着色 */
+function updateDims(cols, rows) {
+  document.getElementById('termDims').textContent = `${cols}×${rows}`
+}
+
+function updateShell() {
+  const sel = document.getElementById('shellSelect')
+  // 显示友好名（sh/bash），取选项文本而非路径
+  document.getElementById('termShell').textContent = sel.selectedOptions[0]?.text || sel.value
 }
 
 function connect() {

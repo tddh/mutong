@@ -310,6 +310,69 @@
   }
 }
 
+/* ---------- 筛选条（告警/资源表格等共用） ---------- */
+:where(.m-filters) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--border-default);
+  background: var(--surface-inset);
+}
+:where(.m-filters-label) {
+  font-size: var(--fs-200);
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+:where(.m-input),
+:where(.m-select) {
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-2);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: var(--fs-300);
+  font-family: inherit;
+  outline: none;
+}
+:where(.m-input:focus),
+:where(.m-select:focus) {
+  border-color: var(--border-focus);
+}
+:where(.m-input) {
+  min-width: 180px;
+}
+:where(.m-select) {
+  cursor: pointer;
+}
+:where(.m-chip) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 2px var(--sp-2);
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: var(--fs-200);
+  cursor: pointer;
+  user-select: none;
+  transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+:where(.m-chip:hover) {
+  border-color: var(--accent-subtle-bd);
+  color: var(--text-primary);
+}
+:where(.m-chip.is-on) {
+  background: var(--accent-subtle-bg);
+  border-color: var(--accent-subtle-bd);
+  color: var(--accent);
+  font-weight: 500;
+}
+
 /* ---------- 表格 ---------- */
 :where(.m-tbl-wrap) {
   overflow-x: auto;

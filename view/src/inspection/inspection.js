@@ -2,6 +2,8 @@ import { createApp, ref, onMounted, h } from 'vue'
 import { NavBar } from '../components/SharedComponents.js'
 import { API } from '../utils/api.js'
 import '../styles/common.css'
+import { EmptyState, MBtn, Skeleton } from '../components/primitives.js'
+import { toast } from '../components/toast.js'
 
 const SEVERITY_COLORS = { critical: 'var(--sev-critical-fg)', warning: 'var(--sev-warning-fg)', info: 'var(--sev-info-fg)' }
 const SEVERITY_BG = { critical: 'var(--sev-critical-bg)', warning: 'var(--sev-warning-bg)', info: 'var(--sev-info-bg)' }
@@ -42,13 +44,20 @@ createApp({
     const report = ref(null)
     const loading = ref(true)
     const running = ref(false)
+    const error = ref('')
 
     const loadReport = async () => {
       loading.value = true
+      error.value = ''
       try {
         report.value = await API.inspection.report()
-      } catch {
+      } catch (e) {
         report.value = null
+        // 后端尚无报告时返回 404（no report available），属于空态而非故障
+        const msg = e?.message || ''
+        if (!/no report available|404/.test(msg)) {
+          error.value = `获取巡检报告失败：${msg || '未知错误'}`
+        }
       } finally {
         loading.value = false
       }
@@ -59,13 +68,15 @@ createApp({
       try {
         await API.inspection.execute()
         setTimeout(loadReport, 2000)
+      } catch (e) {
+        toast.error(`发起巡检失败：${e?.message || '未知错误'}`)
       } finally {
         running.value = false
       }
     }
 
     onMounted(loadReport)
-    return { report, loading, running, runInspection }
+    return { report, loading, running, error, runInspection, loadReport }
   },
   render() {
     const issues = this.report?.issues || []
@@ -131,35 +142,67 @@ createApp({
             ),
           ],
         ),
+        this.error
+          ? h('div', { class: 'error-banner' }, [
+              h('span', null, this.error),
+              h(MBtn, { size: 'sm', onClick: this.loadReport }, () => '重试'),
+            ])
+          : null,
         this.loading
-          ? h('div', { class: 'card' }, '加载报告...')
-          : this.report
-            ? h(
-                'div',
-                {
-                  class: 'card',
-                  style: 'margin-top:20px;padding:20px;border-left:4px solid var(--primary-color);',
-                },
-                [
-                  h('h3', null, '最近巡检报告'),
-                  h('p', null, `报告 ID: ${this.report.id}`),
-                  h('p', null, `生成时间: ${new Date(this.report.generatedAt).toLocaleString()}`),
-                  h('div', { style: 'margin-top:12px;' }, [
-                    h(
-                      'span',
-                      { style: 'color: var(--error-color)' },
-                      `Critical: ${this.report.summary?.critical || 0}`,
-                    ),
-                    h(
-                      'span',
-                      { style: 'color: var(--warning-color); margin-left: 16px;' },
-                      `Warning: ${this.report.summary?.warning || 0}`,
-                    ),
-                  ]),
-                  issueTable,
-                ],
-              )
-            : h('div', { class: 'card', style: 'text-align:center;color:var(--text-secondary);' }, '暂无巡检报告'),
+          ? h('div', { class: 'card', style: 'margin-top:20px;padding:20px;' }, [
+              h(Skeleton, { rows: 3, kind: 'card' }),
+            ])
+          : this.error
+            ? null
+            : this.report
+              ? h(
+                  'div',
+                  {
+                    class: 'card',
+                    style: 'margin-top:20px;padding:20px;border-left:4px solid var(--primary-color);',
+                  },
+                  [
+                    h('h3', null, '最近巡检报告'),
+                    h('p', null, `报告 ID: ${this.report.id}`),
+                    h('p', null, `生成时间: ${new Date(this.report.generatedAt).toLocaleString()}`),
+                    h('div', { style: 'margin-top:12px;' }, [
+                      h(
+                        'span',
+                        { style: 'color: var(--error-color)' },
+                        `Critical: ${this.report.summary?.critical || 0}`,
+                      ),
+                      h(
+                        'span',
+                        { style: 'color: var(--warning-color); margin-left: 16px;' },
+                        `Warning: ${this.report.summary?.warning || 0}`,
+                      ),
+                    ]),
+                    issueTable,
+                  ],
+                )
+              : h('div', { class: 'card', style: 'margin-top:20px;' }, [
+                  h(
+                    EmptyState,
+                    {
+                      icon: 'inspect',
+                      title: '还没有巡检记录',
+                      desc: '先发起一次巡检，生成首份报告后这里会展示最近结果',
+                    },
+                    {
+                      default: () =>
+                        h(
+                          MBtn,
+                          {
+                            variant: 'primary',
+                            icon: 'inspect',
+                            loading: this.running,
+                            onClick: this.runInspection,
+                          },
+                          () => (this.running ? '执行中...' : '立即执行巡检'),
+                        ),
+                    },
+                  ),
+                ]),
       ]),
     ])
   },

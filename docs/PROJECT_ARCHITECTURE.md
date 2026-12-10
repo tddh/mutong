@@ -67,10 +67,10 @@
 | `config/` | 配置加载 + 基础设施装配 + 适配器 | `config_base.go`（`Config` 结构体）、`config.go`（加载/初始化/默认值）、`adapters.go`、`sanitizer_config.go`、`hpa_templates.json` |
 | `configs/` | 运行时 YAML（`config.*.yaml` + `.example` 模板） | 见 §5；子目录 `profiles/`、`prompts/`、`rules/inspection/`、`casbin_model.conf` |
 | `pkg/` | 可复用基础库 | `ngql/sanitizer.go`、`safe/safe.go` |
-| `view/` | 前端（Vue 3 ESM + Vite 多页，无 SFC） | `src/components/nav.config.js`（导航单一真源）、`vite.config.js`（17 个 HTML 入口） |
+| `view/` | 前端（Vue 3 ESM + Vite 多页，无 SFC）；B 风格暗色运维台，左侧边栏导航 | `src/components/nav.config.js`（导航单一真源）、`src/styles/`（tokens 原始层 + theme.light/dark 语义层 + components 组件层）、`src/styles/theme.js`（canvas/G6/xterm 唯一取色通道）、`vite.config.js`（17 个 HTML 入口 + 默认暗色引导脚本） |
 | `scripts/` | 运维脚本 | `schema.ngql`（Nebula DDL）、`init_postgres.sh`、`init_es_template.sh`、`update_nebula.sh`、`smoke_test.sh` |
 | `deploy/` | 部署配套 | Beyla / OTel Collector Helm values、`entrypoint.sh`、`Dockerfile`、`grafana/mutong-dashboard.json`（Mutong 自身监控看板，uid `mutong-self`） |
-| `docs/` | 设计与规划文档 | 本文、`ngql.md`、`mutongctl-usage.md`、`TODO.md`、`remediation-plan.md`、`business-topology-plan.md`、`external-search-plan.md`、`graph-first-remediation-plan.md`（读图写 API 修复工具链）、`openviking-shared-memory-plan.md`（OpenViking 记忆单向共享）、`evolution.md` |
+| `docs/` | 设计与规划文档 | 本文、`ngql.md`、`mutongctl-usage.md`、`TODO.md`、`remediation-plan.md`、`business-topology-plan.md`、`external-search-plan.md`、`graph-first-remediation-plan.md`（读图写 API 修复工具链）、`openviking-shared-memory-plan.md`（OpenViking 记忆单向共享）、`ui-style-b-migration-plan.md`（B 风格迁移与 token 规格）、`evolution.md` |
 
 ---
 
@@ -347,6 +347,8 @@ client-go SharedInformerFactory（dynamic informer，全命名空间，resync �
 | 诊断会话 Redis TTL / 结果缓存 TTL | 30min / 15min | `main.go` |
 | 终端会话并发上限 / 清理 | 100 / 每 5min 清理超 30min 会话 | `terminal_controller.go`、`main.go` |
 | 巡检 command 插件白名单目录 | `/etc/mutong/plugins`（`inspection.pluginDir` 可覆盖） | `services/inspection/yaml_engine.go` |
+
+> 加载路径约束：`loadConfigDir`（`-c configs` 目录模式）用 yaml.v3 合并 `config.*.yaml`，结构体字段必须带 `yaml` tag 才能读到；2026-12-09 前 `ServerConfig` 只有 `mapstructure` tag，导致 server 段所有键（含 `rateLimitPerSec`、`enableSwagger`）被静默忽略、恒用上表默认值，现已补 tag 修复并有回归测试 `TestLoadConfigDirServerKeys`。单文件模式 `loadConfigFile` 走 viper/mapstructure，不受此约束。
 
 ---
 

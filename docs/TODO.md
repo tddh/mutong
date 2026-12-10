@@ -142,7 +142,9 @@
 
 ### 已落地：三个菜单入口暂时隐藏（实现方式已改为数据驱动）
 
-**当前实现**：导航单一真源是 `view/src/components/nav.config.js`，导出 `NAV_ITEMS`（12 个可见入口：8 个 `group: 'primary'` + 4 个 `group: 'more'` 收进「更多」菜单）与 `NAV_HIDDEN`（日志 / 监控 / 追踪 3 项，每项带 `href`/`label`/`source`/`reason`）。**页面代码全部保留**（`src/monitoring/`、`src/logs/`、`src/trace/`），只收菜单入口。恢复方式：把该项移回 `NAV_ITEMS` 并指定 `group`，无需改任何模板。
+**当前实现**：导航单一真源是 `view/src/components/nav.config.js`，导出 `NAV_ITEMS`（12 个可见入口：8 个 `group: 'primary'` + 4 个 `group: 'more'`）与 `NAV_HIDDEN`（日志 / 监控 / 追踪 3 项，每项带 `href`/`label`/`source`/`reason`）。**页面代码全部保留**（`src/monitoring/`、`src/logs/`、`src/trace/`），只收菜单入口。恢复方式：把该项移回 `NAV_ITEMS` 并指定 `group`，无需改任何模板。
+
+**导航形态（2026-12-09 B 风格迁移后）**：左侧边栏，12 个入口按 `group` 分两组直显（主入口 + 「更多」次级组），原顶部横栏的「更多」下拉已删除。窄屏 ≤900px 由 CSS 退回顶部横栏。隐藏项机制与数据驱动方式不变。
 
 > **历史实现已废弃**：早期靠在 `SharedComponents.js` 的 NavBar 模板里把三个 `<a>` 包进跨三行注释块、标记 `[暂时隐藏-勿删]` 来隐藏。该标记现已不存在（`grep -rn "\[暂时隐藏-勿删\]" view/` 无结果）。废弃原因：注释在开发模式保留、生产构建 `comments:false` 丢弃，隐藏行为在两种模式下不一致。
 
@@ -212,6 +214,7 @@
 - [ ] **前端页面交互优化**：15 个页面均为基础功能实现，缺乏交互体验优化。包括：加载状态/骨架屏、空状态占位、错误边界处理、表格分页/排序/筛选增强、表单验证反馈、动画过渡效果、响应式布局适配（平板/手机）、深色模式支持、键盘快捷键、无障碍访问（alt/aria 标签）
   *涉及：`view/src/` 下全部页面及共享组件*
   *估时：8h*
+  *2026-12-09 边界更新：B 风格迁移（`ui-style-b-migration-plan.md`）已完成「深色模式」（默认暗色 + 双主题切换）、「响应式布局」（侧栏窄屏退回顶栏、宽度无级伸缩）与组件层三态样式统一；**剩余**逐页三态铺设、表格分页/排序/筛选增强、表单验证反馈、键盘快捷键、无障碍增强仍在本项内。*
 
 - [ ] **用户/角色 CRUD**：当前仅 `GET /api/v1/users` 和 `GET /api/v1/roles`，需补充 POST/PUT/DELETE + DB 表操作
   *涉及文件：`controllers/user_controller.go`、`controllers/role_controller.go`、`services/user_service.go`、`services/role_service.go`、`models/`*

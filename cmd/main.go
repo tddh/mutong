@@ -656,6 +656,14 @@ func registerStaticRoutes(engine *gin.Engine, logger *zap.Logger) {
 	handler := http.StripPrefix("/view", fs)
 	engine.GET("/view/*filepath", func(c *gin.Context) {
 		path := c.Request.URL.Path
+		// HTML 入口必须每次回源：FileServer 只发 Last-Modified，浏览器会启发式缓存
+		// HTML（新鲜期≈文件年龄的10%），导致前端发版后刷新仍拿旧入口引用旧 chunk。
+		// 哈希命名的 js/css 内容不可变，可长缓存。
+		if strings.HasSuffix(path, ".html") || strings.HasSuffix(path, "/") {
+			c.Header("Cache-Control", "no-store")
+		} else if strings.HasSuffix(path, ".js") || strings.HasSuffix(path, ".css") {
+			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		}
 		// Public pages and static assets bypass the redirect.
 		if path == "/view/login.html" || path == "/view/consent.html" ||
 			strings.HasSuffix(path, ".css") || strings.HasSuffix(path, ".js") ||

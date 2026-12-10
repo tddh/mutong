@@ -582,19 +582,21 @@ type AuthConfig struct {
 }
 
 // ServerConfig holds HTTP server tuning parameters.
+// yaml tags are required: loadConfigDir merges config.*.yaml with yaml.v3,
+// which lowercases untagged field names and would silently drop every key here.
 type ServerConfig struct {
-	Address            string `mapstructure:"address"`
-	Port               int    `mapstructure:"port"`
-	ReadTimeoutSec     int    `mapstructure:"readTimeoutSec"`
-	WriteTimeoutSec    int    `mapstructure:"writeTimeoutSec"`
-	IdleTimeoutSec     int    `mapstructure:"idleTimeoutSec"`
-	ShutdownTimeoutSec int    `mapstructure:"shutdownTimeoutSec"`
-	RateLimitPerSec    int    `mapstructure:"rateLimitPerSec"`
+	Address            string `mapstructure:"address" yaml:"address"`
+	Port               int    `mapstructure:"port" yaml:"port"`
+	ReadTimeoutSec     int    `mapstructure:"readTimeoutSec" yaml:"readTimeoutSec"`
+	WriteTimeoutSec    int    `mapstructure:"writeTimeoutSec" yaml:"writeTimeoutSec"`
+	IdleTimeoutSec     int    `mapstructure:"idleTimeoutSec" yaml:"idleTimeoutSec"`
+	ShutdownTimeoutSec int    `mapstructure:"shutdownTimeoutSec" yaml:"shutdownTimeoutSec"`
+	RateLimitPerSec    int    `mapstructure:"rateLimitPerSec" yaml:"rateLimitPerSec"`
 	// EnableSwagger exposes /swagger/*any. Disabled by default.
-	EnableSwagger bool `mapstructure:"enableSwagger"`
+	EnableSwagger bool `mapstructure:"enableSwagger" yaml:"enableSwagger"`
 	// SSEWriteTimeoutSec is the write timeout for SSE streaming endpoints.
 	// SSE connections (diagnosis chat/stream) need a much longer timeout than
 	// regular HTTP requests because LLM inference can pause for tens of seconds
 	// between chunks. Default: 300 (5 minutes).
-	SSEWriteTimeoutSec int `mapstructure:"sseWriteTimeoutSec"`
+	SSEWriteTimeoutSec int `mapstructure:"sseWriteTimeoutSec" yaml:"sseWriteTimeoutSec"`
 }

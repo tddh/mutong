@@ -30,6 +30,45 @@ func TestServerConfigDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadConfigDirServerKeys(t *testing.T) {
+	dir := t.TempDir()
+	content := "server:\n  address: \"10.0.0.1\"\n  port: 9999\n  readTimeoutSec: 15\n  writeTimeoutSec: 20\n  idleTimeoutSec: 25\n  shutdownTimeoutSec: 30\n  rateLimitPerSec: 1000\n  enableSwagger: true\n  sseWriteTimeoutSec: 45\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.core.yaml"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{}
+	if err := cfg.loadConfigDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.Address != "10.0.0.1" {
+		t.Errorf("address: got %q", cfg.Server.Address)
+	}
+	if cfg.Server.Port != 9999 {
+		t.Errorf("port: got %d", cfg.Server.Port)
+	}
+	if cfg.Server.ReadTimeoutSec != 15 {
+		t.Errorf("readTimeoutSec: got %d", cfg.Server.ReadTimeoutSec)
+	}
+	if cfg.Server.WriteTimeoutSec != 20 {
+		t.Errorf("writeTimeoutSec: got %d", cfg.Server.WriteTimeoutSec)
+	}
+	if cfg.Server.IdleTimeoutSec != 25 {
+		t.Errorf("idleTimeoutSec: got %d", cfg.Server.IdleTimeoutSec)
+	}
+	if cfg.Server.ShutdownTimeoutSec != 30 {
+		t.Errorf("shutdownTimeoutSec: got %d", cfg.Server.ShutdownTimeoutSec)
+	}
+	if cfg.Server.RateLimitPerSec != 1000 {
+		t.Errorf("rateLimitPerSec: got %d", cfg.Server.RateLimitPerSec)
+	}
+	if !cfg.Server.EnableSwagger {
+		t.Error("enableSwagger: got false")
+	}
+	if cfg.Server.SSEWriteTimeoutSec != 45 {
+		t.Errorf("sseWriteTimeoutSec: got %d", cfg.Server.SSEWriteTimeoutSec)
+	}
+}
+
 func TestKafkaInternalDefaults(t *testing.T) {
 	cfg := &Config{}
 	cfg.setKafkaInternalDefaults()

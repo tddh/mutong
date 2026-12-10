@@ -124,13 +124,13 @@ describe('NavBar 主题按钮', () => {
     wrapper.unmount()
   })
 
-  it('隐藏项不产生可点击锚点，其余 12 个入口在位', () => {
+  it('隐藏项不产生可点击锚点，其余 13 个入口在位', () => {
     // 注意层次：开发模式下 Vue 保留注释节点，被收起的 href 仍会以注释文本
     // 出现在 html() 里（生产构建才丢弃）。用户能否点到，取决于是否渲染成 a 元素，
     // 因此断言锚点集合，而不是断言输出字符串。
     const wrapper = mount(NavBar)
     const hrefs = wrapper.findAll('.nav-links a').map((n) => n.attributes('href'))
-    for (const hidden of ['/view/logs/', '/view/monitoring/', '/view/trace/']) {
+    for (const hidden of ['/view/logs/', '/view/trace/']) {
       expect(hrefs.some((h) => h && h.includes(hidden)), `隐藏项仍可点击：${hidden}`).toBe(false)
     }
     for (const kept of [
@@ -143,7 +143,7 @@ describe('NavBar 主题按钮', () => {
     ]) {
       expect(hrefs.some((h) => h && h.includes(kept)), `保留项丢失：${kept}`).toBe(true)
     }
-    expect(hrefs).toHaveLength(12)
+    expect(hrefs).toHaveLength(13)
     wrapper.unmount()
   })
 })

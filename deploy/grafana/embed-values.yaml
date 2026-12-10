@@ -1,0 +1,13 @@
+# 【留档·当前不执行】dg-one Grafana 内嵌三配置（helm release: grafana, namespace: dg-one）
+# 2026-12-10 用户裁定不改 Grafana 配置：监控页改新窗口打开形态（Grafana 自身认证）。
+# 将来若放开页内 iframe 内嵌，按本文件执行：
+#   helm -n dg-one upgrade grafana grafana/grafana --version 10.1.4 --reuse-values -f 本文件
+# 影响：Grafana pod 滚动重启（约 30s）；匿名只读 Viewer 生效（NodePort 30869 对内网暴露只读看板）
+grafana.ini:
+  security:
+    allow_embedding: true
+  server:
+    root_url: "%(protocol)s://%(domain)s/grafana/"
+  auth.anonymous:
+    enabled: true
+    org_role: Viewer

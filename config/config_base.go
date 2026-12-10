@@ -601,4 +601,11 @@ type ServerConfig struct {
 	// regular HTTP requests because LLM inference can pause for tens of seconds
 	// between chunks. Default: 300 (5 minutes).
 	SSEWriteTimeoutSec int `mapstructure:"sseWriteTimeoutSec" yaml:"sseWriteTimeoutSec"`
+	// GrafanaURL 是监控页看板入口的上游地址（如 http://10.225.14.28:30869）。
+	// 配置后注册 /grafana/* 同源反代（mutong 登录把门）；留空则不注册。
+	GrafanaURL string `mapstructure:"grafanaURL" yaml:"grafanaURL"`
+	// GrafanaUser/GrafanaPassword 供服务端代拉看板列表（/api/v1/monitoring/grafana/dashboards）
+	// Basic Auth 使用；建议 Grafana 只读 Viewer 账号。留空则该接口 503。
+	GrafanaUser     string `mapstructure:"grafanaUser" yaml:"grafanaUser"`
+	GrafanaPassword string `mapstructure:"grafanaPassword" yaml:"grafanaPassword"`
 }

@@ -49,6 +49,10 @@ export const API = {
     health: () => request('/api/v1/alerts/health'),
     suppressionStatus: () => request('/api/v1/alerts/suppression/status').catch(() => null),
   },
+  // 看板列表由 mutong 服务端代拉（Grafana 自身登录态独立，浏览器直连反代 API 会 302 HTML）
+  grafana: {
+    dashboards: () => request('/api/v1/monitoring/grafana/dashboards'),
+  },
   metrics: {
     pod: (namespace, name) =>
       soft(

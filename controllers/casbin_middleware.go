@@ -21,6 +21,12 @@ func actionForRequest(ctx *gin.Context) string {
 		strings.HasPrefix(path, "/api/v1/diagnosis/mcp/tool/"):
 		return "execute"
 	}
+	// Grafana 看板取数走 POST /api/ds/query（及 datasource 代理查询），语义是只读；
+	// 按方法判 write 会把 viewer 角色挡成 403 → 看板"无数据"（2026-12-10 线上实测）。
+	if strings.HasPrefix(path, "/grafana/api/ds/query") ||
+		strings.HasPrefix(path, "/grafana/api/datasources/proxy/") {
+		return "read"
+	}
 
 	switch ctx.Request.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:

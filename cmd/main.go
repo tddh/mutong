@@ -683,7 +683,6 @@ func registerStaticRoutes(engine *gin.Engine, logger *zap.Logger) {
 	})
 	logger.Info("Serving frontend from", zap.String("dir", dir))
 }
-
 func initializeGin(ctx context.Context, ctrls *controllers.Controllers, userSvc interfaces.UserInterface, logger *zap.Logger, alertProcessor alert_interfaces.AlertProcessor, inspectionProcessor interfaces.InspectionProcessor, db interfaces.GraphDB, k8sSvc *services.K8sResoureService, cfg *config.Config, oauth2Provider fosite.OAuth2Provider, rdb *redis.Client, sessions *authsvc.SessionManager, oidcClient *authsvc.ZitadelOIDCClient) (*gin.Engine, *execService.K8sExecutor, *diagnosis_svc.Engine, *diagnosis_svc.ChatSessionManager, *execService.AutoDiagnosisPipeline, *terminal.TerminalSessionManager) {
 	var execCtrl *controllers.ExecutorController
 	var k8sExec *execService.K8sExecutor
@@ -711,6 +710,7 @@ func initializeGin(ctx context.Context, ctrls *controllers.Controllers, userSvc 
 
 	// Serve frontend static files with auth guard for browser access.
 	registerStaticRoutes(engine, logger)
+	registerGrafanaProxy(engine, cfg, logger)
 
 	engine.GET("/", func(ctx *gin.Context) {
 		ctx.Redirect(http.StatusMovedPermanently, "/view/index.html")
@@ -823,13 +823,13 @@ func initializeGin(ctx context.Context, ctrls *controllers.Controllers, userSvc 
 	if promSvcGlobal != nil {
 		metricsCtrl := controllers.NewMetricsController(logger, promSvcGlobal.AsMetricsQuerier())
 		metricsCtrl.RegisterRoutes(engine)
-		monitoringCtrl := controllers.NewMonitoringController(logger, promSvcGlobal.AsMetricsQuerier())
+		monitoringCtrl := controllers.NewMonitoringController(logger, promSvcGlobal.AsMetricsQuerier(), cfg.Server.GrafanaURL, cfg.Server.GrafanaUser, cfg.Server.GrafanaPassword)
 		monitoringCtrl.RegisterRoutes(engine)
 		logger.Info("Prometheus metrics API configured")
 	} else {
 		metricsCtrl := controllers.NewMetricsController(logger, nil)
 		metricsCtrl.RegisterRoutes(engine)
-		monitoringCtrl := controllers.NewMonitoringController(logger, nil)
+		monitoringCtrl := controllers.NewMonitoringController(logger, nil, cfg.Server.GrafanaURL, cfg.Server.GrafanaUser, cfg.Server.GrafanaPassword)
 		monitoringCtrl.RegisterRoutes(engine)
 		logger.Info("Prometheus not configured, metrics API returns 503")
 	}

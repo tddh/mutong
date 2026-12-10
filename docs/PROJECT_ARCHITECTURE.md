@@ -353,6 +353,8 @@ client-go SharedInformerFactory（dynamic informer，全命名空间，resync �
 | `server.read/write/idle/shutdownTimeoutSec` | 30 / 600 / 120 / 10 | 同上 |
 | `server.sseWriteTimeoutSec` | 300 | 同上 |
 | `server.rateLimitPerSec` | 100 | 同上 |
+| `server.grafanaURL` | 空（不注册 `/grafana` 反代） | `ServerConfig`；配置后监控页同源反代 Grafana（页内内嵌，注入凭据免二次登录） |
+| `server.grafanaUser/grafanaPassword` | 空（代拉接口 503） | `ServerConfig`；服务端代拉看板列表与反代注入的 Basic Auth 凭据（用户裁定用 admin） |
 | `auth.mode` | `local` | `applyDefaults` |
 | `executor.defaultNamespace` / `maxRestartCount` / `coolDownMinutes` | `default` / 5 / 5 | `setExecutorInternalDefaults` |
 | `executor.gracePeriodSec` / `deleteGracePeriodSec` / `maxReplicas` | 30 / 5 / 100 | 同上 |
@@ -389,7 +391,7 @@ client-go SharedInformerFactory（dynamic informer，全命名空间，resync �
 | 复盘 | `GET /api/v1/retrospective/list`、`GET /timeline/:fingerprint`、`GET /causal-chain/:fingerprint`、`POST/PUT /postmortem/:fingerprint`、`GET /postmortem/:fingerprint/text`、`GET /history/:fingerprint`、`GET /revisions/:fingerprint`（修正留痕）、`GET /knowledge/search`、`GET /resource/:resourceUID/postmortems` | AlertService 就绪 | `retrospective_controller.go` |
 | 日志 | `GET /api/v1/logs/{pod,search,errors,warn,info}` | Elasticsearch 配置可用 | `log_controller.go` |
 | 指标 | `GET /api/v1/metrics/{pod,node,deployment,statefulset,daemonset,service}` | 总是（未配置 Prometheus 时返回 503） | `metrics_controller.go` |
-| 监控 | `GET /api/v1/monitoring/metrics/:resourceType`、`GET /timeseries`（额外要求 admin 角色）、`GET /health`、`GET /catalog` | 同上 | `monitoring_controller.go` |
+| 监控 | `GET /api/v1/monitoring/metrics/:resourceType`、`GET /timeseries`（额外要求 admin 角色）、`GET /health`、`GET /catalog`、`GET /grafana/dashboards`（服务端代拉 Grafana 看板列表，凭据 `server.grafanaUser/grafanaPassword`） | 同上 | `monitoring_controller.go`、`monitoring_grafana.go` |
 | 链路追踪 | `GET /api/v1/trace/{query,spans,services}` | `opentelemetry.enabled` 且 `collectorURL` 非空 | `trace_controller.go` |
 | 终端 | `GET /api/v1/terminal/{namespaces,pods,containers,ws}` | 总是（无 K8s 客户端时 503） | `terminal_controller.go` |
 | 集群 | `GET /api/v1/clusters`、`GET /:name/health`、`GET /:name/stats` | 总是 | `cluster_controller.go` |
@@ -397,6 +399,7 @@ client-go SharedInformerFactory（dynamic informer，全命名空间，resync �
 | 状态 | `GET /api/v1/diagnosis/status`、`GET /alerts/suppression/status`、`GET /system/status` | AlertService + 诊断引擎就绪 | `status_controller.go` |
 | 业务拓扑 | `GET /api/v1/business-topology/{apps,calls,graph,app}` | 总是 | `business_topology_controller.go` |
 | 前端 | `GET /`→`/view/index.html`；`GET /view/*filepath`（`resolveViewDir` 按二进制同级 `view/dist` 定位、候选须含 `index.html`、`MUTONG_VIEW_DIR` 可覆盖，未登录跳 `login.html`）；`GET /login`、`GET/POST /oidc/login` 兼容重定向；`GET /swagger/*any` | Swagger 仅 `server.enableSwagger=true` | `main.go` |
+| Grafana 反代 | `Any /grafana`、`Any /grafana/*path`（同源转发 `server.grafanaURL`；未登录 401，与全局鉴权链同口径；裸路径 301 补尾斜杠） | `server.grafanaURL` 非空且合法 | `grafana_proxy.go` |
 
 ---
 

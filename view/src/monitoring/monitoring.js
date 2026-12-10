@@ -1,180 +1,80 @@
 import '../utils/vue-compiler.js'
-import { createApp, ref, computed, watch, onMounted } from 'vue'
+import { createApp, ref, computed, onMounted } from 'vue'
+import { useTheme } from '../composables/useTheme.js'
 import { NavBar } from '../components/SharedComponents.js'
+import { useAuth } from '../stores/auth.js'
+import { API } from '../utils/api.js'
 import '../styles/common.css'
 import './monitoring.css'
+
+/* 监控页 = Grafana 看板页内内嵌（docs/TODO.md「前端菜单收敛与监控重建」落地）。
+   旧版自绘资源选择器 + pageSize=5000 全量扫 Nebula 的请求整体删除。
+   Grafana 默认 X-Frame-Options: deny 禁 iframe；mutong 反代在 ModifyResponse
+   剥掉该头（同源内嵌，准入仍 mutong 登录把门），无需改 Grafana 配置。
+   看板列表由服务端代拉；免二次登录：反代统一注入配置凭据 Basic Auth，
+   浏览器不见 Grafana 登录页；另保留新窗口打开。 */
+const DASH_KEY = 'mutong.monitoring.dash'
 
 createApp({
   components: { NavBar },
   setup() {
-    const selectedNs = ref('default')
-    const selectedType = ref('Pod')
-    const selectedResource = ref(null)
-    const metrics = ref([])
-    const loading = ref(false)
-    const error = ref(null)
-    const allResources = ref([])
-    const resourceTypes = ref(['Pod', 'Node', 'Deployment', 'StatefulSet', 'DaemonSet', 'Service'])
+    const auth = useAuth()
+    const { isDark } = useTheme()
+    const boards = ref([])
+    const currentUid = ref('')
+    const loading = ref(true)
+    const loadError = ref(null)
+    const reloadKey = ref(0)
 
-    const namespaces = computed(() =>
-      [...new Set(allResources.value.map((r) => r.namespace).filter(Boolean))].sort(),
-    )
-
-    const filteredResources = computed(() => {
-      const ns = selectedNs.value
-      const type = selectedType.value
-      return allResources.value.filter((r) => {
-        if (r.kind !== type) return false
-        if (ns !== 'all' && r.namespace !== ns) return false
-        return true
-      })
+    const current = computed(() => boards.value.find((b) => b.uid === currentUid.value) || null)
+    /* 页内 iframe 同源地址：kiosk 去 Grafana 自有外壳，theme 跟随 mutong；
+       reloadKey 变更强制 iframe 重载（刷新按钮）。反代已剥 X-Frame-Options，可内嵌。 */
+    const src = computed(() => {
+      if (!current.value) return ''
+      const q = new URLSearchParams({ kiosk: '', theme: isDark.value ? 'dark' : 'light', _r: String(reloadKey.value) })
+      return `/grafana/d/${encodeURIComponent(current.value.uid)}?${q.toString()}`
     })
 
-    watch(selectedType, () => {
-      selectedResource.value = null
-      metrics.value = []
-    })
-
-    watch(selectedNs, () => {
-      selectedResource.value = null
-      metrics.value = []
-    })
-
-    const loadResources = async () => {
+    const pick = (uid) => {
+      currentUid.value = uid
       try {
-        const res = await fetch('/api/v1/k8s/resources/graph/nodes?page=1&pageSize=5000')
-        if (!res.ok) throw new Error(`获取资源列表失败 (${res.status})`)
-        const data = await res.json()
-        allResources.value = (data.nodes || []).map((n) => ({
-          id: n.id,
-          label: n.label,
-          kind: n.kind,
-          namespace: n.namespace,
-        }))
-      } catch (err) {
-        console.error('Failed to load resources:', err)
+        localStorage.setItem(DASH_KEY, uid)
+      } catch {
+        /* 隐私模式不持久，本页仍可切换 */
       }
     }
+    const refreshFrame = () => {
+      reloadKey.value += 1
+    }
+    const openExternal = () => {
+      if (src.value) window.open(src.value, '_blank', 'noopener')
+    }
 
-    const loadMetrics = async () => {
-      if (!selectedResource.value) return
-
-      loading.value = true
-      error.value = null
-      metrics.value = []
-
+    const loadBoards = async () => {
       try {
-        const { kind, label, namespace } = selectedResource.value
-        const ns = kind === 'Node' ? '' : namespace || 'default'
-        const url = `/api/v1/monitoring/metrics/${kind}?name=${encodeURIComponent(label)}${ns ? `&namespace=${encodeURIComponent(ns)}` : ''}`
-
-        const res = await fetch(url)
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}))
-          throw new Error(errData.error || `获取指标失败 (${res.status})`)
+        const list = await API.grafana.dashboards()
+        boards.value = Array.isArray(list) ? list : []
+        let saved = null
+        try {
+          saved = localStorage.getItem(DASH_KEY)
+        } catch {
+          /* 忽略 */
         }
-
-        const data = await res.json()
-        metrics.value = data || []
-      } catch (err) {
-        error.value = err.message || '加载指标失败'
-        console.error('Failed to load metrics:', err)
+        const prefer = boards.value.find((b) => b.uid === saved) || boards.value.find((b) => b.uid === 'mutong-self') || boards.value[0]
+        currentUid.value = prefer ? prefer.uid : ''
+        if (boards.value.length === 0) loadError.value = 'Grafana 中没有可用看板'
+      } catch (e) {
+        loadError.value = `无法加载 Grafana 看板列表：${e?.message || e}。请确认后端已配置 server.grafanaURL 且 Grafana 可达。`
       } finally {
         loading.value = false
       }
     }
 
-    const getMetricDisplayName = (name) => {
-      const displayNames = {
-        pod_cpu_usage_cores: 'CPU 使用核数',
-        pod_memory_working_set_bytes: '工作集内存',
-        pod_memory_usage_percent: '内存使用率',
-        pod_network_receive_bytes_per_sec: '网络接收速率',
-        pod_network_transmit_bytes_per_sec: '网络发送速率',
-        kube_pod_container_status_restarts_total: '容器重启次数',
-        node_cpu_usage_percent: 'CPU 使用率',
-        node_memory_usage_percent: '内存使用率',
-        node_filesystem_usage_percent: '根磁盘使用率',
-        node_network_receive_bytes_per_sec: '网络接收速率',
-        node_network_transmit_bytes_per_sec: '网络发送速率',
-        kube_deployment_spec_replicas: '期望副本数',
-        kube_deployment_status_replicas_available: '可用副本数',
-        kube_deployment_status_replicas_unavailable: '不可用副本数',
-        kube_statefulset_status_replicas_ready: '就绪副本数',
-        kube_statefulset_status_replicas_current: '当前副本数',
-        kube_statefulset_replicas: '期望副本数',
-        kube_daemonset_status_number_ready: '就绪节点数',
-        kube_daemonset_status_number_available: '可用节点数',
-        kube_daemonset_status_desired_number_scheduled: '期望调度数',
-        kube_endpoint_address_available: '可用端点地址数',
-        kube_endpoint_address_not_ready: '未就绪端点地址数',
-      }
-      return displayNames[name] || name
-    }
-
-    const formatMetricValue = (name, value) => {
-      const v = Number(value)
-      if (isNaN(v)) return value
-
-      // 1. 百分比类指标
-      if (name.includes('percent')) return v.toFixed(1) + '%'
-
-      // 2. CPU 核数指标
-      if (name.includes('cores')) return v.toFixed(3) + ' 核'
-
-      // 3. 字节类指标（排除速率）
-      if (name.includes('bytes') && !name.includes('per_sec')) {
-        if (v >= 1073741824) return (v / 1073741824).toFixed(2) + ' GB'
-        if (v >= 1048576) return (v / 1048576).toFixed(2) + ' MB'
-        if (v >= 1024) return (v / 1024).toFixed(2) + ' KB'
-        return v.toFixed(0) + ' B'
-      }
-
-      // 4. 速率类指标
-      if (name.includes('per_sec')) {
-        if (v >= 1048576) return (v / 1048576).toFixed(2) + ' MB/s'
-        if (v >= 1024) return (v / 1024).toFixed(2) + ' KB/s'
-        return v.toFixed(1) + ' B/s'
-      }
-
-      // 5. 计数类指标（副本、重启次数）
-      if (name.includes('replicas') || name.includes('restarts')) return v.toFixed(0)
-
-      // 6. 兜底：纯数字，绝不加 %
-      return v.toFixed(2)
-    }
-
     onMounted(async () => {
-      await loadResources()
-      // N5：资源类型下拉从 catalog 动态取表，新增 profile 的 Kind 自动出现
-      try {
-        const res = await fetch('/api/v1/monitoring/catalog')
-        if (res.ok) {
-          const catalog = await res.json()
-          const kinds = [...new Set((catalog || []).map((c) => c.resourceType).filter(Boolean))].sort()
-          if (kinds.length) resourceTypes.value = kinds
-        }
-      } catch (err) {
-        console.error('Failed to load metric catalog:', err)
-      }
+      await auth.init()
+      await loadBoards()
     })
 
-    return {
-      selectedNs,
-      selectedType,
-      resourceTypes,
-      selectedResource,
-      metrics,
-      loading,
-      error,
-      namespaces,
-      filteredResources,
-      loadMetrics,
-      getMetricDisplayName,
-      formatMetricValue,
-    }
+    return { boards, currentUid, current, loading, loadError, src, pick, refreshFrame, openExternal }
   },
 }).mount('#app')
-
-// 独立挂载 NavBar 到 #vue-nav
-createApp({ components: { NavBar } }).mount('#vue-nav')

@@ -19,8 +19,8 @@ const ALLOWED: Record<string, true> = {
   'styles/theme.js': true, // 唯一取色通道，fallback 必须是色值
   'topology/k8s-icons.js': true, // K8s 官方品牌色 #326ce5，theme.test 钉死不随主题变
 }
-/** 隐藏页：无导航入口，monitoring 待重建为 Grafana 内嵌，本轮不迁移 */
-const HIDDEN_DIRS = ['logs', 'monitoring', 'trace']
+/** 隐藏页：无导航入口（monitoring 已重建为 Grafana 内嵌并恢复入口） */
+const HIDDEN_DIRS = ['logs', 'trace']
 
 function walk(dir: string, base = ''): string[] {
   const out: string[] = []

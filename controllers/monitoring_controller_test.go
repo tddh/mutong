@@ -63,7 +63,7 @@ func newMonitoringTestEngine(t *testing.T, querier interfaces.MetricsQuerier, ro
 			c.Set("role", role)
 		}
 	})
-	NewMonitoringController(zap.NewNop(), querier).RegisterRoutes(engine)
+	NewMonitoringController(zap.NewNop(), querier, "", "", "").RegisterRoutes(engine)
 	return engine
 }
 

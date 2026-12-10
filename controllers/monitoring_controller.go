@@ -14,12 +14,19 @@ import (
 type MonitoringController struct {
 	logger         *zap.Logger
 	metricsQuerier interfaces.MetricsQuerier
+	// Grafana 看板列表服务端代拉凭据（见 monitoring_grafana.go）；空则接口 503
+	grafanaURL      string
+	grafanaUser     string
+	grafanaPassword string
 }
 
-func NewMonitoringController(logger *zap.Logger, querier interfaces.MetricsQuerier) *MonitoringController {
+func NewMonitoringController(logger *zap.Logger, querier interfaces.MetricsQuerier, grafanaURL, grafanaUser, grafanaPassword string) *MonitoringController {
 	return &MonitoringController{
-		logger:         logger,
-		metricsQuerier: querier,
+		logger:          logger,
+		metricsQuerier:  querier,
+		grafanaURL:      grafanaURL,
+		grafanaUser:     grafanaUser,
+		grafanaPassword: grafanaPassword,
 	}
 }
 
@@ -30,6 +37,7 @@ func (c *MonitoringController) RegisterRoutes(app *gin.Engine) {
 	api.GET("/timeseries", RequireRole("admin"), c.GetMetricTimeseries)
 	api.GET("/health", c.GetSystemHealth)
 	api.GET("/catalog", c.GetMetricCatalog)
+	api.GET("/grafana/dashboards", c.GetGrafanaDashboards)
 }
 
 func (c *MonitoringController) GetResourceMetrics(ctx *gin.Context) {

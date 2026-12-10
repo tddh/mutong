@@ -1,5 +1,5 @@
 import '../utils/vue-compiler.js'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useAuth } from '../stores/auth.js'
 import { useTheme } from '../composables/useTheme.js'
 import { Icon } from './icons.js'
@@ -28,11 +28,18 @@ export const NavBar = {
           <Icon :name="it.icon" :size="16" /><span v-show="!collapsed">{{ it.label }}</span>
         </a>
       </div>
-      <div v-if="more.length" class="nav-links">
-        <div class="nav-group-title">更多</div>
-        <a v-for="it in more" :key="it.href" :href="it.href" :title="it.label" :class="{ active: isActive(it.href) }">
-          <Icon :name="it.icon" :size="16" /><span v-show="!collapsed">{{ it.label }}</span>
-        </a>
+      <div v-if="more.length" class="nav-links nav-more-group">
+        <button class="nav-group-title nav-group-toggle" type="button" @click="toggleMore"
+                :aria-expanded="String(!moreHidden)" aria-controls="nav-more-links"
+                :title="moreCollapsed ? '展开更多' : '折叠更多'">
+          <span>更多</span>
+          <Icon name="chevron" :size="14" class="nav-group-chevron" :class="{ up: moreCollapsed }" />
+        </button>
+        <div v-show="!moreHidden" id="nav-more-links" class="nav-group-links">
+          <a v-for="it in more" :key="it.href" :href="it.href" :title="it.label" :class="{ active: isActive(it.href) }">
+            <Icon :name="it.icon" :size="16" /><span v-show="!collapsed">{{ it.label }}</span>
+          </a>
+        </div>
       </div>
       <div class="nav-actions">
         <button class="theme-toggle" type="button" @click="toggleTheme"
@@ -73,6 +80,26 @@ export const NavBar = {
         /* 不持久但本页仍可切换 */
       }
     }
+    /* 「更多」组折叠态：与侧栏收起同构的 localStorage 持久化。
+       组内当前页 active 时强制展开，避免收起后丢失当前位置提示。 */
+    const MORE_KEY = 'mutong.nav.moreCollapsed'
+    const moreCollapsed = ref(false)
+    try {
+      moreCollapsed.value = localStorage.getItem(MORE_KEY) === '1'
+    } catch {
+      /* 隐私模式退回展开态 */
+    }
+    const toggleMore = () => {
+      moreCollapsed.value = !moreCollapsed.value
+      try {
+        localStorage.setItem(MORE_KEY, moreCollapsed.value ? '1' : '0')
+      } catch {
+        /* 不持久但本页仍可切换 */
+      }
+    }
+    /* 渲染用折叠态：组内有当前页时强制展开（持久化偏好不变），
+       避免用户停在组内页面却看不到 active 提示 */
+    const moreHidden = computed(() => moreCollapsed.value && !NAV_MORE.some((i) => isActive(i.href)))
 
     onMounted(async () => {
       await auth.init()
@@ -89,6 +116,9 @@ export const NavBar = {
       more: NAV_MORE,
       collapsed,
       toggleCollapsed,
+      moreCollapsed,
+      moreHidden,
+      toggleMore,
     }
   },
 }

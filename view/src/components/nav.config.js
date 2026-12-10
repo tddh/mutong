@@ -11,7 +11,8 @@ export const NAV_ITEMS = [
   { href: '/view/status/index.html', label: '状态', icon: 'status', group: 'primary' },
   { href: '/view/terminal/index.html', label: '终端', icon: 'terminal', group: 'primary' },
   { href: '/view/clusters/index.html', label: '集群', icon: 'cluster', group: 'primary' },
-  // 次级入口：12 项全平铺在 1280px 会溢出，这 4 项收进"更多"
+  // 次级入口：13 项全平铺在 1280px 会溢出，这 5 项收进可折叠的"更多"组
+  { href: '/view/monitoring/index.html', label: '监控', icon: 'status', group: 'more' },
   { href: '/view/inspection-history/index.html', label: '巡检历史', icon: 'history', group: 'more' },
   { href: '/view/retrospective/index.html', label: '复盘分析', icon: 'report', group: 'more' },
   { href: '/view/retrospective-history/index.html', label: '历史复盘', icon: 'archive', group: 'more' },
@@ -28,13 +29,6 @@ export const NAV_HIDDEN = [
     icon: 'inspect',
     source: 'src/logs/',
     reason: '依赖 Elasticsearch，测试环境配置的 localhost:9200 无监听；客户端不探测连通性，故路由仍在但查询必失败',
-  },
-  {
-    href: '/view/monitoring/index.html',
-    label: '监控',
-    icon: 'status',
-    source: 'src/monitoring/',
-    reason: '页面过于粗糙，待重建为 Grafana 内嵌（方案见 docs/TODO.md「前端菜单收敛与监控重建」）',
   },
   {
     href: '/view/trace/index.html',

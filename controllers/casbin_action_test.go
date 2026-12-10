@@ -30,6 +30,10 @@ func TestActionForRequest(t *testing.T) {
 		{http.MethodPost, "/api/v1/alerts/webhook", "write"},
 		{http.MethodPut, "/api/v1/inspection/rules/1", "write"},
 		{http.MethodDelete, "/api/v1/diagnosis/chat/sessions/x", "write"},
+		// Grafana 看板取数 POST 语义只读，viewer 角色不应被挡。
+		{http.MethodPost, "/grafana/api/ds/query", "read"},
+		{http.MethodPost, "/grafana/api/datasources/proxy/uid/x/api/v1/query", "read"},
+		{http.MethodPost, "/grafana/api/dashboards/db", "write"},
 	}
 	for _, tc := range tests {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())

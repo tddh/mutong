@@ -125,7 +125,7 @@ func newContractServer(t *testing.T, logs *contractLogQuerier, metrics *contract
 		c.Set("user_uuid", "test")
 	})
 	controllers.NewLogController(zap.NewNop(), logs).RegisterRoutes(engine)
-	controllers.NewMonitoringController(zap.NewNop(), metrics).RegisterRoutes(engine)
+	controllers.NewMonitoringController(zap.NewNop(), metrics, "", "", "").RegisterRoutes(engine)
 	srv := httptest.NewServer(engine)
 	t.Cleanup(srv.Close)
 	return srv
@@ -296,7 +296,7 @@ func TestContractMetricsTimeseriesAdminOnly(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	engine.Use(func(c *gin.Context) { c.Set("role", "viewer") })
-	controllers.NewMonitoringController(zap.NewNop(), &contractMetricsQuerier{}).RegisterRoutes(engine)
+	controllers.NewMonitoringController(zap.NewNop(), &contractMetricsQuerier{}, "", "", "").RegisterRoutes(engine)
 	srv := httptest.NewServer(engine)
 	defer srv.Close()
 

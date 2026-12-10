@@ -9,8 +9,8 @@ import { NAV_MORE, NAV_PRIMARY } from '../components/nav.config.js'
 const here = dirname(fileURLToPath(import.meta.url))
 const comp = readFileSync(resolve(here, '..', 'styles', 'components.css'), 'utf-8')
 
-/* B 风格导航为左侧边栏：12 个入口分两组直显，原「更多」下拉整套删除
-   （hover 桥接、延迟收起、窄视口翻转测量都不再有存在理由）。
+/* B 风格导航为左侧边栏：13 个入口分两组直显（主入口 + 可折叠的「更多」组），
+   原「更多」下拉整套删除（hover 桥接、延迟收起、窄视口翻转测量都不再有存在理由）。
    这里钉的是新形态的交互与样式契约。 */
 describe('侧边栏入口渲染', () => {
   it('主入口与次级入口分组直显，共 12 项且顺序与 nav.config 一致', () => {
@@ -72,6 +72,40 @@ describe('侧边栏入口渲染', () => {
     w.unmount()
     localStorage.removeItem('mutong.nav.collapsed')
   })
+
+  it('更多组可折叠：开关切换组内入口显隐，偏好持久化', async () => {
+    localStorage.removeItem('mutong.nav.moreCollapsed')
+    const w = mount(NavBar, { attachTo: document.body })
+    const btn = w.find('.nav-group-toggle')
+    expect(btn.exists()).toBe(true)
+    expect(btn.attributes('aria-expanded')).toBe('true')
+    const links = w.find('#nav-more-links')
+    expect(links.isVisible()).toBe(true)
+    await btn.trigger('click')
+    expect(links.isVisible()).toBe(false)
+    expect(btn.attributes('aria-expanded')).toBe('false')
+    expect(localStorage.getItem('mutong.nav.moreCollapsed')).toBe('1')
+    await btn.trigger('click')
+    expect(links.isVisible()).toBe(true)
+    expect(localStorage.getItem('mutong.nav.moreCollapsed')).toBe('0')
+    w.unmount()
+  })
+
+  it('挂载时读取更多组折叠偏好；组内有当前页时强制展开', () => {
+    localStorage.setItem('mutong.nav.moreCollapsed', '1')
+    const w = mount(NavBar)
+    expect(w.find('#nav-more-links').isVisible()).toBe(false)
+    w.unmount()
+    // jsdom 路径切到组内页面：折叠偏好仍在，但渲染强制展开保住 active 提示
+    const prev = window.location.pathname
+    window.history.replaceState(null, '', '/view/monitoring/index.html')
+    const w2 = mount(NavBar)
+    expect(w2.find('#nav-more-links').isVisible()).toBe(true)
+    expect(localStorage.getItem('mutong.nav.moreCollapsed')).toBe('1')
+    w2.unmount()
+    window.history.replaceState(null, '', prev)
+    localStorage.removeItem('mutong.nav.moreCollapsed')
+  })
 })
 
 describe('侧边栏的样式契约', () => {
@@ -111,5 +145,13 @@ describe('侧边栏的样式契约', () => {
     expect(rule(':where(.navbar.collapsed)')).toContain('width: var(--nav-w-rail)')
     const media = strip.match(/@media \(max-width: 900px\)\s*\{[\s\S]*?\}\s*\}/)?.[0] ?? ''
     expect(media).toContain(':where(.nav-collapse) { display: none; }')
+  })
+
+  it('更多组折叠开关与组容器有样式契约，rail/窄屏恒显组入口', () => {
+    expect(rule(':where(.nav-group-toggle)')).toContain('cursor: pointer')
+    expect(rule(':where(.nav-group-links)')).toContain('flex-direction: column')
+    expect(rule(':where(.navbar.collapsed .nav-group-links)')).toContain('display: flex !important')
+    const media = strip.match(/@media \(max-width: 900px\)\s*\{[\s\S]*?\}\s*\}/)?.[0] ?? ''
+    expect(media).toContain(':where(.nav-group-links) { display: flex !important;')
   })
 })

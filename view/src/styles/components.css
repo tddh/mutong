@@ -687,6 +687,10 @@
 :where(.navbar.collapsed .nav-group-title) {
   display: none;
 }
+/* rail 态忽略「更多」折叠偏好：图标轨恒显全部入口（组标题本就隐藏） */
+:where(.navbar.collapsed .nav-group-links) {
+  display: flex !important;
+}
 :where(.navbar.collapsed .nav-actions) {
   flex-direction: column;
 }
@@ -750,6 +754,38 @@
   text-transform: uppercase;
   letter-spacing: 0.06em;
   padding: var(--sp-3) var(--sp-3) var(--sp-1);
+}
+/* 「更多」组标题是折叠开关：按钮复位 + 继承分组标题排版 */
+:where(.nav-group-toggle) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1);
+  width: 100%;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+  border-radius: var(--r-2);
+}
+:where(.nav-group-toggle:hover) {
+  color: var(--text-secondary);
+}
+:where(.nav-group-toggle:focus-visible) {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+:where(.nav-group-chevron) {
+  transition: transform var(--dur-1) var(--ease);
+}
+:where(.nav-group-chevron.up) {
+  transform: rotate(-90deg);
+}
+:where(.nav-group-links) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 :where(.nav-links a) {
   display: flex;
@@ -853,6 +889,12 @@
   }
   :where(.nav-group-title) {
     display: none;
+  }
+  /* 顶栏形态无折叠语义：组入口恒显 */
+  :where(.nav-group-links) {
+    display: flex !important;
+    flex-direction: row;
+    align-items: center;
   }
   :where(.nav-actions) {
     margin-top: 0;

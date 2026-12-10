@@ -142,9 +142,9 @@
 
 ### 已落地：三个菜单入口暂时隐藏（实现方式已改为数据驱动）
 
-**当前实现**：导航单一真源是 `view/src/components/nav.config.js`，导出 `NAV_ITEMS`（12 个可见入口：8 个 `group: 'primary'` + 4 个 `group: 'more'`）与 `NAV_HIDDEN`（日志 / 监控 / 追踪 3 项，每项带 `href`/`label`/`source`/`reason`）。**页面代码全部保留**（`src/monitoring/`、`src/logs/`、`src/trace/`），只收菜单入口。恢复方式：把该项移回 `NAV_ITEMS` 并指定 `group`，无需改任何模板。
+**当前实现**：导航单一真源是 `view/src/components/nav.config.js`，导出 `NAV_ITEMS`（13 个可见入口：8 个 `group: 'primary'` + 5 个 `group: 'more'`）与 `NAV_HIDDEN`（日志 / 追踪 2 项，每项带 `href`/`label`/`source`/`reason`）。**页面代码全部保留**（`src/logs/`、`src/trace/`），只收菜单入口。恢复方式：把该项移回 `NAV_ITEMS` 并指定 `group`，无需改任何模板。监控已于 2026-12-10 重建为 Grafana 内嵌并恢复入口（见下）。
 
-**导航形态（2026-12-09 B 风格迁移后）**：左侧边栏，12 个入口按 `group` 分两组直显（主入口 + 「更多」次级组），原顶部横栏的「更多」下拉已删除。窄屏 ≤900px 由 CSS 退回顶部横栏。侧栏可整体收起为 56px 图标轨（`--nav-w-rail`，顶部开关切换，状态存 `localStorage: mutong.nav.collapsed` 跨页保持；窄屏顶栏形态不启用）。隐藏项机制与数据驱动方式不变。
+**导航形态（2026-12-09 B 风格迁移、2026-12-10 增补）**：左侧边栏，13 个入口按 `group` 分两组直显（主入口 + 「更多」次级组），原顶部横栏的「更多」下拉已删除。**「更多」组可折叠**：组标题是开关按钮（chevron 随状态旋转），偏好存 `localStorage: mutong.nav.moreCollapsed` 跨页保持；组内有当前页时渲染强制展开（偏好不变），rail 图标轨与窄屏顶栏形态忽略折叠偏好恒显入口。窄屏 ≤900px 由 CSS 退回顶部横栏。侧栏可整体收起为 56px 图标轨（`--nav-w-rail`，顶部开关切换，状态存 `localStorage: mutong.nav.collapsed` 跨页保持；窄屏顶栏形态不启用）。隐藏项机制与数据驱动方式不变。
 
 > **历史实现已废弃**：早期靠在 `SharedComponents.js` 的 NavBar 模板里把三个 `<a>` 包进跨三行注释块、标记 `[暂时隐藏-勿删]` 来隐藏。该标记现已不存在（`grep -rn "\[暂时隐藏-勿删\]" view/` 无结果）。废弃原因：注释在开发模式保留、生产构建 `comments:false` 丢弃，隐藏行为在两种模式下不一致。
 
@@ -163,13 +163,26 @@
 
 ### 待办
 
-- [ ] **监控页重建为 Grafana 内嵌**（方向已定，见下）
+- [x] **监控页重建为 Grafana 内嵌**（2026-12-10 落地，口径见下节）
 - [ ] **日志页**：为测试/生产环境配置真实可用的 Elasticsearch 地址（`config.infra.yaml`），或让 `initializeElasticsearch` 在探测失败时返回 nil 以彻底关闭路由，避免"页面能开、查询全错"
 - [x] **修复 `view/src/monitoring/index.html` 的悬空 preload**：已改为引用 `./monitoring.js` / `./monitoring.css`，不再硬编码 4 个已失效的构建产物名（`modulepreload-polyfill-*.js`、`common-*.js`、`api-*.js`、`common-*.css`）
-- [ ] **去掉 `view/src/monitoring/monitoring.js:43` 的 `pageSize=5000` 全量扫**：该请求打的是 `/api/v1/k8s/resources/graph/nodes`（Nebula 全量），是内存压力诱因之一；改由 Grafana 面板自带资源选择器后此调用应整体删除
+- [x] **去掉监控页 `pageSize=5000` 全量扫**：2026-12-10 监控页重写时随自绘资源选择器整体删除（`view/src/monitoring/` 不再请求 `/api/v1/k8s/resources/graph/nodes`）
 - [ ] **Nebula 清理做成可选功能**（需求未闭合）：现有 `StartPeriodicCleanup`（`services/k8sresource_nebula.go:443`）用 `time.NewTicker`，首次触发在"启动 + interval"，代码中**没有"启动即清理"路径**；用户描述的"每次运行之后会清掉已删除资源"与代码不符，需先澄清观察来源。注意 `CleanupInterval` 为 int（小时），配 0.5 会被解析成 0 并回落 24h；调成 1h 会让每 tick 的 `ForceSyncResources` 全量扫变成 24 次/天
 
-### Grafana 内嵌 — 调研结论与设计草案（只调研，未实现）
+### Grafana 内嵌 — 已落地口径（2026-12-10）与调研存档
+
+**落地口径（2026-12-10 用户裁定：同源反代 + mutong 登录把门 + 反代注入凭据免二次登录，不改 Grafana 配置）**：
+- 后端 `cmd/grafana_proxy.go`：`server.grafanaURL` 配置后注册 `Any /grafana` + `/grafana/*path` 同源反代（`httputil.ReverseProxy`，重写 Host 对齐上游）；全局 `RequireAuthMiddleware` 对未登录返回 401 JSON，handler 内再校验 `user_id` 兜底（同口径 401）；裸 `/grafana` 301 补尾斜杠；上游失败 502；未配置/非法 URL 不注册路由。RBAC 三角色对 `/*` 的 read 策略天然覆盖。
+- 前端 `view/src/monitoring/`：**页内 iframe 内嵌（2026-12-10 用户最终要求内嵌）**。iframe `src=/grafana/d/<uid>?kiosk&theme=<dark|light>`（kiosk 去 Grafana 自有外壳）；看板下拉经 `API.grafana.dashboards` → `/api/v1/monitoring/grafana/dashboards`（服务端代拉，见下条），默认 `mutong-self`、偏好存 `localStorage: mutong.monitoring.dash`；刷新（重载 iframe）/新窗口打开；加载/错误态占位。导航「监控」在「更多」组。免二次登录：凭据由反代注入，框内不见 Grafana 登录页。
+- **看板列表服务端代拉（2026-12-10 二次修复）**：浏览器直连 `/grafana/api/search` 会被 Grafana 自身登录态 302 到 `/login`（HTML），前端 JSON 解析炸（线上实测 "The string did not match the expected pattern"）。改 `GET /api/v1/monitoring/grafana/dashboards`（`controllers/monitoring_grafana.go`）由 mutong 服务端 Basic Auth 代拉；凭据 `server.grafanaUser/grafanaPassword`（用户裁定用现有 admin），未配置 503、上游非 200 转 502 不透传 HTML。
+- **反代子路径适配（2026-12-10 三/四次修复）**：Grafana `appSubUrl` 空、路由挂根，直接转发 `/grafana/d/<uid>` 上游 404；未登录 302 `Location: /login?redirectTo=…` 经反代落到 mutong 自己的 `/login` → 误跳 mutong 登录页（均线上实测）。`cmd/grafana_proxy.go` 三件套：① Director 剥 `/grafana` 前缀再转发（浏览器侧保持子路径）；② ModifyResponse 把上游重定向的根路径 Location 统一加 `/grafana` 前缀（已带前缀者除外）；③ HTML 响应改写 `<base href="/">`→`/grafana/`、根相对 `href="/`/`src="/` 加前缀（跳过 `//` 与已带前缀）、bootData `"appSubUrl":""`→`"/grafana"`，使资产/JS 路由/登录回跳留在子路径。
+- **X-Frame-Options 剥离（2026-12-10 五次修复，内嵌成立的关键）**：Grafana 默认 `X-Frame-Options: deny` 禁任何 iframe（与登录态无关）。改 Grafana 配置（`allow_embedding`）被用户否决；改由 mutong 反代 `ModifyResponse` 剥掉该头（及含 `frame-ancestors` 的 CSP）——iframe 与 mutong 同源，准入仍 mutong 登录把门，Grafana 零改动。`deploy/grafana/embed-values.yaml` 留档不再需要执行。
+- **免 Grafana 二次登录（2026-12-10 六次修复）**：用户要求 mutong 登录后不再登 Grafana。反代 Director 对已登录请求统一注入配置凭据 Basic Auth（先删浏览器自带 Authorization 防伪造），浏览器永不见 Grafana 登录页；看板数据查询（`/api/ds/query`）随之带凭据直达上游（实测 NodePort 路径 200、10 frames）。代价：经反代的 Grafana 操作均以配置账号（admin）身份执行，mutong 侧 RBAC 不区分 Grafana 内权限——用户已知悉裁定。
+- **看板"无数据"根因（2026-12-10 七次修复）**：mutong 访问日志实证 `POST /grafana/api/ds/query` 全部 **403**——Casbin `actionForRequest` 按方法把 POST 判 `write`，viewer 角色被拒 → Grafana 面板无数据。`controllers/casbin_middleware.go` 把 `/grafana/api/ds/query` 与 `/grafana/api/datasources/proxy/` 前缀判 `read`（取数语义只读）；看板保存等其余 POST 仍判 `write`。`casbin_action_test.go` 补 3 用例。
+- **内嵌控件照 Grafana 原样（2026-12-10 九次修复，推翻八次的裁剪）**：八次修复曾注入 CSS 隐藏刷新/前后移/缩放（先 aria-label 选择器因 i18n 不生效，后改 data-testid 容器级选择器生效），用户最终裁定「照 grafana 原样改」——内嵌工具栏保留完整原生控件（‹ 时间选择 › 缩放 + Refresh 间隔），`embedControlsStyle` 常量与 kiosk 注入分支整体删除，反代不再改写控件可见性。监控页「复制地址」「刷新列表」按钮与 `copySrc`/`copied`/`reload` 的删除保留（地址仍在 embed-bar 展示）。
+- 测试：`cmd/grafana_proxy_test.go` 8 子测试（把门/透传剥前缀/补斜杠/未配置/非法 URL/502/登录 302 改写/HTML 基址改写）；`controllers/monitoring_grafana_test.go` 3 子测试；`nav.test.ts` 折叠用例；`theme.test.ts` 13 入口；`style-contract.test.ts` monitoring 移出隐藏豁免。
+
+**以下为 2026-09 调研存档（auth.proxy 等备选路线未采用）**：
 
 **目标效果**：添加一个 Grafana 实例地址后，可直接在 Mutong 页面内看到面板；分"可修改面板"与"只读面板"两种形态。
 
